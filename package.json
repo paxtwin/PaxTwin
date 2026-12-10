@@ -1,0 +1,10 @@
+{
+  "name": "terminal-flow-simulator",
+  "version": "3.1.0",
+  "private": true,
+  "description": "Departure passenger-flow simulator for airport terminals",
+  "scripts": {
+    "test": "node --test --test-reporter=spec tests/*.test.js",
+    "test:ui": "python3 tests/ui_smoke.py"
+  }
+}

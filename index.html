@@ -25,6 +25,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 <body>
 <style>
 .top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--bg);min-height:56px}
+.ver{font-weight:600;font-size:11px;color:var(--mute);margin-left:4px}
 .brand{font-weight:800;font-size:15px;letter-spacing:-.01em;margin-right:4px;white-space:nowrap}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .seg button{border:0;background:transparent;padding:0 12px;height:36px;cursor:pointer;font-weight:600;color:var(--mute)}
@@ -45,7 +46,7 @@ select.sel{height:36px;border:1px solid var(--line);border-radius:10px;backgroun
 .menu>div button:hover{background:var(--panel)}.menu>div hr{border:0;border-top:1px solid var(--line);margin:4px 0}
 </style>
 <claude-header class="top" id="top">
-  <span class="brand">Terminal flow simulator</span>
+  <span class="brand">Terminal flow simulator <span id="ver" class="ver" title="App version">v3.1.0</span></span>
   <div class="seg" role="group" aria-label="View">
     <button id="vPlan" aria-pressed="true">Plan</button><button id="vOrbit" aria-pressed="false">3D</button><button id="vWalk" aria-pressed="false">Walk</button>
   </div>
@@ -171,6 +172,7 @@ td input,td select{height:28px;border:1px solid var(--line);border-radius:6px;ba
   <div class="lay">
     <div class="box">
       <div class="row"><label>Colour <select id="colorBy"><option value="area">by journey stage</option><option value="airline">by airline</option><option value="route">by process</option><option value="comfort">by personal space</option><option value="state">by activity</option></select></label>
+      <label>Graphics <select id="quality"><option value="real">realistic</option><option value="fast">fast</option></select></label>
       <label>Heat <select id="heat"><option value="off">off</option><option value="over">crowding</option><option value="occ">footfall</option></select></label></div>
       <div class="legend" id="legend"></div>
     </div>
@@ -188,7 +190,7 @@ td input,td select{height:28px;border:1px solid var(--line);border-radius:6px;ba
 </div></div>
 <input type="file" id="fileIn" hidden>
 
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 <script src="engine.js"></script>
 <script type="module" src="app.js"></script>
 </body>

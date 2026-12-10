@@ -3,7 +3,7 @@
    Units: metres, seconds. World: x along entrance wall (0..hall.w), z depth (0 = counter wall .. hall.d = entrance wall). */
 (function (root) {
   'use strict';
-  const VERSION = '3.0';
+  const VERSION = '3.1';
   const DEG = Math.PI / 180;
 
   // ---------- small helpers ----------
@@ -86,7 +86,7 @@
     const ok = p => Array.isArray(p) && p.length === 2 && isFinite(p[0]) && isFinite(p[1]) && Math.abs(p[0]) <= 5000 && Math.abs(p[1]) <= 5000 && p[0] >= -500 && p[1] >= -500;
     u.layers.forEach((L, i) => {
       if (!L || !L.name) throw new Error('layer ' + (i + 1) + ' has no name');
-      if (['reference', 'wall', 'obstacle'].indexOf(L.role) < 0) throw new Error('layer "' + L.name + '": role must be reference, wall or obstacle');
+      if (['reference', 'wall', 'obstacle', 'glass', 'window'].indexOf(L.role) < 0) throw new Error('layer "' + L.name + '": role must be reference, wall, glass, window or obstacle');
       if (L.color && !/^#[0-9a-fA-F]{6}$/.test(L.color)) throw new Error('layer "' + L.name + '": color must be #rrggbb');
       if (L.thickness != null && !(L.thickness >= 0.05 && L.thickness <= 2)) throw new Error('layer "' + L.name + '": thickness must be 0.05–2 m');
       for (const g of L.polylines || []) { if (!Array.isArray(g) || g.length < 2) throw new Error('layer "' + L.name + '": a polyline has fewer than 2 points'); g.forEach(p => { if (!ok(p)) throw new Error('layer "' + L.name + '": bad point ' + JSON.stringify(p)); }); n += g.length; }
@@ -315,7 +315,8 @@
     return {
       schema: 'checkin-sim-scenario/3',
       name: 'Sample terminal, two floors',
-      hall: { w: 200, d: 75, h: 12 },
+      hall: { w: 200, d: 75, h: 12, facade: 'glass' },
+      walls: [{ id: 'W1', kind: 'glass', level: 'L0', thickness: 0.15, height: 2.4, points: [[145, 55.5], [147, 57.2], [150, 57.8], [153, 57.2], [155, 55.5]] }],
       levels: [{ id: 'L0', name: 'Ground floor', elev: 0, bounds: { x0: 55, z0: 0, x1: 200, z1: 75 } }, { id: 'L1', name: 'First floor, airside', elev: 6, bounds: { x0: 0, z0: 0, x1: 76, z1: 75 } }],
       connectors, venues,
       entrances: [{ id: 'E1', name: 'Entrance', x: X + 50, z: 75, rot: 0, width: 12 }],
@@ -349,7 +350,8 @@
     s.hall = Object.assign({}, d.hall, s.hall || {});
     s.params = Object.assign({}, d.params, s.params || {});
     s.params.targets = Object.assign({}, d.params.targets, (scn.params || {}).targets || {});
-    for (const k of ['entrances', 'exits', 'counters', 'kiosks', 'queues', 'airlines', 'flights', 'objects', 'stations', 'zones', 'arrivals', 'levels', 'connectors', 'venues']) if (!Array.isArray(s[k])) s[k] = [];
+    for (const k of ['entrances', 'exits', 'counters', 'kiosks', 'queues', 'airlines', 'flights', 'objects', 'stations', 'zones', 'arrivals', 'levels', 'connectors', 'venues', 'walls']) if (!Array.isArray(s[k])) s[k] = [];
+    s.walls = s.walls.filter(w => Array.isArray(w.points) && w.points.length >= 2).map(w => Object.assign({ kind: 'wall', thickness: 0.25 }, w));
     if (!s.levels.length) s.levels = [{ id: 'L0', name: 'Ground floor', elev: 0 }];
     s.connectors = s.connectors.map(c => Object.assign({ active: true, from: s.levels[0].id, to: (s.levels[1] || s.levels[0]).id }, clone(CONNECTOR_TYPES[c.kind] || CONNECTOR_TYPES.stairs), c));
     s.venues = s.venues.map(v => Object.assign({ active: true, area: 'schengen' }, clone(VENUE_TYPES[v.kind] || VENUE_TYPES.shop), v));
@@ -395,11 +397,12 @@
       const i0 = Math.max(0, Math.floor(minx / CELL)), i1 = Math.min(cols - 1, Math.floor(maxx / CELL)), j0 = Math.max(0, Math.floor(minz / CELL)), j1 = Math.min(rows - 1, Math.floor(maxz / CELL));
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (segDist([(i + 0.5) * CELL, (j + 0.5) * CELL], a, b) <= half) { blocked[j * cols + i] = 1; hard[j * cols + i] = 1; }
     };
+    for (const w of scn.walls || []) { if (!on(w)) continue; const half = Math.max(0.38, (w.thickness || 0.25) / 2 + 0.2); /* never thinner than a cell's half-diagonal, so nobody slips through */ for (let k = 1; k < w.points.length; k++) markSeg(w.points[k - 1], w.points[k], half); }
     const U = scn.underlay;
     if (U && Array.isArray(U.layers)) for (const L of U.layers) {
-      if (L.role !== 'wall' && L.role !== 'obstacle') continue;
+      if (L.role !== 'wall' && L.role !== 'obstacle' && L.role !== 'glass' && L.role !== 'window') continue;
       if ((L.level || 'L0') !== LV) continue;
-      const half = (L.thickness || 0.2) / 2 + 0.2;
+      const half = Math.max(0.38, (L.thickness || 0.2) / 2 + 0.2);
       for (const g of L.polylines || []) for (let k = 1; k < g.length; k++) markSeg(g[k - 1], g[k], half);
       for (const g of L.polygons || []) {
         for (let k = 0; k < g.length; k++) markSeg(g[k], g[(k + 1) % g.length], half);
@@ -546,6 +549,11 @@
       const d = polyDist(polys[i], polys[j]);
       if (d < 0.01) warnings.push({ level: 'error', ids: [a.id, b.id], msg: a.name + ' overlaps ' + b.name });
       else if (a.kind === 'queue' && b.kind === 'queue' && d < P.minAisle) warnings.push({ level: 'warn', ids: [a.id, b.id], msg: 'Aisle between ' + a.name + ' and ' + b.name + ' is ' + d.toFixed(1) + ' m (min ' + P.minAisle + ' m)' });
+    }
+    for (const w of scn.walls || []) for (const q of scn.queues) {
+      if (lvOf(w) !== lvOf(q)) continue; const poly = rectCorners(q, queueRect(q));
+      let hit = false; for (let k = 1; k < w.points.length && !hit; k++) for (let e = 0; e < 4 && !hit; e++) if (segX(w.points[k - 1], w.points[k], poly[e], poly[(e + 1) % 4]) || inPoly(w.points[k], poly)) hit = true;
+      if (hit) warnings.push({ level: 'error', ids: [q.id, w.id], msg: 'A wall runs through queue ' + (q.name || q.id) });
     }
     for (const q of scn.queues) {
       if (q.w < 0.9 && P.trolleyShare > 0) warnings.push({ level: 'warn', ids: [q.id], msg: 'Queue ' + (q.name || q.id) + ': lanes ' + q.w + ' m wide are too narrow for trolleys (≥ 0.9 m)' });
@@ -859,7 +867,7 @@
     e.goal = 'follow'; e.state = 'walk';
   };
   Sim.prototype.hostLandside = function (h) { return h.state !== 'gone' && h.q && h.cur && LANDSIDE[h.cur.kind] && !(h.state === 'walk' && h.goal === 'exit'); };
-  Sim.prototype.freeSeat = function (e) { if (e.seat) { e.seat.by = null; e.seat = null; } e.seated = false; };
+  Sim.prototype.freeSeat = function (e) { const had = !!e.seat; if (e.seat) { e.seat.by = null; e.seat = null; } e.seated = false; if (had) this.stepOut(e); };
   Sim.prototype.goLeave = function (e) {
     this.freeSeat(e); const pts = this.entPts; const p = pts.length ? pts[(this.rnd() * pts.length) | 0] : [this.scn.hall.w / 2, this.scn.hall.d - 0.6];
     e.spot = p; e.goal = 'leave'; e.state = 'walk'; e.byeUntil = null;
@@ -1044,7 +1052,11 @@
     }
     p.spot = spot; p.state = 'walk'; p.goal = 'spot'; p.q = null;
   };
-  Sim.prototype.freeSeatP = function (p) { if (p.seat) { p.seat.by = null; p.seat = null; } if (p.seat2) { p.seat2.by = null; p.seat2 = null; } p.seated = false; };
+  Sim.prototype.freeSeatP = function (p) { const had = !!p.seat; if (p.seat) { p.seat.by = null; p.seat = null; } if (p.seat2) { p.seat2.by = null; p.seat2 = null; } p.seated = false; if (had) this.stepOut(p); };
+  Sim.prototype.stepOut = function (p) { // stand up from a bench onto free floor
+    const g = this.G(p.lv); if (!g.isBlocked(p.x, p.z)) return;
+    const k = g.nearestFree(p.x, p.z); if (k >= 0) { p.x = (k % g.cols + 0.5) * CELL; p.z = (((k / g.cols) | 0) + 0.5) * CELL; }
+  };
   Sim.prototype.arriveSpot = function (p) {
     p.state = 'dwell'; p.vx = p.vz = 0;
     if (p.seat) { p.seated = true; p.x = p.spot[0]; p.z = p.spot[1]; const a = (p.seat.o.rot || 0) * DEG; p.hx = Math.sin(a); p.hz = Math.cos(a); }
