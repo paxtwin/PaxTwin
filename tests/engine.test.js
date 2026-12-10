@@ -170,7 +170,7 @@ test('remote stand: passengers come in by the busload', () => {
   const s = sample(); s.flights = []; s.params.busCap = 50;
   s.stations.find(o => o.id === 'D1').mode = 'bus';
   s.arrivals = [{ id: 'X1', airline: 'A', sta: '10:00', pax: 150, schengen: true, door: 'D1', carousel: '', over: {} }];
-  const sim = S.create(s, { batch: true }); const t = sim.arrivals.filter(a => a.arr).map(a => a.t).sort((a, b) => a - b);
+  const sim = S.create(s, { batch: true }); const t = sim.arrivals.filter(a => a.arr && !a.greeter).map(a => a.t).sort((a, b) => a - b);
   const groups = []; for (const x of t) { if (!groups.length || x - groups[groups.length - 1][0] > 60) groups.push([x]); else groups[groups.length - 1].push(x); }
   assert.ok(groups.length >= 3 && groups.length <= 4, `${groups.length} busloads`);
   sim.runToEnd(); assert.equal(sim.results().arrivals.stillInside, 0);
@@ -188,7 +188,7 @@ test('full sample day: everyone accounted for, nobody inside walls or lanes, cap
   const sim = S.create(sample(), { batch: true });
   const problems = [];
   const note = m => { if (problems.length < 25) problems.push(S.fmtT(sim.t) + ' ' + m); };
-  const free = new Set(['walk', 'dwell', 'linger', 'overflow', 'bye', 'vqueue', 'conn', 'claim']);
+  const free = new Set(['walk', 'dwell', 'linger', 'overflow', 'bye', 'vqueue', 'conn', 'claim', 'await', 'greet']);
   // where each flow may be: arrivals stay in their corridors upstairs and in the baggage hall (x < 55) downstairs; departures never go there
   const arrZone = p => p.lv === 'L1' ? (p.z < 3.3 || p.z > 71.7 || (p.x < 7.1 && (p.z < 16.6 || p.z > 58.4))) : p.x < 55.2;
   let checks = 0;
@@ -251,6 +251,16 @@ test('full sample day: everyone accounted for, nobody inside walls or lanes, cap
   assert.equal(early, 0, 'nobody leaves the belt before their bags arrive'); assert.equal(wrongBelt, 0, 'each flight uses one carousel');
   assert.ok(custS / nS < 0.04 && custN / nN > custS / nS, `customs picks few Schengen and more non-Schengen passengers (${custS}/${nS}, ${custN}/${nN})`);
   for (const f of A.flights) assert.ok(f.carousel && f.firstBag && f.lastBag >= f.firstBag, `${f.id} has a belt and bag times`);
+  // welcomers come, meet their party and leave with them
+  assert.ok(A.welcomers.total > 100 && A.welcomers.metPassengers > 100, `welcomers meet passengers (${JSON.stringify(A.welcomers)})`);
+  assert.equal(sim.active.filter(p => p.greeter).length, 0, 'every welcomer goes home');
+  assert.ok(A.welcomers.p95WaitMin < 45, 'welcomers do not wait for ever');
+  // characters: keen shoppers spend more than budget travellers; the longer the wait airside, the more often people stop somewhere
+  const per = Object.fromEntries(r.personas.map(x => [x.id, x]));
+  assert.ok(per.shopper.spendPerPax > 2 * per.budget.spendPerPax, `shoppers ${per.shopper.spendPerPax} vs budget ${per.budget.spendPerPax} per pax`);
+  const dep = sim.done.filter(p => p.boarded && !p.lounge), stops = p => Object.values(p.need || {}).reduce((a, b) => a + b, 0), waitMin = p => { const w = p.rec.find(x => x.kind === 'wait'); return w ? (w.tEnd - w.tReq) / 60 : 0; };
+  const short = dep.filter(p => waitMin(p) < 30), long = dep.filter(p => waitMin(p) > 75), avg = a => a.reduce((s2, p) => s2 + stops(p), 0) / Math.max(1, a.length);
+  assert.ok(short.length > 50 && long.length > 50 && avg(long) > 1.5 * avg(short), `stops per party: ${avg(short).toFixed(2)} with under 30 min airside, ${avg(long).toFixed(2)} with over 75 min`);
   assert.ok(checks > 50, 'checked through the day');
   console.log(`  full day: ${r.passengers} departing (${r.boarded} boarded, ${r.missedFlight} missed), ${A.passengers} arriving (door to exit ${A.doorToExitMin.mean} min), ${secs.toFixed(1)} s`);
   assert.ok(secs < 60, `a full day simulates in under a minute (took ${secs.toFixed(1)} s)`);

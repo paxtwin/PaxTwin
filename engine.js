@@ -3,7 +3,7 @@
    Units: metres, seconds. World: x along entrance wall (0..hall.w), z depth (0 = counter wall .. hall.d = entrance wall). */
 (function (root) {
   'use strict';
-  const VERSION = '3.5';
+  const VERSION = '3.6';
   const DEG = Math.PI / 180;
 
   // ---------- small helpers ----------
@@ -61,6 +61,15 @@
     carousel: { name: 'Baggage carousel', w: 4.6, d: 20, feedRate: 22, maxFlights: 2, tPax: 0, tPax2: 0, cv: 0, failRate: 0, tFail: 0, tAfter: 0, positions: 1 },
     customs: { name: 'Customs desk', w: 2.0, d: 1.2, tPax: 150, tPax2: 0, cv: 0.6, failRate: 0, tFail: 0, tAfter: 0, positions: 1 }
   };
+  // who passengers are: each kind has its own appetite for shops, food and toilets, and spends differently (multipliers on the base rates)
+  const PERSONAS = {
+    business: { name: 'Business traveller', shop: 0.4, food: 0.9, toilet: 0.8, spend: 1.4, dwell: 0.8 },
+    leisure: { name: 'Holidaymaker', shop: 1, food: 1, toilet: 1, spend: 1, dwell: 1 },
+    shopper: { name: 'Keen shopper', shop: 2.6, food: 1, toilet: 1, spend: 1.7, dwell: 1.4 },
+    budget: { name: 'Budget traveller', shop: 0.35, food: 0.45, toilet: 1, spend: 0.5, dwell: 0.8 },
+    anxious: { name: 'Nervous flyer', shop: 0.3, food: 0.5, toilet: 1.5, spend: 0.7, dwell: 0.7 },
+    family: { name: 'Family with children', shop: 0.8, food: 1.5, toilet: 1.9, spend: 1.3, dwell: 1.1 }
+  };
   const ARR_ONLY = { arrdoor: 1, oneway: 1, carousel: 1, customs: 1 }; // station kinds that only ever serve arriving passengers
   const flowOf = o => ARR_ONLY[o.kind] ? 'arr' : (o.flow === 'arr' ? 'arr' : 'dep');
   const NO_QUEUE = { arrdoor: 1, carousel: 1 }; // stations no queue feeds
@@ -90,9 +99,9 @@
   const AC_ALIAS = { AT7: 'AT72', ATR: 'AT72', DH4: 'DH8D', CR9: 'CRJ9', E90: 'E190', E95: 'E195', 295: 'E295', 221: 'BCS1', 223: 'BCS3', 319: 'A319', 320: 'A320', '32N': 'A20N', 321: 'A321', '32Q': 'A21N', '73G': 'B737', '73W': 'B737', 738: 'B738', '73H': 'B738', '7M8': 'B38M', 739: 'B739', '73J': 'B739', 752: 'B752', 332: 'A332', 333: 'A333', 763: 'B763', 788: 'B788', 789: 'B789' };
   function acInfo(t) { if (!t) return null; const k = String(t).trim().toUpperCase().replace(/[\s-]/g, ''); return AC_TYPES[k] ? Object.assign({ code: k }, AC_TYPES[k]) : AC_ALIAS[k] ? Object.assign({ code: AC_ALIAS[k] }, AC_TYPES[AC_ALIAS[k]]) : null; }
   // settings an airline gives all its flights; any of them can be overridden on a single flight (flight.over)
-  const ARR_KEYS = ['arrDoorOpen', 'deboardRate', 'bagFirst', 'unloadRate', 'arrBagShare', 'arrBagsPerPax', 'customsShare'];
-  const FLIGHT_KEYS = ['arrDoorOpen', 'deboardRate', 'bagFirst', 'unloadRate', 'arrBagShare', 'arrBagsPerPax', 'customsShare', 'loadFactor', 'showMean', 'showSd', 'ciOpen', 'ciClose', 'sbd', 'sbdShare', 'etagShare', 'bagless', 'bagsPerPax', 'bpShare', 'euShare', 'loungeShare', 'boardModel', 'groups', 'priorityShare', 'callInterval', 'boardStart', 'boardClose', 'strict', 'ignoreShare'];
-  const AIRLINE_DEFAULTS = { arrDoorOpen: null, deboardRate: null, bagFirst: null, unloadRate: null, arrBagShare: null, arrBagsPerPax: null, customsShare: null, loadFactor: 0.8, showMean: null, showSd: null, ciOpen: null, ciClose: null, loungeShare: 0.06, sbd: false, sbdShare: 0, etagShare: 0, bagless: 0.3, bagsPerPax: 1.1, euShare: 0.7, bpShare: 0.1, boardModel: 'groups', groups: 3, priorityShare: 0.1, callInterval: 4, boardStart: 35, boardClose: 15, strict: false, ignoreShare: 0.25 };
+  const ARR_KEYS = ['arrDoorOpen', 'deboardRate', 'bagFirst', 'unloadRate', 'arrBagShare', 'arrBagsPerPax', 'customsShare', 'meetShare'];
+  const FLIGHT_KEYS = ['arrDoorOpen', 'deboardRate', 'bagFirst', 'unloadRate', 'arrBagShare', 'arrBagsPerPax', 'customsShare', 'meetShare', 'loadFactor', 'showMean', 'showSd', 'ciOpen', 'ciClose', 'sbd', 'sbdShare', 'etagShare', 'bagless', 'bagsPerPax', 'bpShare', 'euShare', 'loungeShare', 'boardModel', 'groups', 'priorityShare', 'callInterval', 'boardStart', 'boardClose', 'strict', 'ignoreShare'];
+  const AIRLINE_DEFAULTS = { meetShare: null, arrDoorOpen: null, deboardRate: null, bagFirst: null, unloadRate: null, arrBagShare: null, arrBagsPerPax: null, customsShare: null, loadFactor: 0.8, showMean: null, showSd: null, ciOpen: null, ciClose: null, loungeShare: 0.06, sbd: false, sbdShare: 0, etagShare: 0, bagless: 0.3, bagsPerPax: 1.1, euShare: 0.7, bpShare: 0.1, boardModel: 'groups', groups: 3, priorityShare: 0.1, callInterval: 4, boardStart: 35, boardClose: 15, strict: false, ignoreShare: 0.25 };
   function objectRect(o) { return { x0: -o.w / 2, x1: o.w / 2, z0: -o.d / 2, z1: o.d / 2 }; }
   function benchSeats(o) {
     const n = Math.max(1, Math.floor(o.w / 0.65)), pts = [];
@@ -145,7 +154,7 @@
     const a = (scn.airlines || []).find(x => x.code === f.airline) || {}, P = scn.params || {};
     const r = Object.assign({}, AIRLINE_DEFAULTS, a);
     const o = f.over || {}; for (const k of FLIGHT_KEYS) if (o[k] !== undefined && o[k] !== null && o[k] !== '') r[k] = o[k];
-    for (const k of ['showMean', 'showSd', 'ciOpen', 'ciClose', 'arrDoorOpen', 'deboardRate', 'bagFirst', 'unloadRate', 'arrBagShare', 'arrBagsPerPax']) if (r[k] == null || r[k] === '') r[k] = P[k];
+    for (const k of ['showMean', 'showSd', 'ciOpen', 'ciClose', 'arrDoorOpen', 'deboardRate', 'bagFirst', 'unloadRate', 'arrBagShare', 'arrBagsPerPax', 'meetShare']) if (r[k] == null || r[k] === '') r[k] = P[k];
     if (r.customsShare == null || r.customsShare === '') r.customsShare = f.schengen === false ? P.customsNonSch : P.customsSch;
     return r;
   }
@@ -335,7 +344,7 @@
     stations.push(st('passport-eu', 'S36', 'Arrivals EU booth', 10, 51.5, 90, { flow: 'arr' }));
     [53.3, 54.4].forEach((z, i) => stations.push(st('egate', 'S' + (37 + i), 'Arrivals e-gate ' + (i + 1), 10, z, 90, { flow: 'arr' })));
     [20, 32, 44].forEach((x, i) => stations.push(st('carousel', 'B' + (i + 1), 'Belt ' + (i + 1), x, 28, 0)));
-    [37, 41].forEach((x, i) => stations.push(st('customs', 'S' + (40 + i), 'Customs ' + (i + 1), x, 66, 180)));
+    [36, 40].forEach((x, i) => stations.push(st('customs', 'S' + (40 + i), 'Customs ' + (i + 1), x, 53, 180)));
     const q = (id, name, kind, x, z, rot, L, lanes, w, flip, targets) => ({ id, name, kind, x, z, rot, L, lanes, w, flip, airlines: ['*'], targets, capOverride: 0 });
     const queues = [
       q('Q1', 'Airline D', 'manual', +((cx(1) + cx(3)) / 2).toFixed(2), 10, 0, 7.2, 5, 1.2, false, ['C1', 'C2', 'C3']),
@@ -357,13 +366,14 @@
     queues.push(q('Q21', 'Arrivals passport', 'passport', 5, 43.4, 0, 7, 3, 1.2, false, ['S33', 'S34', 'S35'])); // joined from the west, so a spill-over crowd builds away from the booths
     queues.push(q('Q22', 'Arrivals passport EU', 'passport-eu', 5, 49.8, 0, 6, 1, 1.2, false, ['S36']));
     queues.push(q('Q23', 'Arrivals e-gates', 'egate', 5.4, 54, 0, 6, 1, 1.2, false, ['S37', 'S38']));
-    queues.push(q('Q24', 'Customs', 'customs', 39, 61, 90, 5, 1, 1.2, false, ['S40', 'S41']));
+    queues.push(q('Q24', 'Customs', 'customs', 38, 46.5, 90, 4.5, 1, 1.2, false, ['S40', 'S41']));
     const L1 = { level: 'L1' }; const up = o => Object.assign(o, L1);
     stations.filter(o => ['egate', 'passport-eu', 'passport', 'gate', 'arrdoor'].includes(o.kind) && o.flow !== 'arr').forEach(up);
     queues.filter(o => ['egate', 'passport-eu', 'passport', 'board'].includes(o.kind) && !/^Arrivals/.test(o.name)).forEach(up);
     const zones = [
       { id: 'Z1', name: 'Schengen departures', kind: 'schengen', level: 'L1', x: 41.5, z: 18.5, rot: 0, w: 49, d: 19 },
-      { id: 'Z2', name: 'Non-Schengen departures', kind: 'nonschengen', level: 'L1', x: 38, z: 59, rot: 0, w: 60, d: 14 }
+      { id: 'Z2', name: 'Non-Schengen departures', kind: 'nonschengen', level: 'L1', x: 38, z: 59, rot: 0, w: 60, d: 14 },
+      { id: 'Z3', name: 'Welcomers', kind: 'meet', level: 'L0', x: 24, z: 66.5, rot: 0, w: 22, d: 9 }
     ];
     const objects = [];
     let oi = 1; const ob = (type, name, x, z, rot, w, d, level) => objects.push({ id: 'O' + (oi++), type, name, x, z, rot: rot || 0, w: w || OBJ_TYPES[type].w, d: d || OBJ_TYPES[type].d, level: level || 'L0' });
@@ -382,8 +392,11 @@
     // baggage hall, ground floor under the airside
     for (const x of [26, 38]) for (const z of [14, 42]) ob('bench', 'Seats', x, z, 90, 2.4, 0.6);
     ob('fids', 'Baggage FIDS', 14, 20, 90, 2.2, 0.4); ob('fids', 'Baggage FIDS', 14, 36, 90, 2.2, 0.4);
-    ob('ad', 'Ad lightbox', 52, 20, 270, 1.4, 0.3); ob('totem', 'Exit totem', 46, 70, 0, 0.5, 0.5);
-    ob('guide', 'Guide line to exit', 46, 58, 90, 14, 0.2);
+    ob('ad', 'Ad lightbox', 52, 20, 270, 1.4, 0.3); ob('totem', 'Exit totem', 50, 64, 0, 0.5, 0.5);
+    ob('guide', 'Guide line to exit', 43, 66, 90, 14, 0.2);
+    // meeting hall beyond customs: welcomers wait here behind a rail, by the doors from the baggage hall
+    ob('barrier', 'Meeting rail', 36, 66, 90, 12, 0.1); ob('fids', 'Arrivals FIDS', 24, 60, 0, 2.2, 0.4);
+    for (const x of [16, 20, 28, 32]) ob('bench', 'Seats', x, 71, 0, 2.4, 0.6);
     ob('fidsHang', 'Gate FIDS', 35, 10.5, 0, 3, 0.3, 'L1'); ob('fids', 'Gate FIDS', 64, 9, 0, 2.2, 0.4, 'L1'); ob('fidsHang', 'Gate FIDS', 35, 50, 180, 3, 0.3, 'L1');
     ob('totem', 'Gates A / passport', 40, 39, 0, 0.5, 0.5, 'L1'); ob('totem', 'Gates B', 20, 49, 0, 0.5, 0.5, 'L1');
     ob('ad', 'Ad lightbox', 36.5, 29.5, 0, 1.4, 0.3, 'L1'); ob('ad', 'Ad lightbox', 66, 30, 270, 1.4, 0.3, 'L1');
@@ -393,7 +406,7 @@
       { id: 'V1', kind: 'lounge', name: 'Business lounge', area: 'schengen', level: 'L1', x: 8, z: 26.5, rot: 270, w: 18, d: 12 },
       { id: 'V2', kind: 'shop', name: 'Duty free', area: 'schengen', level: 'L1', x: 30, z: 33, rot: 180, w: 10, d: 7 },
       { id: 'V3', kind: 'food', name: 'Café-bar', area: 'schengen', level: 'L1', x: 45, z: 33, rot: 180, w: 12, d: 8 },
-      { id: 'V4', kind: 'toilet', name: 'Toilets A', area: 'schengen', level: 'L1', x: 57, z: 34, rot: 180, w: 7, d: 6 },
+      { id: 'V4', kind: 'toilet', name: 'Toilets A', area: 'schengen', level: 'L1', x: 57, z: 34, rot: 180, w: 8, d: 6, capacity: 16 },
       { id: 'V5', kind: 'food', name: 'Café B', area: 'nonschengen', level: 'L1', x: 66, z: 57, rot: 90, w: 8, d: 8, capacity: 30 },
       { id: 'V6', kind: 'toilet', name: 'Toilets B', area: 'nonschengen', level: 'L1', x: 66, z: 67, rot: 90, w: 6, d: 6, capacity: 8 }
     ].map(v => Object.assign(clone(VENUE_TYPES[v.kind]), v));
@@ -421,7 +434,7 @@
     const underlay = { schema: 'checkin-sim-underlay/1', name: 'Sample terminal, two floors', source: 'built in', units: 'm', hall: { w: 200, d: 75, h: 12 },
       layers: [
         { name: 'Grid', role: 'reference', color: '#c3c9cf', polylines: grid, level: 'L0' },
-        { name: 'Ground floor walls', role: 'wall', color: '#3b4754', thickness: 0.3, level: 'L0', polylines: [].concat(gapsAlong('z', X, 0, 75, apvs), [[[55, 30], [100, 30]], [[55, 0], [55, 75]]], gapsAlong('z', 10, 0, 75, arrLine), [[[0, 35], [10, 35]]]) },
+        { name: 'Ground floor walls', role: 'wall', color: '#3b4754', thickness: 0.3, level: 'L0', polylines: [].concat(gapsAlong('z', X, 0, 75, apvs), [[[55, 30], [100, 30]], [[55, 0], [55, 75]]], gapsAlong('z', 10, 0, 75, arrLine), [[[0, 35], [10, 35]], [[10, 58], [40, 58]], [[46, 58], [55, 58]]]) },
         { name: 'Ground floor columns', role: 'obstacle', color: '#8d939b', level: 'L0', polygons: [[124, 30], [176, 30], [62, 4]].map(col) },
         { name: 'First floor grid', role: 'reference', color: '#c3c9cf', polylines: grid.filter(g => g[0][0] < 76), level: 'L1' },
         { name: 'First floor walls', role: 'wall', color: '#3b4754', thickness: 0.3, level: 'L1', polylines: [].concat(gapsAlong('x', 46, 0, 76, pc), [[[76, 0], [76, 75]]], [[[7, 3.2], [7, 16.5], [0, 16.5]], [[7, 71.8], [7, 58.5], [0, 58.5]]]) },
@@ -461,10 +474,11 @@
         targets: { manual: 20, bp: 15, sbd: 10, kiosk: 5, apv: 5, security: 10, egate: 5, 'passport-eu': 10, passport: 15, board: 15, oneway: 3, customs: 10, claim: 15 },
         escortShare: 0.2, escortMax: 3, farewellMin: 1, farewellMax: 4,
         egateShare: 0.6, seatShare: 0.75, callReactMax: 4, earlyMax: 15,
-        visitToilet: 0.35, visitShop: 0.35, visitFood: 0.3, prmShare: 0.02, liftShare: 0.04, guideCost: 0.75,
+        needToilet: 0.28, needShop: 0.45, needFood: 0.4, personaMix: { business: 0.15, leisure: 0.45, shopper: 0.15, budget: 0.15, anxious: 0.1 }, prmShare: 0.02, liftShare: 0.04, guideCost: 0.75,
         // arrivals
         arrDoorOpen: 3, deboardRate: 18, bagFirst: 12, unloadRate: 25, arrBagShare: 0.55, arrBagsPerPax: 1.15, pickupSec: 15,
-        customsSch: 0.01, customsNonSch: 0.06, busCap: 60, busRide: 4, busGap: 2
+        customsSch: 0.01, customsNonSch: 0.06, busCap: 60, busRide: 4, busGap: 2,
+        meetShare: 0.35, meetMax: 3, meetEarlyMin: 5, meetEarlyMax: 30, greetMin: 0.5, greetMax: 1.5
       }
     };
   }
@@ -475,6 +489,7 @@
     s.hall = Object.assign({}, d.hall, s.hall || {});
     s.params = Object.assign({}, d.params, s.params || {});
     s.params.targets = Object.assign({}, d.params.targets, (scn.params || {}).targets || {});
+    s.params.personaMix = Object.assign({}, d.params.personaMix, (scn.params || {}).personaMix || {});
     for (const k of ['entrances', 'exits', 'counters', 'kiosks', 'queues', 'airlines', 'flights', 'objects', 'stations', 'zones', 'arrivals', 'levels', 'connectors', 'venues', 'walls']) if (!Array.isArray(s[k])) s[k] = [];
     s.walls = s.walls.filter(w => Array.isArray(w.points) && w.points.length >= 2).map(w => Object.assign({ kind: 'wall', thickness: 0.25 }, w));
     if (!s.levels.length) s.levels = [{ id: 'L0', name: 'Ground floor', elev: 0 }];
@@ -842,11 +857,11 @@
     // shops, restaurants, toilets, lounges
     this.venues = scn.venues.filter(v => v.active !== false).map(v => { const door = venueDoor(v); return { o: v, kind: v.kind, lv: lvOf(v), door, inside: 0, peak: 0, visits: 0, spend: 0, full: 0, queue: [], waits: [], field: this.mkF(lvOf(v), [door]) }; });
     // demand
-    this.setupArrivals();
+    this.setupArrivals(); this.setupMeeting();
     this.arrivals = this.buildArrivals().concat(this.buildArrivingPax()).sort((a, b) => a.t - b.t);
     this.ai = 0;
     this.active = []; this.done = []; this.nextId = 1;
-    this.samples = { t: [], hall: [], esc: [], landside: [], checks: [], airside: [], arrivals: [], queues: {} };
+    this.samples = { t: [], hall: [], esc: [], landside: [], checks: [], airside: [], arrivals: [], welcomers: [], queues: {} };
     this.queues.forEach(q => { this.samples.queues[q.id] = { pax: [], over: [] }; });
     this.lastSample = -1e9; this.lastComfort = -1e9;
     // comfort
@@ -920,8 +935,9 @@
         const T = this.ft[f.id];
         const group = !T || T.model === 'free' ? 0 : (rnd() < (al.priorityShare || 0) ? 0 : 1 + Math.floor(rnd() * T.groups));
         out.push({ t: std - before * 60, f: f.id, al: f.airline, shape, route, etag, eu, egate: eu && rnd() < (P.egateShare || 0), group, ignorer: rnd() < (al.ignoreShare || 0), react2: rnd(),
-          lounge: rnd() < (al.loungeShare || 0), prm: rnd() < (P.prmShare || 0), liftPref: rnd() < (P.liftShare || 0), vr: [rnd(), rnd(), rnd(), rnd()],
+          lounge: rnd() < (al.loungeShare || 0), persona: null, prm: rnd() < (P.prmShare || 0), liftPref: rnd() < (P.liftShare || 0), vr: [rnd(), rnd(), rnd(), rnd()],
           speed: (1 - 0.15 * (shape.trolley ? 1 : 0) - 0.08 * (shape.size > 2 ? 1 : 0)) * P.walkSpeed * (0.85 + 0.3 * rnd()), react: rnd() });
+        const a0 = out[out.length - 1]; a0.persona = this.pickPersona(a0);
         if (this.flightStats[f.id]) this.flightStats[f.id].pax += shape.size;
       }
     }
@@ -952,6 +968,12 @@
     });
     this.carById = {}; this.carousels.forEach(c => { this.carById[c.o.id] = c; });
     this.arrStats = {}; this.carOf = {}; this.doorOf = {};
+    this.greet = { total: 0, met: 0, waits: [], peak: 0 };
+  };
+  Sim.prototype.setupMeeting = function () { // after the exits are known
+    this.meetZones = this.scn.zones.filter(z => z.kind === 'meet' && lvOf(z) === this.arrExitLv);
+    const pts = []; for (const z of this.meetZones) for (let i = -2; i <= 2; i++) for (let j = -1; j <= 1; j++) pts.push(tf(z, i * z.w / 5, j * z.d / 3));
+    this.meetField = this.mkF(this.arrExitLv, pts.length ? pts : this.arrExitPts.map(e => [e[0], e[1] - 4]));
   };
   Sim.prototype.buildArrivingPax = function () {
     const scn = this.scn, P = this.P, rnd = this.rnd, out = [], H = this.hasF.arr;
@@ -1024,7 +1046,17 @@
       // the most flights on this belt at the same moment
       const ev = []; for (const f of car.flights) { const s2 = this.arrStats[f]; ev.push([s2.firstBag, 1], [s2.lastBag + 600, -1]); } ev.sort((a, b) => a[0] - b[0] || a[1] - b[1]); let n = 0; for (const e of ev) { n += e[1]; car.maxFlights = Math.max(car.maxFlights, n); }
     }
-    return out;
+    // welcomers: friends and family who come to meet a party, timed by when they expect them out (from the arrivals board)
+    const greeters = [];
+    if (this.arrExitPts.length) for (const b of out) {
+      const f = scn.arrivals.find(x => x.id === b.f), fp = flightParams(scn, f);
+      if (rnd() >= (+fp.meetShare || 0)) continue;
+      const expect = b.t + 6 * 60 + (b.route.includes('passport') ? 8 * 60 : 0) + (b.bagReady ? Math.max(0, b.bagReady - b.t) + 2 * 60 : 0);
+      let n = 1; while (n < (P.meetMax | 0) && rnd() < 0.35) n++;
+      const m = { p: null, g: null }; b.meet = m;
+      greeters.push({ t: expect - 60 * ((P.meetEarlyMin || 0) + ((P.meetEarlyMax || 0) - (P.meetEarlyMin || 0)) * rnd()), greeter: true, arr: true, meet: m, f: b.f, al: b.al, size: n, react: rnd(), speed: P.walkSpeed * (0.85 + 0.3 * rnd()), vr: [rnd(), rnd(), rnd(), rnd()] });
+    }
+    return out.concat(greeters);
   };
   Sim.prototype.spawnArr = function (a) {
     const d = a.door, lv = lvOf(d), rnd = this.rnd, sp = tf(d, (rnd() - 0.5) * 0.7 * d.w, d.d / 2 + 0.8), h0 = tf(d, 0, 1), h1 = tf(d, 0, 0);
@@ -1033,7 +1065,40 @@
       eu: a.eu, egate: a.egate, group: 0, ignorer: false, react2: 0, x: sp[0], z: sp[1], vx: 0, vz: 0, hx: h0[0] - h1[0], hz: h0[1] - h1[1], state: 'walk', tArr: this.t, rec: [], failed: false, near: 9,
       lounge: false, prm: false, liftPref: false, liftOnly: false, vr: a.vr, lv, elev: this.elev[lv] || 0, bagReady: a.bagReady, car: a.car };
     p.li = this.lvIndex[p.lv] || 0; p.formF = formation(p, 2);
+    if (a.meet) { p.meet = a.meet; a.meet.p = p; }
     this.active.push(p); this.nextStage(p);
+  };
+  Sim.prototype.spawnGreeter = function (a) {
+    const rnd = this.rnd, e = this.arrExitPts[Math.floor(rnd() * this.arrExitPts.length)], lv = this.arrExitLv;
+    const mem = []; for (let i = 0; i < a.size; i++) mem.push({ bags: 0, bp: false, cabin: false });
+    const p = { id: this.nextId++, greeter: true, arr: true, meet: a.meet, f: a.f, al: a.al, size: a.size, mem, bags: 0, trolley: false, route: [], stage: 0, speed: a.speed, react: a.react, x: e[0] + (rnd() - 0.5) * 2, z: e[1], vx: 0, vz: 0, hx: 0, hz: -1,
+      state: 'walk', tArr: this.t, rec: [], near: 9, lv, li: this.lvIndex[lv] || 0, elev: this.elev[lv] || 0, vr: a.vr, liftOnly: false };
+    p.formF = formation(p, 2); a.meet.g = p;
+    p.spot = this.meetSpot(); p.spotLv = lv; p.goal = 'gspot';
+    this.active.push(p); this.greet.total += p.size;
+  };
+  // somewhere to stand in the meeting area (a waiting area marked "Welcomers"), else just inside the arrivals exit
+  Sim.prototype.meetSpot = function () {
+    const rnd = this.rnd, g = this.G(this.arrExitLv);
+    for (let k = 0; k < 30; k++) {
+      let pt;
+      if (this.meetZones.length) { const z = this.meetZones[Math.floor(rnd() * this.meetZones.length)]; pt = tf(z, (rnd() - 0.5) * (z.w - 1), (rnd() - 0.5) * (z.d - 1)); }
+      else { const e = this.arrExitPts[Math.floor(rnd() * this.arrExitPts.length)]; pt = [e[0] + (rnd() - 0.5) * 10, e[1] - 3 - rnd() * 6]; }
+      if (!g.isBlocked(pt[0], pt[1])) return pt;
+    }
+    return this.arrExitPts[0];
+  };
+  Sim.prototype.stepAwait = function (p) {
+    const m = p.meet;
+    if (p.greeter) { if (m.p && m.p.state === 'gone') { p.goal = 'exit'; p.state = 'walk'; } return; } // their party already left
+    if (m.g && m.g.state === 'await') { p.goal = 'meet'; p.state = 'walk'; return; }
+    if (this.t - p.awaitT > 20 * 60) { p.goal = 'exit'; p.state = 'walk'; } // nobody came: leave on their own
+  };
+  Sim.prototype.greetNow = function (p) {
+    const g = p.meet.g, P = this.P, until = this.t + 60 * ((P.greetMin || 0) + ((P.greetMax || 0) - (P.greetMin || 0)) * this.rnd());
+    for (const q of [p, g]) { q.state = 'greet'; q.until = until; q.vx = q.vz = 0; }
+    const dx = g.x - p.x, dz = g.z - p.z, l = Math.hypot(dx, dz) || 1; p.hx = dx / l; p.hz = dz / l; g.hx = -p.hx; g.hz = -p.hz;
+    p.met = true; this.greet.met += p.size; this.greet.waits.push((this.t - (g.tReady || this.t)) / 60);
   };
   Sim.prototype.goClaim = function (p) {
     const c = p.car && this.carById[p.car]; if (!c) return this.nextStage(p);
@@ -1060,7 +1125,35 @@
   };
   Sim.prototype.arrExit = function (p) {
     p.state = 'gone'; p.tExit = this.t; p.exited = true; this.removed = true; this.done.push(p);
+    if (p.greeter) return;
     const st = this.arrStats[p.f]; if (st) { if (st.firstOut == null) st.firstOut = this.t; st.lastOut = this.t; for (let i = 0; i < p.size; i++) st.times.push((this.t - p.tArr) / 60); if (p.rec.some(r => r.kind === 'customs')) st.customs += p.size; }
+  };
+
+  Sim.prototype.pickPersona = function (a) {
+    const rnd = this.rnd;
+    if (a.shape.size >= 3 && rnd() < 0.75) return 'family';
+    if (a.lounge && rnd() < 0.7) return 'business';
+    const mix = this.P.personaMix || {}; let tot = 0; for (const k in mix) tot += Math.max(0, +mix[k] || 0);
+    let r = rnd() * (tot || 1); for (const k in mix) { r -= Math.max(0, +mix[k] || 0); if (r <= 0) return k; }
+    return 'leisure';
+  };
+  // the longer passengers have before boarding, the likelier they go for a coffee, to the shops or to the toilets
+  // (a constant chance per hour of waiting, times the persona's appetite; toilets become more pressing the longer since they arrived)
+  Sim.prototype.checkNeeds = function (p, hours, max) {
+    const P = this.P, per = PERSONAS[p.persona] || PERSONAS.leisure, T = this.ft[p.f], area = T && T.schengen ? 'schengen' : 'nonschengen', rnd = this.rnd;
+    const spare = (this.goTime(p) - this.t) / 60 - 8; if (spare < 6) return [];
+    p.need = p.need || {}; const out = [];
+    const sinceIn = (this.t - p.tArr) / 3600;
+    const want = [['toilet', (P.needToilet || 0) * per.toilet * (0.6 + sinceIn) * (p.need.toilet ? 0.3 : 1)], ['food', (P.needFood || 0) * per.food * (p.need.food ? 0.15 : 1)], ['shop', (P.needShop || 0) * per.shop * (p.need.shop ? 0.25 : 1)]];
+    for (let i = want.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); const t = want[i]; want[i] = want[j]; want[j] = t; }
+    let budget = spare;
+    for (const [k, rate] of want) {
+      if (out.length >= max) break;
+      if (rnd() >= 1 - Math.exp(-rate * hours)) continue;
+      let best = null, bd = Infinity; for (const v of this.venues) { if (v.kind !== k || (v.o.area !== area && v.o.area !== 'any')) continue; const d = Math.hypot(v.door[0] - p.x, v.door[1] - p.z) + (v.lv === p.lv ? 0 : 40); if (d < bd) { bd = d; best = v; } }
+      if (best && budget > best.o.dwellMin + 4) { out.push(best); p.need[k] = (p.need[k] || 0) + 1; budget -= (best.o.dwellMin + best.o.dwellMax) / 2 + 3; }
+    }
+    return out;
   };
 
   Sim.prototype.isOpen = function (r, t) {
@@ -1081,6 +1174,7 @@
   Sim.prototype.serves = function (r, code) { return acceptsAirline(r.airlines, code); };
 
   Sim.prototype.spawn = function (a) {
+    if (a.greeter) return this.spawnGreeter(a);
     if (a.arr) return this.spawnArr(a);
     const scn = this.scn, rnd = this.rnd;
     const e = scn.entrances[(rnd() * scn.entrances.length) | 0];
@@ -1089,11 +1183,12 @@
       id: this.nextId++, f: a.f, al: a.al, size: a.shape.size, mem: a.shape.mem, bags: a.shape.bags, trolley: a.shape.trolley,
       route: a.route.slice(), etag: a.etag, stage: -1, speed: a.speed, react: a.react, eu: a.eu, egate: a.egate, group: a.group, ignorer: a.ignorer, react2: a.react2,
       x: sp[0], z: sp[1] - 0.6, vx: 0, vz: -0.5, hx: 0, hz: -1, state: 'walk', tArr: this.t, rec: [], failed: false, near: 9,
-      lounge: a.lounge, prm: a.prm, liftPref: a.liftPref, vr: a.vr, lv: this.entLv, elev: this.elev[this.entLv] || 0
+      lounge: a.lounge, persona: a.persona, prm: a.prm, liftPref: a.liftPref, vr: a.vr, lv: this.entLv, elev: this.elev[this.entLv] || 0
     };
     p.liftOnly = !!(p.trolley || p.prm || p.liftPref); p.li = this.lvIndex[p.lv] || 0;
     p.formF = formation(p, 2);
     this.active.push(p);
+    if (p.persona) this.personaStat(p).pax += p.size;
     this.nextStage(p);
     const P = this.P;
     if (P.escortShare > 0 && this.rnd() < P.escortShare) {
@@ -1216,7 +1311,14 @@
   Sim.prototype.nextStage = function (p) {
     p.stage++;
     p.seated = false;
-    if (p.stage >= p.route.length) { p.state = 'walk'; p.goal = 'exit'; p.q = null; p.cur = null; return; }
+    if (p.stage >= p.route.length) {
+      p.state = 'walk'; p.goal = 'exit'; p.q = null; p.cur = null;
+      if (p.arr && !p.greeter && p.meet && !p.met) { // someone is here to meet them
+        if (p.meet.g && p.meet.g.state === 'await') p.goal = 'meet';
+        else { p.goal = 'gspot'; p.spot = this.meetSpot(); p.spotLv = this.arrExitLv; }
+      }
+      return;
+    }
     const kind = p.route[p.stage];
     if (kind === 'wait') return this.goWait(p);
     if (kind === 'claim') return this.goClaim(p);
@@ -1256,12 +1358,8 @@
     p.visits = [];
     const lounge = p.lounge && pick('lounge');
     if (lounge && spare > 15) p.visits.push(lounge);
-    else {
-      let budget = spare - 12;
-      const want = [['toilet', P.visitToilet], ['shop', P.visitShop], ['food', P.visitFood]];
-      want.forEach(([k, pr], i) => { if (p.vr[i] < (pr || 0)) { const v = pick(k); if (v && budget > v.o.dwellMin + 4) { p.visits.push(v); budget -= (v.o.dwellMin + v.o.dwellMax) / 2 + 3; } } });
-    }
-    p.gate = g; this.nextVisit(p);
+    else p.visits = this.checkNeeds(p, 0.25, 2); // first look round on reaching airside
+    p.needT = this.t; p.gate = g; this.nextVisit(p);
   };
   Sim.prototype.nextVisit = function (p) {
     const v = p.visits && p.visits.shift();
@@ -1277,14 +1375,17 @@
     this.enterVenue(p, v);
   };
   Sim.prototype.enterVenue = function (p, v) {
-    v.inside += p.size; v.peak = Math.max(v.peak, v.inside); v.visits += p.size; v.spend += (v.o.spend || 0) * p.size;
+    const per = PERSONAS[p.persona] || PERSONAS.leisure, spent = (v.o.spend || 0) * p.size * per.spend * (0.6 + 0.8 * this.rnd());
+    v.inside += p.size; v.peak = Math.max(v.peak, v.inside); v.visits += p.size; v.spend += spent;
+    const ps = this.personaStat(p); ps.visits[v.kind] = (ps.visits[v.kind] || 0) + p.size; ps.spend += spent;
     const o = v.o, ip = tf(o, (this.rnd() - 0.5) * Math.max(0.5, o.w - 2), (this.rnd() - 0.5) * Math.max(0.5, o.d - 2));
     p.x = ip[0]; p.z = ip[1]; p.state = 'inside'; p.seated = v.kind === 'food' || v.kind === 'lounge';
     const goT = this.goTime(p);
     if (v.kind === 'lounge') p.until = Math.max(this.t + 120, goT - 6 * 60);
-    else p.until = Math.min(goT - 8 * 60, this.t + 60 * (o.dwellMin + (o.dwellMax - o.dwellMin) * this.rnd()));
+    else p.until = Math.min(goT - 8 * 60, this.t + 60 * (o.dwellMin + (o.dwellMax - o.dwellMin) * this.rnd()) * (v.kind === 'toilet' ? 1 : per.dwell));
     if (p.until < this.t + 60) p.until = this.t + 60;
   };
+  Sim.prototype.personaStat = function (p) { const k = p.persona || 'leisure', S2 = this.pstats || (this.pstats = {}); return S2[k] || (S2[k] = { pax: 0, visits: {}, spend: 0 }); };
   Sim.prototype.leaveVenue = function (p) {
     const v = p.venue; v.inside -= p.size; p.venue = null; p.seated = false;
     p.x = v.door[0]; p.z = v.door[1];
@@ -1339,7 +1440,13 @@
     if (p.cur && p.cur.kind === 'wait' && p.cur.tArr == null) p.cur.tArr = this.t;
   };
   Sim.prototype.stepDwell = function (p) {
-    if (this.t < p.until) return;
+    if (this.t < p.until) {
+      if (!p.lounge && p.persona && this.t - (p.needT || 0) >= 300) { // every five minutes of waiting: anything they now want to do?
+        const h = (this.t - (p.needT || this.t)) / 3600; p.needT = this.t;
+        const v = this.checkNeeds(p, h, 1); if (v.length) { this.freeSeatP(p); p.visits = v; this.nextVisit(p); }
+      }
+      return;
+    }
     this.freeSeatP(p);
     if (p.cur && p.cur.kind === 'wait') { p.cur.tEnd = this.t; p.rec.push(p.cur); p.cur = null; }
     if (p.hold) { p.hold = false; p.stage--; } // rejected at the gate: go back into the boarding queue
@@ -1404,6 +1511,8 @@
         case 'conn': this.stepConnWait(p); break;
         case 'ride': this.stepRide(p); break;
         case 'claim': if (t >= p.until) this.pickUpBags(p); break;
+        case 'await': this.stepAwait(p); break;
+        case 'greet': if (t >= p.until) { p.state = 'walk'; p.goal = 'exit'; } break;
       }
       // flight closed while still on the way: missed (those already being scanned or walking through the gate still go)
       if (missCheck && !p.escort && !p.arr && p.state !== 'gone' && !p.board && p.state !== 'service' && p.state !== 'toServer' && !((p.state === 'queue' || p.state === 'overflow') && p.cur && p.cur.kind === 'board')) { const T = this.ft[p.f]; if (T && this.gateOf[p.f] && t > T.close + 120) this.missFlight(p); }
@@ -1570,6 +1679,8 @@
       }
     } else if (goal === 'spot') { tx = p.spot[0]; tz = p.spot[1]; tLv = p.spotLv || p.lv; F = p.nav; near = 10; radius = 0.6; onArrive = () => this.arriveSpot(p); }
     else if (goal === 'venue') { tx = p.venue.door[0]; tz = p.venue.door[1]; tLv = p.venue.lv; F = p.venue.field; radius = 0.9; onArrive = () => this.arriveVenue(p); }
+    else if (goal === 'gspot') { tx = p.spot[0]; tz = p.spot[1]; tLv = p.spotLv; F = this.meetField; near = 10; radius = 0.6; onArrive = () => { p.state = 'await'; p.vx = p.vz = 0; p.awaitT = this.t; if (p.greeter) p.tReady = this.t; }; }
+    else if (goal === 'meet') { const g2 = p.meet.g; if (!g2 || g2.state === 'gone') { p.goal = 'exit'; return; } if (p.meetFor !== g2) { p.meetFor = g2; p.spot = [g2.x, g2.z]; } tx = p.spot[0]; tz = p.spot[1]; tLv = g2.lv; F = this.meetField; near = 10; radius = 1.4; onArrive = () => this.greetNow(p); }
     else if (goal === 'claim') { tx = p.spot[0]; tz = p.spot[1]; tLv = p.spotLv; F = p.nav; near = 10; radius = 0.5; onArrive = () => this.arriveClaim(p); }
     else if (goal === 'exit' && p.arr) { F = this.fieldArrExit; tLv = this.arrExitLv; let bd = Infinity; for (const e of this.arrExitPts) { const d = Math.hypot(e[0] - p.x, e[1] - p.z); if (d < bd) { bd = d; tx = e[0]; tz = e[1]; } } if (tx == null) { tx = p.x; tz = p.z; } radius = 1.3; onArrive = () => this.arrExit(p); }
     else if (goal === 'exit') { F = this.fieldExit; tLv = this.exitLv; let bd = Infinity; for (const e of this.exitPts) { const d = Math.hypot(e[0] - p.x, e[1] - p.z); if (d < bd) { bd = d; tx = e[0]; tz = e[1]; } } if (tx == null) { tx = p.x; tz = p.z; } radius = 1.3; onArrive = () => { p.state = 'gone'; p.tExit = this.t; this.removed = true; this.done.push(p); }; }
@@ -1588,7 +1699,7 @@
     if (!p.escort && p.escortP && !p.byeDone && (goal === 'queue' || goal === 'exit') && (!p.cur || !LANDSIDE[p.cur.kind]) && same && field && k >= 0 && field.dist[k] < Infinity) {
       if (this.checkBye(p, field.dist[k] * CELL)) return;
     }
-    if (same && (p.escort ? goal === 'wait' : (goal === 'spot' || goal === 'venue' || goal === 'claim'))) {
+    if (same && (p.escort ? goal === 'wait' : (goal === 'spot' || goal === 'venue' || goal === 'claim' || goal === 'gspot' || goal === 'meet'))) {
       // last stretch: plan a path around benches and other obstacles
       const tgt = goal === 'venue' ? p.venue.door : p.spot;
       if (p.pathFor !== tgt) { const fd = field && k >= 0 ? field.dist[k] : Infinity; if (d < 35 || fd < 6) { p.pathFor = tgt; p.path = g.astar(p.x, p.z, tx, tz, 30000); p.pi = 0; } }
@@ -1607,6 +1718,7 @@
       if (p.stuckN >= 3 && same && (goal === 'queue' || goal === 'exit') && !p.rescue) { const pa = g.astar(p.x, p.z, tx, tz, 40000); if (pa && pa.length) { p.rescue = pa; p.ri = 0; p.rescueUntil = this.t + 40; } }
       if (p.stuckN >= 2 && same) {
         if (p.stuckN >= 3 && d < 6 && goal === 'claim') { p.stuckN = 0; p.path = null; this.arriveClaim(p); return; }
+        if (p.stuckN >= 3 && d < 8 && (goal === 'gspot' || goal === 'meet')) { p.stuckN = 0; p.path = null; onArrive(); return; }
         if (p.stuckN === 2 && (goal === 'spot' || goal === 'venue' || goal === 'claim' || (p.escort && goal === 'wait'))) { p.path = g.astar(p.x + (this.rnd() - 0.5), p.z + (this.rnd() - 0.5), p.goal === 'venue' ? p.venue.door[0] : p.spot[0], p.goal === 'venue' ? p.venue.door[1] : p.spot[1], 30000); p.pi = 0; }
         else if (p.stuckN >= 3 && d < 10) {
           p.stuckN = 0; p.path = null;
@@ -1732,16 +1844,17 @@
   };
   Sim.prototype.sample = function () {
     this.lastSample = this.t;
-    this.samples.t.push(this.t); let hall = 0, esc = 0, land = 0, chk = 0, air = 0, arr = 0;
+    this.samples.t.push(this.t); let hall = 0, esc = 0, land = 0, chk = 0, air = 0, arr = 0, gw = 0;
     for (const z of this.zones) { z.now = 0; z.seatedNow = 0; }
     for (const p of this.active) {
       hall += p.size; if (p.escort) { esc += p.size; continue; }
+      if (p.greeter) { gw += p.size; continue; }
       const a = this.area(p); if (a === 'arrivals') { arr += p.size; continue; } if (a === 'landside') land += p.size; else if (a === 'checks') chk += p.size; else air += p.size;
       if (a === 'venue') this.venueNow = (this.venueNow || 0) + p.size;
       if (p.state === 'dwell' && p.zone) { p.zone.now += p.size; if (p.seated) p.zone.seatedNow += p.size; }
     }
     for (const z of this.zones) { z.peak = Math.max(z.peak, z.now); z.peakSeated = Math.max(z.peakSeated, z.seatedNow); }
-    this.samples.arrivals.push(arr); this.samples.hall.push(hall); this.samples.esc.push(esc); this.samples.landside.push(land); this.samples.checks.push(chk); this.samples.airside.push(air);
+    this.samples.arrivals.push(arr); this.samples.welcomers.push(gw); this.greet.peak = Math.max(this.greet.peak, gw); this.samples.hall.push(hall); this.samples.esc.push(esc); this.samples.landside.push(land); this.samples.checks.push(chk); this.samples.airside.push(air);
     for (const q of this.queues) { this.samples.queues[q.id].pax.push(q.paxNow || 0); this.samples.queues[q.id].over.push(q.overNow || 0); }
   };
 
@@ -1800,7 +1913,7 @@
   Sim.prototype.results = function (opts) {
     opts = opts || {};
     const P = this.P, scn = this.scn;
-    const everyone = this.done.concat(this.active).filter(p => !p.escort), all = everyone.filter(p => !p.arr), arrAll = everyone.filter(p => p.arr);
+    const everyone = this.done.concat(this.active).filter(p => !p.escort && !p.greeter), all = everyone.filter(p => !p.arr), arrAll = everyone.filter(p => p.arr);
     const stages = {}; const byAirline = {};
     for (const p of arrAll) for (const r of p.rec) { // arrivals' checks are reported apart from departures' (arr-passport, arr-claim, …)
       if (r.tDisp == null || r.tJoin == null) continue; const k = 'arr-' + r.kind, w = (r.tDisp - r.tJoin) / 60;
@@ -1865,9 +1978,10 @@
       flights,
       peakInHall: Math.max(0, ...this.samples.hall), wellWishers: { total: this.esc.total, peakInHall: Math.max(0, ...this.samples.esc) }, staffedCounterHours: +staffedHours.toFixed(1),
       stages: stageOut, airlines, queues, resources, comfort,
-      arrivals: this.arrivalResults(arrAll)
+      arrivals: this.arrivalResults(arrAll),
+      personas: Object.keys(this.pstats || {}).map(k => { const v = this.pstats[k]; return { id: k, name: (PERSONAS[k] || {}).name || k, pax: v.pax, toilet: v.visits.toilet || 0, shop: v.visits.shop || 0, food: v.visits.food || 0, lounge: v.visits.lounge || 0, spend: Math.round(v.spend), spendPerPax: v.pax ? +(v.spend / v.pax).toFixed(2) : 0 }; })
     };
-    if (opts.series) out.series = { t: this.samples.t, hall: this.samples.hall, landside: this.samples.landside, checks: this.samples.checks, airside: this.samples.airside, arrivals: this.samples.arrivals, wellWishers: this.samples.esc, queues: this.samples.queues };
+    if (opts.series) out.series = { t: this.samples.t, hall: this.samples.hall, landside: this.samples.landside, checks: this.samples.checks, airside: this.samples.airside, arrivals: this.samples.arrivals, welcomers: this.samples.welcomers, wellWishers: this.samples.esc, queues: this.samples.queues };
     if (opts.grids) out.grids = { cell: 2, cols: this.dcols, rows: this.drows, levels: this.levels.map(l => l.id), occupancy: Array.from(this.occ, v => Math.round(v)), overLimitSec: Array.from(this.over, v => Math.round(v)), maxDensity: Array.from(this.dmax, v => +v.toFixed(2)) };
     return out;
   };
@@ -1878,6 +1992,7 @@
     for (const p of arrAll) { pax += p.size; if (p.exited) { out += p.size; for (let i = 0; i < p.size; i++) times.push((p.tExit - p.tArr) / 60); } const c = p.rec.find(r => r.kind === 'claim'); if (c) waits.push((c.tDisp - c.tJoin) / 60); if (p.rec.some(r => r.kind === 'customs')) customs += p.size; }
     return {
       passengers: pax, exited: out, stillInside: pax - out, customsChecked: customs,
+      welcomers: { total: this.greet.total, metPassengers: this.greet.met, peakWaiting: this.greet.peak, meanWaitMin: m1(mean(this.greet.waits)), p95WaitMin: m1(pct(this.greet.waits, 95)) },
       doorToExitMin: { mean: m1(mean(times)), p95: m1(pct(times, 95)) }, waitForBagsMin: { mean: m1(mean(waits)), p95: m1(pct(waits, 95)) },
       flights: this.scn.arrivals.map(f => { const st = this.arrStats[f.id] || {}; return { id: f.id, airline: f.airline, sta: f.sta, schengen: f.schengen !== false, acType: f.acType || '', pax: st.pax || 0, door: name(st.door), carousel: name(st.carousel), bags: st.bags || 0,
         doorsOpen: hhmm(st.open), firstBag: hhmm(st.firstBag), lastBag: hhmm(st.lastBag), firstOut: hhmm(st.firstOut), lastOut: hhmm(st.lastOut), meanDoorToExitMin: m1(mean(st.times || [])), p95DoorToExitMin: m1(pct(st.times || [], 95)),
@@ -1886,7 +2001,7 @@
     };
   };
 
-  const api = { DISPATCH, ARR_KEYS, flowOf, AC_TYPES, acInfo, FLIGHT_KEYS, flightParams, flightPax, flightSeats, isCustomQ, queueDist, queueToPath, offsetLine, VENUE_TYPES, CONNECTOR_TYPES, connectorPts, connectorRect, venueRect, venueDoor, lvOf, STATION_TYPES, KIND_NAMES, QUEUE_KINDS, AIRLINE_DEFAULTS, LANDSIDE, stationRect, stationPoints, zoneRect, OBJ_TYPES, objectRect, benchSeats, validateUnderlay, VERSION, create: (s, o) => new Sim(s, o), analyze, defaultScenario, normalize, queueGeometry, pathAt, counterRect, kioskRect, queueRect, counterServicePoints, kioskServicePoint, tf, toLocal, hm, fmtT, rectCorners, entrancePoint, exitPoint, mulberry32, formation };
+  const api = { PERSONAS, DISPATCH, ARR_KEYS, flowOf, AC_TYPES, acInfo, FLIGHT_KEYS, flightParams, flightPax, flightSeats, isCustomQ, queueDist, queueToPath, offsetLine, VENUE_TYPES, CONNECTOR_TYPES, connectorPts, connectorRect, venueRect, venueDoor, lvOf, STATION_TYPES, KIND_NAMES, QUEUE_KINDS, AIRLINE_DEFAULTS, LANDSIDE, stationRect, stationPoints, zoneRect, OBJ_TYPES, objectRect, benchSeats, validateUnderlay, VERSION, create: (s, o) => new Sim(s, o), analyze, defaultScenario, normalize, queueGeometry, pathAt, counterRect, kioskRect, queueRect, counterServicePoints, kioskServicePoint, tf, toLocal, hm, fmtT, rectCorners, entrancePoint, exitPoint, mulberry32, formation };
   root.CheckinSim = api;
   if (typeof module !== 'undefined') module.exports = api;
 })(typeof self !== 'undefined' ? self : this);

@@ -1,5 +1,14 @@
 # Changelog
 
+## v3.6.0 — 2026-12-11
+- Welcomers: friends and family come to meet arriving parties, timed by when they expect them out, wait in a "Welcomers" area, greet them and leave together. Share met, group size, how early they come and greeting time are settings (all arrivals, per airline, per flight).
+- Arrival settings now follow the same airline → flight pattern as departures: blank on the airline = the value for all arrivals, a flight's ⚙ overrides both.
+- Passenger kinds: business, holidaymaker, keen shopper, budget, nervous flyer, family. Each has its own appetite for shops, food and toilets and its own spend. Every five minutes of waiting airside, each passenger may decide to go somewhere, so the longer the wait, the likelier a visit; the toilet need grows with time since arriving. Mix and rates are settings.
+- HTML report: key figures, findings ("what to look at"), flights and passengers per hour, people in the building over the day, waits against targets, utilisation of every unit, queues, departures, arrivals, belts, venues, passenger kinds, floor plans with the day's footfall. Self-contained, prints to PDF.
+- Baseline comparison: keep the current layout as a baseline (or pick a saved scenario file), change things, and the report shows every key figure against it.
+- Record the view as a video (WebM) for presentations.
+- Sample terminal: meeting hall behind the customs doors; bigger toilets A.
+
 ## v3.5.0 — 2026-12-10
 - Arrivals: arrival doors (air bridge or remote stand by bus), deboarding rate, one-way gates for Schengen, arrival passport control (booths, EU booth, e-gates) for non-Schengen, baggage carousels, random customs checks, arrivals exits.
 - Bags: first bag after a set delay, then at the aircraft unloading rate; each carousel feeds bags at its own rate and shares it between the flights on it. One flight per carousel, several flights per carousel allowed. Passengers wait round the belt until their own bags are on it, then carry them out.

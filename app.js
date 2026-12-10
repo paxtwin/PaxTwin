@@ -6,7 +6,8 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import * as GFX from './gfx.js';
-export const APP_VERSION = '3.5.0';
+import { buildReport as buildHtmlReport } from './report.js';
+export const APP_VERSION = '3.6.0';
 
 const S = window.CheckinSim;
 const $ = id => document.getElementById(id);
@@ -646,7 +647,7 @@ function computeFlightColors() {
   const fs = $('fSel'); if (fs) { if (!scn.flights.some(f => f.id === oneFlight)) oneFlight = scn.flights[0] ? scn.flights[0].id : ''; fs.innerHTML = scn.flights.map(f => `<option value="${esc(f.id)}" ${f.id === oneFlight ? 'selected' : ''}>${esc(f.id)} ${esc(f.std)}</option>`).join('') + scn.arrivals.map(f => `<option value="${esc(f.id)}" ${f.id === oneFlight ? 'selected' : ''}>${esc(f.id)} arr. ${esc(f.sta)}</option>`).join(''); }
 }
 function partyColor(p) {
-  if (p.escort) return col(ESC_COL);
+  if (p.escort || p.greeter) return col(ESC_COL);
   if (colorBy === 'flight') return col(flightCol[p.f] || '#888');
   if (colorBy === 'oneflight') { if (p.f !== oneFlight) return col('#d3d7dc'); const k = p.cur ? p.cur.kind : p.route[p.stage]; return col(k === 'board' ? AREA_COL.board : AREA_COL[sim.area(p)] || '#888'); }
   if (colorBy === 'airline') { const a = sim.airline[p.al]; return col(a ? a.color : '#888'); }
@@ -667,7 +668,7 @@ function updateDynamic() {
     if (p.state === 'gone') continue;
     if (view === 'plan' ? (p.lv !== activeLv && !(p.ride && p.ride.toLv === activeLv)) : view === 'orbit' ? (p.elev || 0) > actE + 0.5 : false) continue;
     const cat = natural ? null : partyColor(p), pe = p.elev || 0;
-    const spd = p.state === 'queue' ? (p.moving ? Math.abs(p.v || 0) : 0) : (p.state === 'ride' || p.state === 'claim' || p.state === 'service' || p.state === 'dwell' || p.state === 'inside' || p.state === 'bye' || p.state === 'conn' || p.state === 'vqueue' || p.state === 'overflow') ? 0 : Math.hypot(p.vx || 0, p.vz || 0);
+    const spd = p.state === 'queue' ? (p.moving ? Math.abs(p.v || 0) : 0) : (p.state === 'ride' || p.state === 'claim' || p.state === 'await' || p.state === 'greet' || p.state === 'service' || p.state === 'dwell' || p.state === 'inside' || p.state === 'bye' || p.state === 'conn' || p.state === 'vqueue' || p.state === 'overflow') ? 0 : Math.hypot(p.vx || 0, p.vz || 0);
     const moving = spd > 0.12, amp = moving ? Math.min(0.42, 0.12 + spd * 0.24) : 0, hz = 0.55 + 0.32 * spd;
     let ci = p.id * 3;
     sim.partyItems(p, (t, x, z, hx, hz2, it) => {
@@ -881,6 +882,10 @@ function doingNow(p) {
   if (p.arr && p.state === 'walk' && p.goal === 'exit') return 'Walking to the exit';
   if (p.state === 'gone') return p.boarded ? `Boarded at ${S.fmtT(p.tExit).slice(0, 5)}` : p.missed ? `Missed the flight (${S.fmtT(p.tExit).slice(0, 5)})` : p.escort ? `Went home at ${S.fmtT(p.tExit).slice(0, 5)}` : `Left the terminal at ${S.fmtT(p.tExit).slice(0, 5)}`;
   if (p.escort) return p.state === 'bye' ? 'Saying goodbye' : p.goal === 'exit' ? 'Walking home' : 'Accompanying the party';
+  if (p.greeter) return p.state === 'greet' ? 'Welcoming their party' : p.state === 'await' ? `Waiting for ${p.f} to come out${p.tReady ? ' · ' + mmss(sim.t - p.tReady) + ' so far' : ''}` : p.goal === 'exit' ? 'Leaving with their party' : 'Walking to the meeting point';
+  if (p.state === 'await') return 'Looking for whoever came to meet them';
+  if (p.state === 'greet') return 'Hugs and hellos with their welcomers';
+  if (p.goal === 'meet') return 'Spotted their welcomers, walking over';
   const k = p.cur ? p.cur.kind : p.route[p.stage], nm = (STEP_NAME[k] || k || '').toLowerCase(), since = p.cur && p.cur.tJoin != null ? ' · ' + mmss(sim.t - p.cur.tJoin) + ' so far' : '';
   switch (p.state) {
     case 'queue': return `Queuing for ${nm}${since}`;
@@ -905,9 +910,10 @@ function renderFollow() {
   if (!p) { put('fb', `<h4>Passenger #${follow.id}</h4><p class="note">Not in the terminal at this time.</p>`); put('fbtn', `<div class="row"><button class="btn sm" data-fl="next">Another passenger</button><button class="btn sm" data-fl="stop">Stop</button></div>`); return; }
   const f = scn.flights.find(x => x.id === p.f) || scn.arrivals.find(x => x.id === p.f), al = scn.airlines.find(a => a.code === p.al), gate = p.arr ? (sim.carOf[p.f] ? 'belt ' + ((findObj('station', sim.carOf[p.f]) || {}).name || '') : '') : sim.gateOf[p.f] ? (findObj('station', sim.gateOf[p.f]) || {}).name : '';
   const std = f && !p.arr ? S.hm(f.std) : null, bags = p.arr && p.claimBags ? p.claimBags : p.bags || 0;
-  const who = p.escort ? `${p.size} well-wisher${p.size > 1 ? 's' : ''}` : p.size === 1 ? 'Travelling alone' : `Party of ${p.size}`;
+  const who = p.escort ? `${p.size} well-wisher${p.size > 1 ? 's' : ''}` : p.greeter ? `${p.size} welcomer${p.size > 1 ? 's' : ''}` : p.size === 1 ? 'Travelling alone' : `Party of ${p.size}`;
+  const pers = p.persona && S.PERSONAS[p.persona] ? S.PERSONAS[p.persona].name : '', needs = p.need ? Object.entries(p.need).map(([k, v]) => `${k}${v > 1 ? ' ×' + v : ''}`).join(', ') : '';
   let steps = '';
-  if (!p.escort) {
+  if (!p.escort && !p.greeter) {
     const recByKind = {}; for (const r of p.rec || []) recByKind[r.kind] = r;
     steps = '<ol>' + p.route.map((k, i) => {
       const r = recByKind[k], done = i < p.stage || p.state === 'gone' && (p.boarded || p.exited), now = i === p.stage && p.state !== 'gone';
@@ -920,6 +926,7 @@ function renderFollow() {
   const inT = (p.state === 'gone' ? p.tExit : sim.t) - p.tArr;
   put('fb', `<h4>${esc(who)}${f ? ' · ' + esc(f.id) : ''}</h4>
     <div class="note">${al ? esc(al.name) : esc(p.al)}${f ? (p.arr ? ' · arrived ' + esc(f.sta) : ' · departs ' + esc(f.std)) : ''}${gate ? (p.arr ? ' · ' : ' · gate ') + esc(gate) : ''}${p.escort ? '' : ` · ${bags} bag${bags === 1 ? '' : 's'}${p.trolley ? ', trolley' : ''}${p.prm ? ' · reduced mobility' : ''}${p.lounge ? ' · lounge access' : ''}`}</div>
+    ${pers ? `<div class="note">${esc(pers)}${needs ? ' · stopped at: ' + esc(needs) : ''}${p.meet && !p.greeter ? ' · being met' : ''}</div>` : p.meet && !p.greeter ? '<div class="note">Someone is coming to meet them</div>' : ''}
     <div class="st">${esc(doingNow(p))}</div>
     ${steps}
     <div class="note">In the terminal ${mmss(inT)} (arrived ${S.fmtT(p.tArr).slice(0, 5)})${std != null && p.state !== 'gone' ? ` · departure in ${mmss(std - sim.t)}` : ''}</div>`);
@@ -1144,6 +1151,7 @@ $('lvSel').onchange = e => { activeLv = e.target.value; setTimeout(buildLinks, 0
 $('vPlan').onclick = () => { setView('plan'); fitPlan(); };
 $('vOrbit').onclick = () => setView('orbit');
 $('vWalk').onclick = () => setView('walk');
+$('bRec').onclick = toggleRecord;
 $('bFollow').onclick = () => { if (follow) return stopFollow(); followPick = true; if (view === 'walk') return followRandom(); const h = $('help'); h.style.display = 'block'; h.textContent = 'Click a passenger to follow them · F picks a random one · Esc cancels'; canvas.style.cursor = 'crosshair'; };
 $('colorBy').onchange = e => { colorBy = e.target.value; colorBeforeWalk = null; $('fSel').hidden = colorBy !== 'oneflight'; lastLegend = ''; legend(); };
 $('fSel').onchange = e => { oneFlight = e.target.value; legend(); };
@@ -1165,7 +1173,7 @@ function legend() {
   else if (colorBy === 'comfort') items = [['#18794e', 'Comfortable'], ['#f2a600', 'Close'], ['#d32f2f', `Inside ${scn.params.bubble} m bubble`]];
   else if (colorBy === 'natural') items = [];
   else items = [[STATE_COL.walk, 'Walking'], [STATE_COL.queue, 'In queue'], [STATE_COL.overflow, 'Spill-over'], [STATE_COL.service, 'Being served'], [STATE_COL.dwell, 'Waiting / seated']];
-  if (colorBy !== 'natural') items.push([ESC_COL, 'Well-wishers']);
+  if (colorBy !== 'natural') items.push([ESC_COL, 'Well-wishers, welcomers']);
   $('legend').innerHTML = items.map(i => `<span><i style="background:${esc(i[0])}"></i>${esc(i[1])}</span>`).join('');
 }
 
@@ -1177,16 +1185,17 @@ let lastLegend = '';
 function hud() {
   if (!sim) return;
   if (colorBy === 'flight') { const k = flightLegend().map(i => i[1]).join('|'); if (k !== lastLegend) { lastLegend = k; legend(); } }
-  let land = 0, chk = 0, air = 0, ven = 0, spill = 0, maxW = 0, escN = 0, arrN = 0, beltN = 0;
+  let land = 0, chk = 0, air = 0, ven = 0, spill = 0, maxW = 0, escN = 0, arrN = 0, beltN = 0, gwN = 0;
   for (const p of sim.active) {
     if (p.escort) { escN += p.size; continue; }
+    if (p.greeter) { gwN += p.size; continue; }
     if (p.arr) { arrN += p.size; if (p.state === 'claim') beltN += p.size; continue; }
     const a = sim.area(p); if (a === 'landside') land += p.size; else if (a === 'checks') chk += p.size; else air += p.size; if (a === 'venue') ven += p.size;
     if (p.state === 'overflow' && p.cur && p.cur.kind !== 'board') spill += p.size;
     if ((p.state === 'queue' || p.state === 'overflow') && p.cur && p.cur.tJoin != null && p.cur.kind !== 'board') maxW = Math.max(maxW, sim.t - p.cur.tJoin);
   }
   let boarded = 0, missed = 0; for (const p of sim.done) { if (p.boarded) boarded += p.size; if (p.missed) missed += p.size; }
-  $('hud').innerHTML = `<div><span>Landside</span><b>${land}</b></div><div><span>At checks</span><b>${chk}</b></div><div><span>Airside</span><b>${air}</b></div><div><span>In shops / lounge</span><b>${ven}</b></div><div><span>Well-wishers</span><b>${escN}</b></div><div><span>Arriving</span><b>${arrN}</b></div><div><span>At the belts</span><b>${beltN}</b></div><div><span>Spill-over</span><b style="color:${spill ? 'var(--bad)' : 'inherit'}">${spill}</b></div><div><span>Longest wait now</span><b>${Math.round(maxW / 60)} min</b></div><div><span>Boarded</span><b>${boarded}</b></div><div><span>Missed flight</span><b style="color:${missed ? 'var(--bad)' : 'inherit'}">${missed}</b></div>`;
+  $('hud').innerHTML = `<div><span>Landside</span><b>${land}</b></div><div><span>At checks</span><b>${chk}</b></div><div><span>Airside</span><b>${air}</b></div><div><span>In shops / lounge</span><b>${ven}</b></div><div><span>Well-wishers</span><b>${escN}</b></div><div><span>Arriving</span><b>${arrN}</b></div><div><span>At the belts</span><b>${beltN}</b></div><div><span>Welcomers</span><b>${gwN}</b></div><div><span>Spill-over</span><b style="color:${spill ? 'var(--bad)' : 'inherit'}">${spill}</b></div><div><span>Longest wait now</span><b>${Math.round(maxW / 60)} min</b></div><div><span>Boarded</span><b>${boarded}</b></div><div><span>Missed flight</span><b style="color:${missed ? 'var(--bad)' : 'inherit'}">${missed}</b></div>`;
   $('clock').textContent = S.fmtT(sim.t);
   if (scrubPending == null && document.activeElement !== $('scrub')) $('scrub').value = Math.round(Math.min(1, Math.max(0, (sim.t - sim.t0) / (sim.t1 - sim.t0))) * 1000);
 }
@@ -1346,9 +1355,9 @@ function renderSelCard() {
       <p class="note">People are served on the arrow side and walk through. Fed by: ${feeders.length ? feeders.map(esc).join(', ') : '<b>no queue yet</b>'}.${k === 'gate' ? ' Flights today: ' + (fl.length ? fl.map(esc).join(', ') : 'none') + '.' : ''}</p>`;
   } else if (sel.type === 'zone') {
     body = `<h3 style="margin-top:0">${esc(o.name)}</h3><div class="grid2">${fld('Name', 'name', o.name, 'str')}
-      <label class="fld">For flights<select data-p="kind" data-t="str"><option value="schengen">Schengen</option><option value="nonschengen">Non-Schengen</option></select></label>
+      <label class="fld">For<select data-p="kind" data-t="str"><option value="schengen">Schengen departures</option><option value="nonschengen">Non-Schengen departures</option><option value="meet">Welcomers (arrivals hall)</option></select></label>
       ${fld('Width (m)', 'w', o.w, 'num', 'step="0.5"')}${fld('Depth (m)', 'd', o.d, 'num', 'step="0.5"')}</div>
-      <p class="note">Passengers wait here, seated on benches inside it when they can, until their boarding group is called at the nearest gate. Drag it by its dashed edge.</p>`;
+      <p class="note">${o.kind === 'meet' ? 'People meeting arriving passengers wait here until their party comes out.' : 'Passengers wait here, seated on benches inside it when they can, until their boarding group is called at the nearest gate.'} Drag it by its dashed edge.</p>`;
   } else if (sel.type === 'wall') {
     let len = 0; for (let k = 1; k < o.points.length; k++) len += Math.hypot(o.points[k][0] - o.points[k - 1][0], o.points[k][1] - o.points[k - 1][1]);
     body = `<h3 style="margin-top:0">${o.kind === 'wall' ? 'Wall' : o.kind === 'glass' ? 'Glass wall' : 'Window wall'} ${esc(o.id)}</h3><div class="grid2">
@@ -1529,7 +1538,10 @@ function renderFlights(withChart) {
       ${ap('ignoreShare', 'Ignore call %', Math.round(a.ignoreShare * 100), 'pct')}${ap('loungeShare', 'Lounge access %', Math.round((a.loungeShare || 0) * 100), 'pct')}</div>
     <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:6px;align-items:end">
       ${ap('loadFactor', 'Load factor %', Math.round((a.loadFactor != null ? a.loadFactor : 0.8) * 100), 'pct')}
-      ${[['ciOpen', 'Check-in opens (min)'], ['ciClose', 'Check-in closes (min)'], ['showMean', 'Arrive before dep. (min)'], ['showSd', 'Arrival spread (± min)']].map(([k, l]) => `<label class="fld">${l}<input type="number" data-k="airlines.${i}.${k}" data-t="numb" value="${a[k] == null ? '' : a[k]}" placeholder="${P[k]}"></label>`).join('')}</div></div>`; }).join('')}
+      ${[['ciOpen', 'Check-in opens (min)'], ['ciClose', 'Check-in closes (min)'], ['showMean', 'Arrive before dep. (min)'], ['showSd', 'Arrival spread (± min)']].map(([k, l]) => `<label class="fld">${l}<input type="number" data-k="airlines.${i}.${k}" data-t="numb" value="${a[k] == null ? '' : a[k]}" placeholder="${P[k]}"></label>`).join('')}</div>
+    <div class="note" style="margin:8px 0 2px;font-weight:600">Its arriving flights (blank = settings for all arrivals)</div>
+    <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;align-items:end">
+      ${[['arrBagShare', 'With checked bags %', 1], ['arrBagsPerPax', 'Bags per passenger', 0], ['bagFirst', 'First bag (min)', 0], ['unloadRate', 'Unloading (bags/min)', 0], ['deboardRate', 'Deboarding (pax/min)', 0], ['meetShare', 'Met by welcomers %', 1], ['customsShare', 'Customs checks %', 1]].map(([k, l, pc]) => `<label class="fld">${l}<input type="number" step="any" data-k="airlines.${i}.${k}" data-t="${pc ? 'pctb' : 'numb'}" value="${a[k] == null ? '' : pc ? r1(a[k] * 100) : a[k]}" placeholder="${k === 'customsShare' ? 'by Schengen' : pc ? r1(P[k] * 100) : P[k]}"></label>`).join('')}</div></div>`; }).join('')}
   <p class="note">Every flight of an airline uses its settings unless the flight overrides them (⚙ in the departures table). Load factor turns seats into passengers when a flight has no pax figure. Check-in and arrival times left blank use the scenario values above. SBD % = passengers with bags who use self bag drop, when the airline has it. E-tag % = of those, who skip the bag tag kiosk. No bags % = already checked in online; of those, BP at counter % still queue at a counter for a printed boarding pass. Ignore their call % = passengers who go to the gate early; a strict airline sends them back to wait.</p>
   <div class="row" style="margin-top:6px"><button class="btn sm" id="addA">Add airline</button></div>
   <h3>Departures (${scn.flights.length} flights, ${scn.flights.reduce((s, f) => s + S.flightPax(scn, f), 0)} pax)</h3>
@@ -1544,7 +1556,8 @@ function renderFlights(withChart) {
   <div class="card" style="padding:9px 10px;margin:0 0 8px"><b>For all arrivals</b> <span class="note">(a flight's ⚙ overrides these)</span>
     <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:6px;align-items:end">
     ${[['arrDoorOpen', 'Doors open after arrival (min)', 'num'], ['deboardRate', 'Deboarding (pax per min)', 'num'], ['bagFirst', 'First bag on belt (min after arrival)', 'num'], ['unloadRate', 'Unloading (bags per min)', 'num'], ['arrBagShare', 'Passengers with checked bags %', 'pct'], ['arrBagsPerPax', 'Bags per passenger with bags', 'num'],
-      ['customsSch', 'Customs checks, Schengen %', 'pct1'], ['customsNonSch', 'Customs checks, non-Schengen %', 'pct1'], ['pickupSec', 'Taking a bag off the belt (s)', 'num'], ['busCap', 'Bus capacity (pax)', 'int'], ['busRide', 'Bus ride (min)', 'num'], ['busGap', 'Time between buses (min)', 'num']]
+      ['customsSch', 'Customs checks, Schengen %', 'pct1'], ['customsNonSch', 'Customs checks, non-Schengen %', 'pct1'], ['pickupSec', 'Taking a bag off the belt (s)', 'num'], ['busCap', 'Bus capacity (pax)', 'int'], ['busRide', 'Bus ride (min)', 'num'], ['busGap', 'Time between buses (min)', 'num'],
+      ['meetShare', 'Parties met by welcomers %', 'pct'], ['meetMax', 'Welcomers per party, up to', 'int'], ['meetEarlyMin', 'Welcomers come early, from (min)', 'num'], ['meetEarlyMax', '… up to (min)', 'num'], ['greetMin', 'Greeting takes, from (min)', 'num'], ['greetMax', '… up to (min)', 'num']]
       .map(([k, l, t]) => `<label class="fld">${l}<input type="number" step="any" data-k="params.${k}" data-t="${t === 'pct1' ? 'pct' : t}" value="${t === 'pct' || t === 'pct1' ? r1(P[k] * 100) : P[k]}"></label>`).join('')}</div></div>
   ${(() => { const i = scn.arrivals.findIndex(f => f.id === openArr); return i >= 0 ? arrPanel(scn.arrivals[i], i) : ''; })()}
   <div class="row" style="margin:6px 0 8px"><button class="btn sm" id="addR">Add arrival</button></div>
@@ -1555,7 +1568,7 @@ function renderFlights(withChart) {
 }
 // per-flight settings: blank = inherited from the airline (shown greyed as placeholder)
 let openFlight = '', openArr = '';
-const ARR_FIELDS = [['arrDoorOpen', 'Doors open after arrival (min)', 'num'], ['deboardRate', 'Deboarding (pax/min)', 'num'], ['bagFirst', 'First bag (min after arrival)', 'num'], ['unloadRate', 'Unloading (bags/min)', 'num'], ['arrBagShare', 'With checked bags %', 'pct'], ['arrBagsPerPax', 'Bags per passenger', 'num'], ['customsShare', 'Customs checks %', 'pct'], ['loadFactor', 'Load factor %', 'pct']];
+const ARR_FIELDS = [['arrDoorOpen', 'Doors open after arrival (min)', 'num'], ['deboardRate', 'Deboarding (pax/min)', 'num'], ['bagFirst', 'First bag (min after arrival)', 'num'], ['unloadRate', 'Unloading (bags/min)', 'num'], ['arrBagShare', 'With checked bags %', 'pct'], ['arrBagsPerPax', 'Bags per passenger', 'num'], ['customsShare', 'Customs checks %', 'pct'], ['meetShare', 'Met by welcomers %', 'pct'], ['loadFactor', 'Load factor %', 'pct']];
 function arrPanel(f, i) {
   const base = S.flightParams(scn, Object.assign({}, f, { over: {} })), ov = f.over || {}, ac = S.acInfo(f.acType);
   const show = (v, t) => v == null || v === '' ? '' : t === 'pct' ? r1(v * 100) : v;
@@ -1598,7 +1611,7 @@ function drawArrivals() {
   const fig = $('arrFig'); if (!fig || !sim) return;
   const svg = fig.querySelector('svg'), tip = fig.querySelector('.tip');
   const t0 = sim.t0, t1 = sim.t1, bin = 900, n = Math.ceil((t1 - t0) / bin), counts = new Array(n).fill(0), arrC = new Array(n).fill(0);
-  for (const a of sim.arrivals) { const k = Math.floor((a.t - t0) / bin); if (k >= 0 && k < n) (a.arr ? arrC : counts)[k] += a.shape.size; }
+  for (const a of sim.arrivals) { if (a.greeter) continue; const k = Math.floor((a.t - t0) / bin); if (k >= 0 && k < n) (a.arr ? arrC : counts)[k] += a.shape.size; }
   const draw = () => {
     const W = svg.clientWidth, H = svg.clientHeight; if (W < 50 || H < 50) return; const pl = 30, pb = 18, pt = 6, mx = Math.max(10, ...counts.map((c, i) => c + arrC[i])), bw = (W - pl) / n;
     let s = '';
@@ -1667,8 +1680,13 @@ function renderPax() {
   <h3>Airside</h3>
   <div class="grid2">${f('EU passengers using e-gates (%)', 'egateShare', Math.round(P.egateShare * 100), 'pct')}${f('Prefer to sit while waiting (%)', 'seatShare', Math.round(P.seatShare * 100), 'pct')}
   ${f('Reaction to boarding call, up to (min)', 'callReactMax', P.callReactMax, 'num', '0.5')}${f('Early queuers arrive up to (min before boarding)', 'earlyMax', P.earlyMax, 'num')}</div>
-  <h3>Shops, food and toilets (when there is time before boarding)</h3>
-  <div class="grid2">${f('Visit toilets (%)', 'visitToilet', Math.round(P.visitToilet * 100), 'pct')}${f('Visit a shop (%)', 'visitShop', Math.round(P.visitShop * 100), 'pct')}${f('Eat or drink (%)', 'visitFood', Math.round(P.visitFood * 100), 'pct')}</div>
+  <h3>Who they are</h3>
+  <div class="grid2">${Object.entries(S.PERSONAS).filter(([k]) => k !== 'family').map(([k, v]) => `<label class="fld">${esc(v.name)} (%)<input type="number" data-k="params.personaMix.${k}" data-t="pct" value="${Math.round((P.personaMix[k] || 0) * 100)}"></label>`).join('')}</div>
+  <p class="note">Parties of three or more are mostly families; lounge passengers are mostly business travellers. The rest are drawn from this mix.</p>
+  <div class="scroll"><table><thead><tr><th>Kind</th><th class="n">Shops</th><th class="n">Food</th><th class="n">Toilets</th><th class="n">Spend</th></tr></thead><tbody>${Object.values(S.PERSONAS).map(v => `<tr><td>${esc(v.name)}</td><td class="n">×${v.shop}</td><td class="n">×${v.food}</td><td class="n">×${v.toilet}</td><td class="n">×${v.spend}</td></tr>`).join('')}</tbody></table></div>
+  <h3>Shops, food and toilets: chance per hour of waiting</h3>
+  <div class="grid2">${f('Go to the toilets (% per hour)', 'needToilet', Math.round(P.needToilet * 100), 'pct')}${f('Go into a shop (% per hour)', 'needShop', Math.round(P.needShop * 100), 'pct')}${f('Eat or drink (% per hour)', 'needFood', Math.round(P.needFood * 100), 'pct')}</div>
+  <p class="note">Every five minutes of waiting airside, each passenger may decide to go somewhere: the longer they wait, the likelier they go, times their kind's appetite above. The need for the toilets also grows with time since they arrived at the airport. They only go if there is still time before their boarding call.</p>
   <h3>Floors and wayfinding</h3>
   <div class="grid2">${f('Reduced mobility, lift only (%)', 'prmShare', Math.round(P.prmShare * 100), 'pct')}${f('Others who prefer the lift (%)', 'liftShare', Math.round(P.liftShare * 100), 'pct')}${f('Guide line pull (0.5 strong – 1 none)', 'guideCost', P.guideCost, 'num', '0.05')}</div>
   <p class="note">Guide lines make walking along them feel shorter, so people follow them when the detour is small. Compare the footfall heatmap with and without them.</p>
@@ -1687,9 +1705,11 @@ const QGROUPS = { landside: ['manual', 'sbd', 'kiosk'], checks: ['apv', 'securit
 function renderResults(force) {
   const el = $('p-results'); if (el.hidden) return;
   if (!$('resBody')) {
-    el.innerHTML = `<div class="row"><button class="btn pri sm" id="runDay">Run the whole day now</button><button class="btn sm" id="expRep">Export run report</button><button class="btn sm" id="copySum">Copy summary for Claude</button></div>
+    el.innerHTML = `<div class="row"><button class="btn pri sm" id="runDay">Run the whole day now</button><button class="btn sm" id="htmlRep">HTML report</button><button class="btn sm" id="keepBase">Keep as baseline</button><button class="btn sm" id="cmpFile">Compare with a saved scenario…</button><button class="btn sm" id="expRep">Export run data (JSON)</button><button class="btn sm" id="copySum">Copy summary for Claude</button></div><p class="note" id="baseNote"></p>
     <div class="prog" id="runProg" hidden><i></i></div><p class="note" id="resNote"></p><div id="resBody"></div>`;
     $('runDay').onclick = runDayFast; $('expRep').onclick = exportReport; $('copySum').onclick = copySummary;
+    $('htmlRep').onclick = () => htmlReport(baseline); $('keepBase').onclick = keepBaseline; $('cmpFile').onclick = () => pickFile('.json,application/json', (txt, name) => { const j = JSON.parse(txt); if (!j || !Array.isArray(j.counters)) throw new Error('not a scenario file'); delete j.appVersion; htmlReport({ scn: S.normalize(j), label: name }); }, 'text');
+    showBaseNote();
   }
   if (!sim) return;
   const R = sim.results(); const P = scn.params;
@@ -1722,6 +1742,7 @@ function renderResults(force) {
   ${R.flights.map(f => `<tr><td>${esc(f.id)}${f.schengen ? '' : ' <span class="note">non-Sch.</span>'}</td><td>${esc(f.std)}</td><td>${esc(f.gate)}</td><td>${esc(f.model === 'free' ? 'free' : f.model === 'zones' ? 'back-front' : 'groups')}</td><td class="n">${f.pax}</td><td class="n">${f.boarded}</td><td class="n" style="${f.missed ? 'color:var(--bad);font-weight:700' : ''}">${f.missed}</td><td class="n">${f.rejectedAtGate}</td><td class="n">${f.firstScan ? f.firstScan + '–' + f.lastScan : '–'}</td><td class="n">${f.lastScanBeforeStdMin != null ? f.lastScanBeforeStdMin + ' min' : '–'}</td></tr>`).join('')}
   </tbody></table></div>
   ${arrivalsHtml(R, kp)}
+  ${(R.personas || []).length ? `<h3>Passengers by kind</h3><div class="scroll"><table><thead><tr><th>Kind</th><th class="n">Pax</th><th class="n">Shop visits</th><th class="n">Food</th><th class="n">Toilets</th><th class="n">Lounge</th><th class="n">Spend / pax €</th></tr></thead><tbody>${R.personas.slice().sort((a, b) => b.pax - a.pax).map(x => `<tr><td>${esc(x.name)}</td><td class="n">${x.pax}</td><td class="n">${x.shop}</td><td class="n">${x.food}</td><td class="n">${x.toilet}</td><td class="n">${x.lounge}</td><td class="n">${x.spendPerPax.toFixed(2)}</td></tr>`).join('')}</tbody></table></div>` : ''}
   ${(R.venues || []).length ? `<h3>Shops, food, toilets, lounges</h3><div class="scroll"><table><thead><tr><th>Venue</th><th class="n">Visitors</th><th class="n">Peak inside</th><th class="n">Capacity</th><th class="n">Turned away</th><th class="n">Queue max</th><th class="n">Spend €</th></tr></thead><tbody>${R.venues.map(v => `<tr><td>${esc(v.name)}</td><td class="n">${v.visitors}</td><td class="n" style="${v.peakInside >= v.capacity ? 'color:var(--bad);font-weight:700' : ''}">${v.peakInside}</td><td class="n">${v.capacity}</td><td class="n">${v.turnedAway}</td><td class="n">${v.kind === 'toilet' ? v.queueMaxMin + ' min' : '–'}</td><td class="n">${v.spend ? v.spend.toLocaleString() : '–'}</td></tr>`).join('')}</tbody></table></div>` : ''}
   ${(R.connectors || []).length ? `<h3>Stairs, escalators, lifts</h3><div class="scroll"><table><thead><tr><th>Link</th><th class="n">Up</th><th class="n">Down</th><th class="n">Mean wait</th><th class="n">Max wait</th></tr></thead><tbody>${R.connectors.map(c => `<tr><td>${esc(c.name)}</td><td class="n">${c.ridersUp}</td><td class="n">${c.ridersDown}</td><td class="n">${c.meanWaitS} s</td><td class="n">${c.maxWaitS} s</td></tr>`).join('')}</tbody></table></div>` : ''}
   ${z.length ? `<h3>Waiting areas</h3><div class="scroll"><table><thead><tr><th>Area</th><th class="n">Seats</th><th class="n">Peak waiting</th><th class="n">Peak seated</th></tr></thead><tbody>${z.map(x => `<tr><td>${esc(x.name)}</td><td class="n">${x.seats}</td><td class="n" style="${x.peakPax > x.seats ? 'color:var(--bad);font-weight:700' : ''}">${x.peakPax}</td><td class="n">${x.peakSeated}</td></tr>`).join('')}</tbody></table></div>` : ''}
@@ -2025,14 +2046,15 @@ function exportCsv() {
   offerFile('flight-schedule.csv', 'type,flight,airline,time,pax,seats,ac_type,gate,schengen,from_to\n' + rows.join('\n') + '\n', 'Flight schedule');
 }
 // whole-day run off the main thread (falls back to the page if workers are blocked)
-function runFullDay(opts) {
+function runFullDay(opts, other) {
+  const scnRun = other || scn;
   return new Promise((resolve, reject) => {
     let w; try { w = new Worker('worker.js'); } catch (e) { w = null; }
-    const local = () => { try { const s = S.create(scn); s.runToEnd(); resolve(s.results(opts)); } catch (e) { reject(e); } };
+    const local = () => { try { const s = S.create(scnRun); s.runToEnd(); resolve(s.results(opts)); } catch (e) { reject(e); } };
     if (!w) return setTimeout(local, 30);
     w.onmessage = e => { w.terminate(); e.data.ok ? resolve(e.data.results) : reject(new Error(e.data.error)); };
     w.onerror = () => { w.terminate(); local(); };
-    w.postMessage({ id: 0, scenario: scn, opts });
+    w.postMessage({ id: 0, scenario: scnRun, opts });
   });
 }
 async function buildReport() {
@@ -2047,7 +2069,8 @@ function arrivalsHtml(R, kp) {
     ${kp('Arriving passengers', A.passengers, `${A.exited} out · ${A.stillInside} still inside`)}
     ${kp('Door to exit', A.doorToExitMin.mean + ' min', `95% within ${A.doorToExitMin.p95} min`)}
     ${kp('Waiting at the belt', A.waitForBagsMin.mean + ' min', `95% within ${A.waitForBagsMin.p95} min, for those with bags`, A.waitForBagsMin.p95 > 15 ? 'bad' : '')}
-    ${kp('Customs checks', A.customsChecked, 'passengers stopped')}</div>
+    ${kp('Customs checks', A.customsChecked, 'passengers stopped')}
+    ${A.welcomers ? kp('Welcomers', A.welcomers.total, `peak ${A.welcomers.peakWaiting} waiting · mean wait ${A.welcomers.meanWaitMin} min`) : ''}</div>
   <div class="scroll"><table><thead><tr><th>Check</th><th class="n">Pax</th><th class="n">Mean</th><th class="n">95%</th><th class="n">Max</th></tr></thead><tbody>${ak.map(k => `<tr><td>${esc(KIND_NAME[k.slice(4)] || k.slice(4))}</td><td class="n">${st[k].pax}</td><td class="n">${st[k].meanWait.toFixed(1)}</td><td class="n" style="${st[k].p95 > st[k].targetMin ? 'color:var(--bad);font-weight:700' : ''}">${st[k].p95.toFixed(1)}</td><td class="n">${st[k].maxWait.toFixed(1)}</td></tr>`).join('')}</tbody></table></div>
   <p class="note">Minutes waiting. For baggage claim: from reaching the belt until the last bag of the party is on it.</p>
   <div class="scroll"><table><thead><tr><th>Flight</th><th>Arr.</th><th>Door</th><th>Belt</th><th class="n">Pax</th><th class="n">Bags</th><th class="n">First / last bag</th><th class="n">First / last out</th><th class="n">Door→exit</th><th class="n">Belt wait</th></tr></thead><tbody>
@@ -2077,7 +2100,9 @@ function summaryMd(R) {
     A.flights.forEach(f => L.push(`| ${f.id} | ${f.sta} | ${f.schengen ? 'yes' : 'no'} | ${f.door} | ${f.carousel} | ${f.pax} | ${f.bags} | ${f.firstBag}–${f.lastBag} | ${f.firstOut}–${f.lastOut} | ${f.meanDoorToExitMin} | ${f.meanWaitForBagsMin} |`));
     L.push('', '| Belt | Flights | Bags | Most flights at once | Peak people | Mean wait | 95% wait |', '|---|---:|---:|---:|---:|---:|---:|');
     A.carousels.forEach(c => L.push(`| ${c.name} | ${c.flights} | ${c.bags} | ${c.mostFlightsAtOnce} | ${c.peakPeople} | ${c.meanWaitForBagsMin} | ${c.p95WaitForBagsMin} |`));
+    if (A.welcomers) L.push('', `- Welcomers: ${A.welcomers.total} came to meet ${A.welcomers.metPassengers} passengers; peak ${A.welcomers.peakWaiting} waiting at once; waited mean ${A.welcomers.meanWaitMin} min, 95% ${A.welcomers.p95WaitMin} min`);
   }
+  if ((R.personas || []).length) { L.push('', '## Passengers by kind', '| Kind | Pax | Shop visits | Food | Toilets | Lounge | Spend per pax € |', '|---|---:|---:|---:|---:|---:|---:|'); R.personas.forEach(x => L.push(`| ${x.name} | ${x.pax} | ${x.shop} | ${x.food} | ${x.toilet} | ${x.lounge} | ${x.spendPerPax} |`)); }
   L.push('', '## Queues', '| Queue | Feeds | Lanes × length × width | Fits (pax) | Peak (pax) | Peak spill-over | Spill-over pax·min |', '|---|---|---|---:|---:|---:|---:|');
   for (const q of R.queues) { const o = scn.queues.find(x => x.id === q.id) || {}; L.push(`| ${q.name || q.id} | ${q.kind}: ${(o.targets || []).join(', ')} | ${q.lanes} × ${q.laneLength} m × ${q.laneWidth} m | ${q.capacityPax} | ${q.maxPax} | ${q.maxOverflowPax} | ${q.overflowPaxMinutes} |`); }
   L.push('', '## Units', '| Unit | Mode | Airlines | Open h | Busy % | Parties |', '|---|---|---|---:|---:|---:|');
@@ -2098,6 +2123,71 @@ function summaryMd(R) {
   L.push('', '## Request', 'Suggest changes to counter modes and staffing, security lanes, APV and passport units, queue sharing (individual vs shared), lane counts and sizes, seating, gate allocation and boarding rules that cut the 95% waits, spill-over and missed flights without adding staff hours, while keeping aisles and the personal bubble. Return the changed queues as JSON in the checkin-sim-queues/1 format so they can be imported.');
   return L.join('\n');
 }
+// ---- HTML report, with an optional baseline to compare against
+let baseline = null;
+function showBaseNote() { const n = $('baseNote'); if (n) n.textContent = baseline ? `Baseline kept: "${baseline.scn.name}" (${baseline.label}). The HTML report compares the current layout with it.` : 'Tip: keep the current layout as a baseline, change things, then make the HTML report to see the difference.'; }
+function keepBaseline() { baseline = { scn: clone(scn), label: 'kept at ' + new Date().toLocaleTimeString().slice(0, 5) }; showBaseNote(); toast('Baseline kept. Change the layout or settings, then make the HTML report.', 4000); }
+async function htmlReport(base) {
+  try {
+    toast(base ? 'Simulating both days for the comparison…' : 'Simulating the whole day for the report…', 15000);
+    const R = await runFullDay({ series: true, grids: true });
+    const B = base ? { scn: base.scn, label: base.label, R: await runFullDay({ series: true }, base.scn) } : null;
+    const images = planImages(R);
+    const html = buildHtmlReport({ scn, R, base: B, images, version: APP_VERSION, generated: new Date().toLocaleString() });
+    lastReportHtml = html;
+    await saveFile('report-' + slug(scn.name) + (B ? '-vs-baseline' : '') + '.html', html, 'text/html'); toast('Report ready', 3000);
+  } catch (e) { toast('Report failed: ' + e.message, 6000); }
+}
+let lastReportHtml = '';
+// a picture of each floor's plan with the day's footfall over it
+function planImages(R) {
+  const out = [], keep = { view, lv: activeLv, cx: plan.cx, cz: plan.cz, zoom: plan.zoom, sel, heat: heatMode };
+  const dyn = Object.values(D).concat(Object.values(HUM).map(h => h.mesh));
+  try {
+    sel = null; heatMode = 'off'; if (view !== 'plan') setView('plan');
+    dyn.forEach(m => { m.visible = false; }); linkGroup.visible = false; followMark.visible = false;
+    const g = R.grids, cw = canvas.width, ch = canvas.height, k = cw / (canvas.getBoundingClientRect().width || cw);
+    for (const L of scn.levels) {
+      // frame just this floor, then crop the picture to it
+      const B = L.bounds || { x0: 0, z0: 0, x1: scn.hall.w, z1: scn.hall.d }, bw = B.x1 - B.x0 + 4, bd = B.z1 - B.z0 + 4, cssW = cw / k, cssH = ch / k;
+      activeLv = L.id; plan.zoom = Math.min(cssW / bw, cssH / bd); plan.cx = (B.x0 + B.x1) / 2; plan.cz = (B.z0 + B.z1) / 2; updatePlanCam(); sizeLabels(); buildStatic(); applyLevelVis(); renderer.render(scene, camPlan);
+      const px = v => cw / 2 + (v - plan.cx) * plan.zoom * k, pz = v => ch / 2 + (v - plan.cz) * plan.zoom * k;
+      const sx = Math.max(0, Math.floor(px(B.x0 - 2))), sz0 = Math.max(0, Math.floor(pz(B.z0 - 2))), sw = Math.min(cw - sx, Math.ceil(bw * plan.zoom * k)), sh = Math.min(ch - sz0, Math.ceil(bd * plan.zoom * k));
+      const full = document.createElement('canvas'); full.width = cw; full.height = ch; const x = full.getContext('2d'); x.fillStyle = '#e9ebee'; x.fillRect(0, 0, cw, ch); x.drawImage(canvas, 0, 0);
+      if (g) {
+        const li = g.levels.indexOf(L.id), n = g.cols * g.rows, occ = g.occupancy.slice(li * n, (li + 1) * n); let mx = 0; for (const v of occ) mx = Math.max(mx, v);
+        const sz = g.cell * plan.zoom * k;
+        for (let j = 0; j < g.rows; j++) for (let i = 0; i < g.cols; i++) { const v = occ[j * g.cols + i]; if (!(v > 0) || !mx) continue; const f = Math.sqrt(v / mx); x.fillStyle = `rgba(${Math.round(255 - 79 * f)},${Math.round(214 - 188 * f)},${Math.round(170 - 170 * f)},${(0.12 + 0.55 * f).toFixed(2)})`; x.fillRect(cw / 2 + (i * g.cell - plan.cx) * plan.zoom * k, ch / 2 + (j * g.cell - plan.cz) * plan.zoom * k, sz + 0.5, sz + 0.5); }
+      }
+      const c = document.createElement('canvas'); c.width = sw; c.height = sh; c.getContext('2d').drawImage(full, sx, sz0, sw, sh, 0, 0, sw, sh);
+      out.push({ title: L.name || L.id, src: c.toDataURL('image/jpeg', 0.86) });
+    }
+  } finally {
+    dyn.forEach(m => { m.visible = true; }); linkGroup.visible = true;
+    activeLv = keep.lv; plan.cx = keep.cx; plan.cz = keep.cz; plan.zoom = keep.zoom; sel = keep.sel; heatMode = keep.heat;
+    if (keep.view !== 'plan') setView(keep.view); else { updatePlanCam(); buildStatic(); } syncLvSel(); applyLevelVis();
+  }
+  return out;
+}
+async function saveFile(filename, data, mime) {
+  if (downloads) { try { await downloads.save({ filename, data }); return; } catch (e) { if (e && e.code === 'declined') return; } }
+  const url = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type: mime || 'application/octet-stream' }));
+  const a = document.createElement('a'); a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+// ---- screen recording of the 3D view, for presentations
+let rec = null;
+function toggleRecord() {
+  const b = $('bRec');
+  if (rec) { rec.r.stop(); return; }
+  if (!canvas.captureStream || !window.MediaRecorder) return toast('This browser cannot record video', 4000);
+  const mime = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find(m => MediaRecorder.isTypeSupported(m)) || '';
+  const r = new MediaRecorder(canvas.captureStream(30), mime ? { mimeType: mime, videoBitsPerSecond: 8e6 } : undefined), chunks = [], t0 = Date.now();
+  r.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+  r.onstop = () => { clearInterval(rec.tick); rec = null; b.textContent = '● Record'; b.classList.remove('rec'); recorded = new Blob(chunks, { type: 'video/webm' }); saveFile('terminal-' + slug(scn.name) + '-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.webm', recorded); };
+  r.start(1000); rec = { r, tick: setInterval(() => { const s2 = Math.round((Date.now() - t0) / 1000); b.textContent = `■ Stop ${Math.floor(s2 / 60)}:${String(s2 % 60).padStart(2, '0')}`; }, 500) };
+  b.classList.add('rec'); b.textContent = '■ Stop 0:00'; toast('Recording the view. Play, walk or follow someone, then press Stop.', 4000);
+}
+let recorded = null;
 function exportReport() { toast('Simulating the whole day for the report…', 8000); buildReport().then(r => offerFile('run-report-' + slug(scn.name) + '.json', JSON.stringify(r, null, 1), 'Run report')).catch(e => toast('Report failed: ' + e.message, 5000)); }
 function copySummary() {
   toast('Simulating the whole day…', 8000);
@@ -2198,4 +2288,4 @@ buildStatic(); resetSim();
 applyQuality(); buildStatic(); computeFlightColors();
 renderLayout(); renderFlights(false); renderPax(); legend(); syncLvSel();
 requestAnimationFrame(frame);
-window.__app = { get frames() { return frames; }, liveHeatCells() { if (!LIVE.mesh) return -1; let n = 0; const d = LIVE.tex.image.data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; }, get geo() { return ana.geo; }, get composer() { return composer; }, get follow() { return follow; }, startFollow, followRandom, stopFollow, findParty, setQuality, drawQueue(points) { startDraw('queue'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, get flightCol() { return flightCol; }, get ana() { return ana; }, select(type, id) { setSel({ type, id }); }, drawWall(points, kind) { pushUndo(); const w = { id: newId('W', scn.walls), kind: kind || 'wall', level: activeLv, points, thickness: 0.2 }; scn.walls.push(w); commit('layout', { noUndo: true }); return w.id; }, version: APP_VERSION, setLv(l) { activeLv = l; syncLvSel(); renderLayout(); }, get sim() { return sim; }, get scn() { return scn; }, updatePlanCam, sizeLabels, setSel, setView, togglePlay, fitPlan, plan, orbit, walk, runDayFast, renderResults, showTab };
+window.__app = { get frames() { return frames; }, htmlReport, keepBaseline, get lastReport() { return lastReportHtml; }, get recorded() { return recorded; }, toggleRecord, liveHeatCells() { if (!LIVE.mesh) return -1; let n = 0; const d = LIVE.tex.image.data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; }, get geo() { return ana.geo; }, get composer() { return composer; }, get follow() { return follow; }, startFollow, followRandom, stopFollow, findParty, setQuality, drawQueue(points) { startDraw('queue'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, get flightCol() { return flightCol; }, get ana() { return ana; }, select(type, id) { setSel({ type, id }); }, drawWall(points, kind) { pushUndo(); const w = { id: newId('W', scn.walls), kind: kind || 'wall', level: activeLv, points, thickness: 0.2 }; scn.walls.push(w); commit('layout', { noUndo: true }); return w.id; }, version: APP_VERSION, setLv(l) { activeLv = l; syncLvSel(); renderLayout(); }, get sim() { return sim; }, get scn() { return scn; }, updatePlanCam, sizeLabels, setSel, setView, togglePlay, fitPlan, plan, orbit, walk, runDayFast, renderResults, showTab };

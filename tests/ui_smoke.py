@@ -185,6 +185,26 @@ async def main():
         txt = await E("document.getElementById('resBody').textContent")
         check('results include arrivals, belts and door-to-exit times', 'Arriving passengers' in txt and 'Belt 1' in txt and await E('__app.sim.results().arrivals.passengers') > 100)
 
+        txt = await E("document.getElementById('resBody').textContent")
+        check('results show welcomers and passengers by kind', 'Welcomers' in txt and 'Passengers by kind' in txt and 'Keen shopper' in txt)
+
+        # HTML report comparing a changed layout with a kept baseline
+        await pg.click('#keepBase'); await pg.wait_for_timeout(200)
+        await E("__app.scn.counters.find(c=>c.id==='C4').mode='closed'")
+        await pg.click('#htmlRep')
+        for _ in range(120):
+            await pg.wait_for_timeout(1000)
+            if await E('__app.lastReport.length') > 0: break
+        rep = await E('__app.lastReport')
+        check('HTML report with KPIs, charts, findings, plans and the baseline comparison', 'Key figures' in rep and '<svg' in rep and 'What to look at' in rep and 'data:image/jpeg' in rep and 'vs baseline' not in rep and 'compared with' in rep and '▲' in rep or '▼' in rep, f'{len(rep)} chars')
+        open(os.path.join(tmp, 'report.html'), 'w').write(rep)
+        await E("__app.scn.counters.find(c=>c.id==='C4').mode='manual'")
+
+        # record a few seconds of the 3D view
+        await E("__app.setView('orbit')"); await E('__app.toggleRecord()'); await E('__app.togglePlay()'); await pg.wait_for_timeout(2500); await E('__app.togglePlay()'); await E('__app.toggleRecord()'); await pg.wait_for_timeout(1500)
+        check('video recording of the view', await E('__app.recorded && __app.recorded.size') > 2000, str(await E('__app.recorded && __app.recorded.size')))
+        await E("__app.setView('plan')")
+
         # results after an hour
         await E('__app.sim.runUntil(__app.sim.t0 + 3600)'); await E("__app.showTab('results')"); await pg.wait_for_timeout(800)
         check('results panel fills in', await E("document.querySelectorAll('#resBody .kpi').length") >= 6)

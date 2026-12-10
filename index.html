@@ -46,7 +46,7 @@ select.sel{height:36px;border:1px solid var(--line);border-radius:10px;backgroun
 .menu>div button:hover{background:var(--panel)}.menu>div hr{border:0;border-top:1px solid var(--line);margin:4px 0}
 </style>
 <claude-header class="top" id="top">
-  <span class="brand">Terminal flow simulator <span id="ver" class="ver" title="App version">v3.5.0</span></span>
+  <span class="brand">Terminal flow simulator <span id="ver" class="ver" title="App version">v3.6.0</span></span>
   <div class="seg" role="group" aria-label="View">
     <button id="vPlan" aria-pressed="true">Plan</button><button id="vOrbit" aria-pressed="false">3D</button><button id="vWalk" aria-pressed="false">Walk</button>
   </div>
@@ -159,6 +159,7 @@ td input,td select{height:28px;border:1px solid var(--line);border-radius:6px;ba
 .follow li.now{font-weight:600}
 .follow li.todo{opacity:.55}
 .follow .st{background:#fff4d6;color:#5c4400;border-radius:8px;padding:6px 8px;margin-top:6px}
+.btn.rec{background:#c62828;color:#fff;border-color:#c62828}
 .help{position:absolute;left:50%;bottom:96px;transform:translateX(-50%);background:#101418;color:#fff;border-radius:10px;padding:8px 14px;font-size:13px;display:none;text-align:center}
 .cross{position:absolute;left:50%;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;display:none;pointer-events:none}
 .cross::before,.cross::after{content:"";position:absolute;background:#fff;mix-blend-mode:difference}
@@ -182,6 +183,7 @@ td input,td select{height:28px;border:1px solid var(--line);border-radius:6px;ba
     <div class="box">
       <div class="row"><label>Colour <select id="colorBy"><option value="natural">natural look</option><option value="area">by journey stage</option><option value="airline">by airline</option><option value="flight">by flight</option><option value="oneflight">one flight</option><option value="route">by process</option><option value="comfort">by personal space</option><option value="state">by activity</option></select></label>
       <select id="fSel" hidden aria-label="Flight to highlight"></select>
+      <button class="btn sm" id="bRec" title="Record the view as a video (WebM) for presentations">● Record</button>
       <button class="btn sm" id="bFollow" title="Click a passenger to ride along with them (F = random passenger)">Follow a passenger</button>
       <label>Graphics <select id="quality"><option value="cinematic">cinematic</option><option value="real">realistic</option><option value="fast">fast</option></select></label>
       <label>Labels <select id="labelsSel"><option value="on">on</option><option value="off">off</option></select></label>
