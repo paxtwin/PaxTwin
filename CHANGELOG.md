@@ -1,5 +1,16 @@
 # Changelog
 
+## v3.5.0 — 2026-12-10
+- Arrivals: arrival doors (air bridge or remote stand by bus), deboarding rate, one-way gates for Schengen, arrival passport control (booths, EU booth, e-gates) for non-Schengen, baggage carousels, random customs checks, arrivals exits.
+- Bags: first bag after a set delay, then at the aircraft unloading rate; each carousel feeds bags at its own rate and shares it between the flights on it. One flight per carousel, several flights per carousel allowed. Passengers wait round the belt until their own bags are on it, then carry them out.
+- Arrival settings for all flights, overridable per flight (doors open, deboarding, first bag, unloading, share with bags, bags per passenger, customs %, door, belt).
+- Arrivals results: door-to-exit times, waiting at the belt, first/last bag and first/last passenger out per flight, belt use, customs checks. Also in the summary for Claude.
+- Queues link to units by dragging from the queue's exit node in the plan; link lines are drawn. Shared queues now send the next party to the unit that has been free longest (or nearest, in link order, random).
+- Live heat maps: people per m² right now, and a fading trail of where people walked in the last 10 minutes.
+- Sample terminal: closed arrival corridors upstairs, separate arrivals escalators and stairs, baggage hall with three belts, passport control and customs; departures and arrivals never share space.
+- Fix: passengers wedged in a dead end (bench rows, pillars) now plan a path out; missed flights in the sample fell from about 30 to 8.
+- Station "Serves departing / arriving passengers" for passport, e-gate, APV and security units; exits can be marked for arrivals.
+
 ## v3.4.0 — 2026-12-10
 - People: jointed figures (legs with knees, arms, head, hair) that walk, stand, sit on benches and push trolleys; children are smaller; natural winter clothing, skin and hair colours.
 - "Natural look" colouring (switched on automatically in Walk, previous colouring comes back when you leave Walk).

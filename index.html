@@ -46,7 +46,7 @@ select.sel{height:36px;border:1px solid var(--line);border-radius:10px;backgroun
 .menu>div button:hover{background:var(--panel)}.menu>div hr{border:0;border-top:1px solid var(--line);margin:4px 0}
 </style>
 <claude-header class="top" id="top">
-  <span class="brand">Terminal flow simulator <span id="ver" class="ver" title="App version">v3.4.0</span></span>
+  <span class="brand">Terminal flow simulator <span id="ver" class="ver" title="App version">v3.5.0</span></span>
   <div class="seg" role="group" aria-label="View">
     <button id="vPlan" aria-pressed="true">Plan</button><button id="vOrbit" aria-pressed="false">3D</button><button id="vWalk" aria-pressed="false">Walk</button>
   </div>
@@ -185,7 +185,8 @@ td input,td select{height:28px;border:1px solid var(--line);border-radius:6px;ba
       <button class="btn sm" id="bFollow" title="Click a passenger to ride along with them (F = random passenger)">Follow a passenger</button>
       <label>Graphics <select id="quality"><option value="cinematic">cinematic</option><option value="real">realistic</option><option value="fast">fast</option></select></label>
       <label>Labels <select id="labelsSel"><option value="on">on</option><option value="off">off</option></select></label>
-      <label>Heat <select id="heat"><option value="off">off</option><option value="over">crowding</option><option value="occ">footfall</option></select></label></div>
+      <label>Heat <select id="heat"><option value="off">off</option><option value="now">people per m² now</option><option value="flow">where people walked, last 10 min</option><option value="over">crowding over the day</option><option value="occ">footfall over the day</option></select></label></div>
+      <div class="legend" id="heatLeg" hidden style="display:none"></div>
       <div class="legend" id="legend"></div>
     </div>
   </div>

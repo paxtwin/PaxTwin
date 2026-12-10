@@ -122,7 +122,7 @@ test('a terminal where every queue is drawn by hand runs cleanly', () => {
   const sim = S.create(s, { batch: true }); let worst = 0, checks = 0;
   while (sim.t < sim.t1) {
     sim.runUntil(sim.t + 600, 1e9);
-    for (const q of sim.queues) for (const p of q.list) if (p.state === 'queue' && !p.walking) { worst = Math.max(worst, S.queueDist(q.o, p.x, p.z)); checks++; }
+    for (const q of sim.queues) for (const p of q.list) if (p.state === 'queue' && p.s > 0) { const at = S.pathAt(q.g, p.s); worst = Math.max(worst, S.queueDist(q.o, at[0], at[1])); checks++; } // where the party stands on its lane
   }
   sim.runToEnd(); const r = sim.results();
   assert.ok(checks > 50, 'people were queuing: ' + checks);
@@ -150,12 +150,47 @@ test('flights inherit airline settings and can override them', () => {
   sim.runToEnd(); assert.equal(sim.results().stillInHall, 0);
 });
 
+// ---------------------------------------------------------------- arrivals
+test('baggage timing: first bag delay, more bags take longer, a shared belt slows both flights', () => {
+  const base = () => { const s = sample(); s.flights = []; s.arrivals = [{ id: 'X1', airline: 'A', sta: '10:00', pax: 150, schengen: true, door: 'D1', carousel: 'B1', over: {} }]; return s; };
+  const run = s => { const sim = S.create(s, { batch: true }); sim.runToEnd(); return sim.results().arrivals.flights; };
+  const one = run(base())[0];
+  assert.equal(one.firstBag, '10:12', 'first bag 12 min after arrival (default)');
+  const s2 = base(); s2.arrivals[0].over = { bagFirst: 20 }; assert.equal(run(s2)[0].firstBag, '10:20', 'per-flight first-bag override');
+  const s3 = base(); s3.arrivals[0].over = { arrBagShare: 1, arrBagsPerPax: 2 }; const heavy = run(s3)[0];
+  assert.ok(heavy.bags > one.bags && heavy.lastBag > one.lastBag, `more bags, later last bag (${one.bags}→${heavy.bags}, ${one.lastBag}→${heavy.lastBag})`);
+  const s4 = base(); s4.arrivals.push({ id: 'X2', airline: 'B', sta: '10:00', pax: 150, schengen: true, door: 'D2', carousel: 'B1', over: {} });
+  s4.stations.find(o => o.id === 'B1').feedRate = 10; const both = run(s4);
+  const s5 = base(); s5.stations.find(o => o.id === 'B1').feedRate = 10; const alone = run(s5)[0];
+  assert.ok(both[0].lastBag > alone.lastBag || both[1].lastBag > alone.lastBag, 'two flights on one belt share its feed');
+  assert.equal(both[0].carousel, both[1].carousel);
+});
+
+test('remote stand: passengers come in by the busload', () => {
+  const s = sample(); s.flights = []; s.params.busCap = 50;
+  s.stations.find(o => o.id === 'D1').mode = 'bus';
+  s.arrivals = [{ id: 'X1', airline: 'A', sta: '10:00', pax: 150, schengen: true, door: 'D1', carousel: '', over: {} }];
+  const sim = S.create(s, { batch: true }); const t = sim.arrivals.filter(a => a.arr).map(a => a.t).sort((a, b) => a - b);
+  const groups = []; for (const x of t) { if (!groups.length || x - groups[groups.length - 1][0] > 60) groups.push([x]); else groups[groups.length - 1].push(x); }
+  assert.ok(groups.length >= 3 && groups.length <= 4, `${groups.length} busloads`);
+  sim.runToEnd(); assert.equal(sim.results().arrivals.stillInside, 0);
+});
+
+test('shared queue: longest-free unit takes the next party, not always the nearest', () => {
+  const run = pol => { const s = sample(); s.arrivals = []; s.flights = s.flights.filter(f => f.airline === 'C').slice(0, 3); s.queues.find(q => q.id === 'Q2').dispatch = pol; const sim = S.create(s, { batch: true }); sim.runToEnd(); return ['C4', 'C5', 'C6', 'C7'].map(id => sim.res[id].served); };
+  const near = run('nearest'), fair = run('free'), spread = a => Math.max(...a) - Math.min(...a);
+  assert.ok(spread(fair) < spread(near), `served per counter: nearest ${near}, longest-free ${fair}`);
+  const ord = run('order'); assert.ok(ord[0] >= ord[3], `in link order fills the first counter first: ${ord}`);
+});
+
 // ---------------------------------------------------------------- the whole sample day, with invariants
 test('full sample day: everyone accounted for, nobody inside walls or lanes, capacities respected', () => {
   const sim = S.create(sample(), { batch: true });
   const problems = [];
   const note = m => { if (problems.length < 25) problems.push(S.fmtT(sim.t) + ' ' + m); };
-  const free = new Set(['walk', 'dwell', 'linger', 'overflow', 'bye', 'vqueue', 'conn']);
+  const free = new Set(['walk', 'dwell', 'linger', 'overflow', 'bye', 'vqueue', 'conn', 'claim']);
+  // where each flow may be: arrivals stay in their corridors upstairs and in the baggage hall (x < 55) downstairs; departures never go there
+  const arrZone = p => p.lv === 'L1' ? (p.z < 3.3 || p.z > 71.7 || (p.x < 7.1 && (p.z < 16.6 || p.z > 58.4))) : p.x < 55.2;
   let checks = 0;
   const t0 = Date.now();
   while (!sim.finished()) {
@@ -163,10 +198,18 @@ test('full sample day: everyone accounted for, nobody inside walls or lanes, cap
     checks++;
     for (const p of sim.active) {
       // people standing or walking in the open are never inside a wall, counter, bench or other obstacle
-      if (free.has(p.state) && !p.seated && sim.G(p.lv).isHard(p.x, p.z)) note(`party ${p.id} (${p.state}/${p.goal}) inside an obstacle at ${p.x.toFixed(1)},${p.z.toFixed(1)} on ${p.lv}`);
+      const sitting = p.seated || (p.seat && p.spot && Math.hypot(p.x - p.spot[0], p.z - p.spot[1]) < 1.4); // sitting down or about to
+      if (free.has(p.state) && !sitting && sim.G(p.lv).isHard(p.x, p.z)) note(`party ${p.id} (${p.state}/${p.goal}) inside an obstacle at ${p.x.toFixed(1)},${p.z.toFixed(1)} on ${p.lv}`);
       // well-wishers never stand in queue lanes
       if (p.escort) for (const q of sim.queues) { if (q.lv !== p.lv) continue; const l = S.toLocal(q.o, p.x, p.z), r = S.queueRect(q.o); if (l[0] > r.x0 + 0.1 && l[0] < r.x1 - 0.1 && l[1] > r.z0 + 0.1 && l[1] < r.z1 - 0.1) note(`well-wisher ${p.id} inside queue ${q.id}`); }
     }
+    for (const p of sim.active) {
+      if (p.state === 'ride' || p.state === 'conn') continue;
+      if (p.arr && !arrZone(p)) note(`arriving party ${p.id} (${p.state}/${p.goal}) outside the arrivals area at ${p.x.toFixed(1)},${p.z.toFixed(1)} on ${p.lv}`);
+      if (!p.arr && arrZone(p)) note(`departing party ${p.id} (${p.state}/${p.goal}) inside the arrivals area at ${p.x.toFixed(1)},${p.z.toFixed(1)} on ${p.lv}`);
+    }
+    // one party per spot round a carousel
+    for (const c of sim.carousels) { const by = new Set(); for (const sl of c.slots) if (sl.by) { if (by.has(sl.by)) note(`party ${sl.by.id} holds two spots at ${c.o.name}`); by.add(sl.by); } }
     // queues keep their order and spacing (the snake never overlaps itself)
     for (const q of sim.queues) for (let i = 1; i < q.list.length; i++) { const a = q.list[i - 1], b = q.list[i]; if (b.s > a.s - a.len - sim.P.gap + 0.05) note(`queue ${q.id}: parties ${a.id}/${b.id} overlap`); }
     // one party per server
@@ -192,8 +235,23 @@ test('full sample day: everyone accounted for, nobody inside walls or lanes, cap
   for (const k of ['manual', 'sbd', 'kiosk', 'apv', 'security', 'egate', 'passport', 'board']) assert.ok(r.stages[k] && r.stages[k].pax > 0, `${k} used`);
   assert.ok(r.stages.security.p95 < 30, 'security 95% wait is sane');
   // report shape stays stable for the Claude skill
-  for (const k of ['passengers', 'boarded', 'missedFlight', 'journeyMin', 'stages', 'queues', 'resources', 'flights', 'zones', 'venues', 'connectors', 'comfort', 'wellWishers']) assert.ok(k in r, `results has ${k}`);
+  for (const k of ['passengers', 'boarded', 'missedFlight', 'journeyMin', 'stages', 'queues', 'resources', 'flights', 'zones', 'venues', 'connectors', 'comfort', 'wellWishers', 'arrivals']) assert.ok(k in r, `results has ${k}`);
+  // arrivals: everyone gets out; the right checks for the right passengers; bags never collected before they are on the belt
+  const A = r.arrivals, arr = sim.done.filter(p => p.arr);
+  assert.ok(A.passengers > 1000, 'arrivals generated'); assert.equal(A.exited, A.passengers, 'every arriving passenger leaves the building');
+  let schPass = 0, nonSchOneway = 0, early = 0, wrongBelt = 0, custS = 0, nS = 0, custN = 0, nN = 0;
+  for (const p of arr) {
+    const f = sim.scn.arrivals.find(x => x.id === p.f), sch = f.schengen !== false, kinds = p.rec.map(x => x.kind);
+    if (sch && kinds.some(k => /passport|egate/.test(k))) schPass++;
+    if (!sch && kinds.includes('oneway')) nonSchOneway++;
+    const c = p.rec.find(x => x.kind === 'claim'); if (c) { if (c.tEnd < p.bagReady - 0.01) early++; if (c.car !== sim.carOf[p.f]) wrongBelt++; }
+    if (sch) { nS += p.size; if (kinds.includes('customs')) custS += p.size; } else { nN += p.size; if (kinds.includes('customs')) custN += p.size; }
+  }
+  assert.equal(schPass, 0, 'Schengen arrivals never pass passport control'); assert.equal(nonSchOneway, 0, 'non-Schengen arrivals go through passport control, not the one-way gate');
+  assert.equal(early, 0, 'nobody leaves the belt before their bags arrive'); assert.equal(wrongBelt, 0, 'each flight uses one carousel');
+  assert.ok(custS / nS < 0.04 && custN / nN > custS / nS, `customs picks few Schengen and more non-Schengen passengers (${custS}/${nS}, ${custN}/${nN})`);
+  for (const f of A.flights) assert.ok(f.carousel && f.firstBag && f.lastBag >= f.firstBag, `${f.id} has a belt and bag times`);
   assert.ok(checks > 50, 'checked through the day');
-  console.log(`  full day: ${r.passengers} pax, ${r.boarded} boarded, ${r.missedFlight} missed, ${secs.toFixed(1)} s`);
+  console.log(`  full day: ${r.passengers} departing (${r.boarded} boarded, ${r.missedFlight} missed), ${A.passengers} arriving (door to exit ${A.doorToExitMin.mean} min), ${secs.toFixed(1)} s`);
   assert.ok(secs < 60, `a full day simulates in under a minute (took ${secs.toFixed(1)} s)`);
 });

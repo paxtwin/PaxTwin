@@ -114,7 +114,7 @@ async def main():
         cols = await E("Object.values(__app.flightCol)")
         check('colour by flight: legend lists flights now in the terminal', await E("document.querySelectorAll('#legend span').length") >= 3 and len(set(cols)) >= 4)
         await pg.select_option('#colorBy', 'oneflight'); await pg.wait_for_timeout(300)
-        check('one-flight highlight offers a flight picker', await E("!document.getElementById('fSel').hidden && document.getElementById('fSel').options.length") == await E('__app.scn.flights.length'))
+        check('one-flight highlight offers a flight picker', await E("!document.getElementById('fSel').hidden && document.getElementById('fSel').options.length") == await E('__app.scn.flights.length + __app.scn.arrivals.length'))
         await pg.select_option('#colorBy', 'area'); await E("__app.showTab('layout')")
 
         # follow a passenger in plan, then ride along in walk mode
@@ -163,6 +163,27 @@ async def main():
         before = await E('JSON.stringify(__app.scn)')
         await pg.click('#bFile'); await pg.click('button[data-act=openScn]'); await pg.set_input_files('#fileIn', scn_file); await pg.wait_for_timeout(1000)
         check('scenario saves and loads back unchanged', await E('JSON.stringify(__app.scn)') == before)
+
+        # link a queue to another counter by dragging from its exit node
+        await E("__app.setView('plan'); __app.setLv('L0'); __app.fitPlan()"); await pg.wait_for_timeout(400)
+        pos = await E("(()=>{const r=document.getElementById('cv').getBoundingClientRect(),P=__app.plan,g=__app.geo['Q2'],c=__app.scn.counters.find(c=>c.id==='C8');P.zoom=14;P.cx=(g.exit[0]+c.x)/2;P.cz=(g.exit[1]+c.z)/2;__app.updatePlanCam();const sx=(x,z)=>[r.left+r.width/2+(x-P.cx)*P.zoom,r.top+r.height/2+(z-P.cz)*P.zoom];return sx(g.exit[0],g.exit[1]).concat(sx(c.x,c.z))})()")
+        await pg.wait_for_timeout(300)
+        await pg.mouse.move(pos[0], pos[1]); await pg.mouse.down(); await pg.mouse.move((pos[0]+pos[2])/2, (pos[1]+pos[3])/2, steps=3); await pg.mouse.move(pos[2], pos[3], steps=3); await pg.mouse.up(); await pg.wait_for_timeout(600)
+        check('drag from a queue node links it to a counter', 'C8' in await E("__app.scn.queues.find(q=>q.id==='Q2').targets"), str(await E("__app.scn.queues.find(q=>q.id==='Q2').targets")))
+        await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(500)
+
+        # arrivals: carousel card, live heat map during the morning arrivals wave
+        await E("__app.select('station','B1')"); await pg.wait_for_timeout(300)
+        check('baggage belt card', 'Bags onto the belt per minute' in await E("document.getElementById('selCard').textContent"))
+        await E("__app.setSel(null); __app.sim.runUntil(__app.sim.t0 + 2.2*3600)"); await pg.select_option('#heat', 'now'); await pg.wait_for_timeout(800)
+        cells = await E('__app.liveHeatCells()')
+        await pg.select_option('#heat', 'flow'); await E('__app.togglePlay()'); await pg.wait_for_timeout(1500); await E('__app.togglePlay()'); await pg.wait_for_timeout(400)
+        cells2 = await E('__app.liveHeatCells()')
+        check('live heat map: density now and the walking trail', cells > 20 and cells2 > 20 and not await E("document.getElementById('heatLeg').hidden"), f'{cells} / {cells2} cells')
+        await pg.select_option('#heat', 'off')
+        await E("__app.showTab('results')"); await pg.wait_for_timeout(900)
+        txt = await E("document.getElementById('resBody').textContent")
+        check('results include arrivals, belts and door-to-exit times', 'Arriving passengers' in txt and 'Belt 1' in txt and await E('__app.sim.results().arrivals.passengers') > 100)
 
         # results after an hour
         await E('__app.sim.runUntil(__app.sim.t0 + 3600)'); await E("__app.showTab('results')"); await pg.wait_for_timeout(800)
