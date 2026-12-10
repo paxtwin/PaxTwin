@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-export const APP_VERSION = '3.2.0';
+export const APP_VERSION = '3.3.0';
 
 const S = window.CheckinSim;
 const $ = id => document.getElementById(id);
@@ -552,15 +552,16 @@ function updatePlanCam() {
 }
 function fitPlan() { const r = canvas.getBoundingClientRect(), W = r.width || 800, H = r.height || 600, hudH = 84; plan.zoom = Math.min(W / (scn.hall.w + 6), (H - hudH) / (scn.hall.d + 6)); plan.cx = scn.hall.w / 2; plan.cz = scn.hall.d / 2 + hudH / 2 / plan.zoom; updatePlanCam(); sizeLabels(); }
 function updateOrbitCam() {
-  const c = Math.cos(orbit.pitch); camPersp.position.set(orbit.tx + orbit.dist * c * Math.sin(orbit.yaw), orbit.dist * Math.sin(orbit.pitch), orbit.tz + orbit.dist * c * Math.cos(orbit.yaw));
-  camPersp.lookAt(orbit.tx, 0, orbit.tz);
+  const c = Math.cos(orbit.pitch), ty = orbit.ty || 0; camPersp.position.set(orbit.tx + orbit.dist * c * Math.sin(orbit.yaw), ty + orbit.dist * Math.sin(orbit.pitch), orbit.tz + orbit.dist * c * Math.cos(orbit.yaw));
+  camPersp.lookAt(orbit.tx, ty, orbit.tz);
 }
 function updateWalkCam() { camPersp.position.set(walk.x, walk.y + 1.65, walk.z); camPersp.rotation.set(walk.pitch, walk.yaw, 0, 'YXZ'); }
 function setView(v) {
   if (document.pointerLockElement) document.exitPointerLock();
   view = v; ['Plan', 'Orbit', 'Walk'].forEach(n => $('v' + n).setAttribute('aria-pressed', String(v === n.toLowerCase())));
-  if (v === 'orbit') { orbit.tx = scn.hall.w / 2; orbit.tz = scn.hall.d / 2; }
-  if (v === 'walk') { const e = scn.entrances[0]; if (e) { const p = S.entrancePoint(e, scn, 0.5); walk.x = p[0]; walk.z = p[1] - 2; walk.lv = lvOfO(e); walk.y = elevOf(walk.lv); } walk.yaw = 0; walk.pitch = -0.05; walk.ride = null; }
+  if (v === 'orbit' && !follow) { orbit.tx = scn.hall.w / 2; orbit.tz = scn.hall.d / 2; orbit.ty = 0; }
+  if (v === 'orbit' && follow) { orbit.dist = Math.min(orbit.dist, 16); orbit.pitch = Math.min(orbit.pitch, 0.6); }
+  if (v === 'walk' && !follow) { const e = scn.entrances[0]; if (e) { const p = S.entrancePoint(e, scn, 0.5); walk.x = p[0]; walk.z = p[1] - 2; walk.lv = lvOfO(e); walk.y = elevOf(walk.lv); } walk.yaw = 0; walk.pitch = -0.05; walk.ride = null; }
   applyQuality(); buildStatic(); applyLevelVis();
   const help = $('help');
   if (v === 'walk') { help.innerHTML = 'Click the view to look around · <b>W A S D</b> move · <b>Shift</b> run · <b>Esc</b> release mouse'; help.style.display = 'block'; $('cross').style.display = 'block'; }
@@ -595,6 +596,116 @@ function pick(w) {
   return best;
 }
 
+// ---------------------------------------------------------------- follow a passenger
+let follow = null, followPick = false;
+const followMark = new THREE.Group(); scene.add(followMark); followMark.visible = false;
+{
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.75, 0.95, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xf2a600, transparent: true, opacity: 0.95, depthWrite: false }));
+  ring.position.y = 0.04; followMark.add(ring);
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.55, 16).rotateX(Math.PI), new THREE.MeshBasicMaterial({ color: 0xf2a600 })); cone.position.y = 2.6; cone.name = 'arrow'; followMark.add(cone);
+}
+function findParty(id) { if (!sim) return null; return sim.active.find(p => p.id === id) || sim.done.find(p => p.id === id) || null; }
+function pickParty(w) {
+  if (!w || !sim) return null; let best = null, bd = 2.5;
+  for (const p of sim.active) { if (p.lv !== activeLv && view !== 'walk') continue; const d = Math.hypot(p.x - w[0], p.z - w[1]) + (p.escort ? 0.6 : 0); if (d < bd) { bd = d; best = p; } }
+  return best;
+}
+function followRandom() {
+  if (!sim || !sim.active.length) return toast('Nobody in the terminal yet · press Play first');
+  const pool = sim.active.filter(p => !p.escort && p.route.length && p.stage < 2 && (view === 'walk' || p.lv === activeLv));
+  const all = pool.length ? pool : sim.active.filter(p => !p.escort);
+  if (!all.length) return toast('Nobody to follow right now');
+  startFollow(all[Math.floor(Math.random() * all.length)]);
+}
+function startFollow(p) {
+  followPick = false; canvas.style.cursor = ''; $('help').style.display = 'none';
+  const prevMode = follow ? follow.mode : 'eyes';
+  follow = { id: p.id, mode: prevMode, yaw: Math.atan2(-(p.hx || 0), -(p.hz || -1)), since: sim.t };
+  if (view === 'orbit') { orbit.dist = Math.min(orbit.dist, 16); orbit.pitch = Math.min(Math.max(orbit.pitch, 0.35), 0.6); }
+  if (view === 'plan') plan.zoom = Math.max(plan.zoom, 12);
+  if (view === 'walk' && document.pointerLockElement) document.exitPointerLock();
+  followMark.visible = true; $('bFollow').textContent = 'Stop following'; renderFollow(); $('follow').classList.add('on');
+}
+function stopFollow() {
+  follow = null; followPick = false; canvas.style.cursor = ''; followMark.visible = false; $('follow').classList.remove('on'); $('bFollow').textContent = 'Follow a passenger';
+  if (view !== 'walk' || !$('help').textContent.includes('W A S D')) $('help').style.display = 'none';
+  if (view === 'walk') { walk.pitch = -0.05; walk.y = elevOf(walk.lv); }
+}
+function followStep(dt) {
+  const p = findParty(follow.id); if (!p) { followMark.visible = false; return; }
+  const el = p.elev != null ? p.elev : elevOf(p.lv), gone = p.state === 'gone';
+  followMark.visible = !gone; followMark.position.set(p.x, el, p.z); const ar = followMark.getObjectByName('arrow'); ar.position.y = 2.6 + Math.sin(performance.now() / 300) * 0.12; ar.visible = view !== 'walk';
+  if (p.lv !== activeLv && !gone) { activeLv = p.lv; syncLvSel(); applyLevelVis(); }
+  // heading, smoothed so the camera doesn't jitter when people shuffle in a queue
+  const sp = Math.hypot(p.vx || 0, p.vz || 0), hx = sp > 0.15 ? p.vx / sp : (p.hx || 0), hz = sp > 0.15 ? p.vz / sp : (p.hz || -1);
+  const target = Math.atan2(-hx, -hz); let d = target - follow.yaw; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
+  follow.yaw += d * Math.min(1, dt * (sp > 0.15 ? 2.5 : 0.8));
+  const k = Math.min(1, dt * 6);
+  if (view === 'plan') { plan.cx += (p.x - plan.cx) * k; plan.cz += (p.z - plan.cz) * k; updatePlanCam(); }
+  else if (view === 'orbit') { orbit.tx += (p.x - orbit.tx) * k; orbit.tz += (p.z - orbit.tz) * k; orbit.ty = (orbit.ty || 0) + (el + 1 - (orbit.ty || 0)) * k; }
+  else if (view === 'walk') {
+    const fx = -Math.sin(follow.yaw), fz = -Math.cos(follow.yaw);
+    if (follow.mode === 'eyes') { walk.x = p.x + fx * 0.25; walk.z = p.z + fz * 0.25; walk.y = el; walk.yaw = follow.yaw; walk.pitch = -0.08; }
+    else { const tx = p.x - fx * 4, tz = p.z - fz * 4; walk.x += (tx - walk.x) * k; walk.z += (tz - walk.z) * k; walk.y = el + 0.9; walk.yaw = follow.yaw; walk.pitch = -0.28; }
+    walk.lv = p.lv;
+  }
+}
+const STEP_NAME = Object.assign({}, S.KIND_NAMES, { wait: 'Wait airside', board: 'Boarding' });
+const mmss = s => { s = Math.max(0, Math.round(s)); const m = Math.floor(s / 60); return m >= 60 ? Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') + ' min' : m + ' min'; };
+function doingNow(p) {
+  if (p.state === 'gone') return p.boarded ? `Boarded at ${S.fmtT(p.tExit).slice(0, 5)}` : p.missed ? `Missed the flight (${S.fmtT(p.tExit).slice(0, 5)})` : p.escort ? `Went home at ${S.fmtT(p.tExit).slice(0, 5)}` : `Left the terminal at ${S.fmtT(p.tExit).slice(0, 5)}`;
+  if (p.escort) return p.state === 'bye' ? 'Saying goodbye' : p.goal === 'exit' ? 'Walking home' : 'Accompanying the party';
+  const k = p.cur ? p.cur.kind : p.route[p.stage], nm = (STEP_NAME[k] || k || '').toLowerCase(), since = p.cur && p.cur.tJoin != null ? ' · ' + mmss(sim.t - p.cur.tJoin) + ' so far' : '';
+  switch (p.state) {
+    case 'queue': return `Queuing for ${nm}${since}`;
+    case 'overflow': return `Waiting outside the full queue for ${nm}${since}`;
+    case 'toServer': return `Called forward to ${nm}`;
+    case 'service': return k === 'board' ? 'Scanning boarding pass' : `Being served at ${nm}`;
+    case 'through': case 'recompose': return `Passing through ${nm}`;
+    case 'conn': return 'Waiting for the escalator, stairs or lift';
+    case 'ride': return 'On the escalator, stairs or lift';
+    case 'inside': return `In ${p.venue && p.venue.o ? p.venue.o.name : 'a shop'}`;
+    case 'vqueue': return `Queuing at ${p.venue && p.venue.o ? p.venue.o.name : 'the toilets'}`;
+    case 'dwell': return p.seated ? 'Sitting, waiting for the boarding call' : 'Standing, waiting for the boarding call';
+    case 'bye': return 'Saying goodbye to well-wishers';
+    default: return p.goal === 'venue' ? `Walking to ${p.venue && p.venue.o ? p.venue.o.name : 'a shop'}` : p.goal === 'exit' ? 'Walking out' : nm ? `Walking to ${nm}` : 'Walking';
+  }
+}
+function renderFollow() {
+  const el = $('follow'), p = follow && findParty(follow.id); if (!follow) return;
+  // body and buttons are updated separately, and only when they change, so a click never lands on a button that is being replaced
+  const put = (cls, html) => { let n = el.querySelector('.' + cls); if (!n) { n = document.createElement('div'); n.className = cls; el.appendChild(n); } if (n._h !== html) { n._h = html; n.innerHTML = html; } };
+  if (!el.querySelector('.fb')) { el.innerHTML = ''; put('fb', ''); put('fbtn', ''); }
+  if (!p) { put('fb', `<h4>Passenger #${follow.id}</h4><p class="note">Not in the terminal at this time.</p>`); put('fbtn', `<div class="row"><button class="btn sm" data-fl="next">Another passenger</button><button class="btn sm" data-fl="stop">Stop</button></div>`); return; }
+  const f = scn.flights.find(x => x.id === p.f), al = scn.airlines.find(a => a.code === p.al), gate = sim.gateOf[p.f] ? (findObj('station', sim.gateOf[p.f]) || {}).name : '';
+  const std = f ? S.hm(f.std) : null, bags = p.bags || 0;
+  const who = p.escort ? `${p.size} well-wisher${p.size > 1 ? 's' : ''}` : p.size === 1 ? 'Travelling alone' : `Party of ${p.size}`;
+  let steps = '';
+  if (!p.escort) {
+    const recByKind = {}; for (const r of p.rec || []) recByKind[r.kind] = r;
+    steps = '<ol>' + p.route.map((k, i) => {
+      const r = recByKind[k], done = i < p.stage || p.state === 'gone' && p.boarded, now = i === p.stage && p.state !== 'gone';
+      let t = '';
+      if (r && r.tJoin != null && r.tDisp != null) t = 'waited ' + mmss(r.tDisp - r.tJoin); else if (now && p.cur && p.cur.tJoin != null) t = mmss(sim.t - p.cur.tJoin) + '…';
+      if (k === 'wait' && p.visits && p.visits.length) t = p.visits.length + ' stop' + (p.visits.length > 1 ? 's' : '');
+      return `<li class="${done ? 'done' : now ? 'now' : 'todo'}"><span>${done ? '✓' : now ? '▶' : '○'}</span><span>${esc(STEP_NAME[k] || k)}</span><span class="note">${t}</span></li>`;
+    }).join('') + '</ol>';
+  }
+  const inT = (p.state === 'gone' ? p.tExit : sim.t) - p.tArr;
+  put('fb', `<h4>${esc(who)}${f ? ' · ' + esc(f.id) : ''}</h4>
+    <div class="note">${al ? esc(al.name) : esc(p.al)}${f ? ' · departs ' + esc(f.std) : ''}${gate ? ' · gate ' + esc(gate) : ''}${p.escort ? '' : ` · ${bags} bag${bags === 1 ? '' : 's'}${p.trolley ? ', trolley' : ''}${p.prm ? ' · reduced mobility' : ''}${p.lounge ? ' · lounge access' : ''}`}</div>
+    <div class="st">${esc(doingNow(p))}</div>
+    ${steps}
+    <div class="note">In the terminal ${mmss(inT)} (arrived ${S.fmtT(p.tArr).slice(0, 5)})${std != null && p.state !== 'gone' ? ` · departure in ${mmss(std - sim.t)}` : ''}</div>`);
+  put('fbtn', `<div class="row" style="margin-top:8px;flex-wrap:wrap">${view === 'walk' ? `<button class="btn sm" data-fl="eyes" aria-pressed="${follow.mode === 'eyes'}">Their eyes</button><button class="btn sm" data-fl="behind" aria-pressed="${follow.mode === 'behind'}">Behind them</button>` : `<button class="btn sm" data-fl="walk">Ride along in 3D</button>`}<button class="btn sm" data-fl="next">Another</button><button class="btn sm" data-fl="stop">Stop (Esc)</button></div>`);
+}
+$('follow').addEventListener('click', ev => {
+  const b = ev.target.closest('button'); if (!b) return; const a = b.dataset.fl;
+  if (a === 'stop') stopFollow(); else if (a === 'next') followRandom();
+  else if (a === 'eyes' || a === 'behind') { follow.mode = a; renderFollow(); }
+  else if (a === 'walk') { follow.mode = 'behind'; setView('walk'); $('help').style.display = 'none'; $('cross').style.display = 'none'; renderFollow(); }
+});
+
 // ---------------------------------------------------------------- input
 let drag = null;
 canvas.addEventListener('contextmenu', e => e.preventDefault());
@@ -605,6 +716,7 @@ canvas.addEventListener('pointerdown', ev => {
     if (!document.pointerLockElement) { try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => { }); } catch (e) { } }
     drag = { mode: 'look', x: ev.clientX, y: ev.clientY }; return;
   }
+  if (followPick && ev.button === 0 && view !== 'walk') { const p = pickParty(w); if (p) startFollow(p); else toast('No passenger there · click closer to someone, or press F for a random one'); return; }
   if (view === 'orbit') { drag = { mode: ev.button === 2 || ev.shiftKey ? 'opan' : 'orbit', x: ev.clientX, y: ev.clientY, moved: 0, w }; return; }
   if (drawMode && ev.button === 0) { drawClick(w, ev.detail >= 2); return; }
   if (ev.button === 0) {
@@ -725,6 +837,9 @@ function liveLayout() { if (liveRaf) return; liveRaf = requestAnimationFrame(() 
 const typing = el => el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA');
 document.addEventListener('keydown', ev => {
   if (typing(document.activeElement)) { if (ev.key === 'Escape') document.activeElement.blur(); return; }
+  if ((follow || followPick) && ev.key === 'Escape') { stopFollow(); return; }
+  if (ev.key === 'f' || ev.key === 'F') { if (!ev.ctrlKey && !ev.metaKey) { followRandom(); return; } }
+  if (follow && view === 'walk' && /^[wasd]$/i.test(ev.key)) { stopFollow(); walk.lv = activeLv; }
   if (drawMode) { if (ev.key === 'Enter') { ev.preventDefault(); finishDraw(); } else if (ev.key === 'Escape') cancelDraw(); else if (ev.key === 'Backspace') { ev.preventDefault(); drawMode.points.pop(); drawRefresh(); } return; }
   const k = ev.key.toLowerCase();
   if (view === 'walk') walk.keys[k] = true;
@@ -800,6 +915,7 @@ $('lvSel').onchange = e => { activeLv = e.target.value; if (sel) { const o = fin
 $('vPlan').onclick = () => { setView('plan'); fitPlan(); };
 $('vOrbit').onclick = () => setView('orbit');
 $('vWalk').onclick = () => setView('walk');
+$('bFollow').onclick = () => { if (follow) return stopFollow(); followPick = true; if (view === 'walk') return followRandom(); const h = $('help'); h.style.display = 'block'; h.textContent = 'Click a passenger to follow them · F picks a random one · Esc cancels'; canvas.style.cursor = 'crosshair'; };
 $('colorBy').onchange = e => { colorBy = e.target.value; $('fSel').hidden = colorBy !== 'oneflight'; lastLegend = ''; legend(); };
 $('fSel').onchange = e => { oneFlight = e.target.value; legend(); };
 $('quality').value = quality;
@@ -1768,10 +1884,11 @@ function frame(now) {
     sim.runUntil(sim.t + dtR * speed, 30);
     if (sim.finished()) { playing = false; updatePlayBtn(); toast('Day finished · see Results'); renderResults(true); }
   }
-  if (view === 'walk') { walkStep(dtR); updateWalkCam(); } else if (view === 'orbit') updateOrbitCam();
+  if (follow) followStep(dtR);
+  if (view === 'walk') { if (!follow) walkStep(dtR); updateWalkCam(); } else if (view === 'orbit') updateOrbitCam();
   updateDynamic();
   renderer.render(scene, view === 'plan' ? camPlan : camPersp); frames++;
-  if (now - lastHud > 200) { hud(); lastHud = now; }
+  if (now - lastHud > 200) { hud(); lastHud = now; if (follow) renderFollow(); }
   if (now - lastRes > 1500) { lastRes = now; if (!$('p-results').hidden) renderResults(); if (sel && sel.type === 'queue' && playing) { const c = $('selCard'); if (c && !c.contains(document.activeElement)) renderSelCard(); } }
   if (heatMode !== 'off' && now - lastHeat > 1000) { lastHeat = now; updateHeat(); }
   requestAnimationFrame(frame);
@@ -1784,4 +1901,4 @@ buildStatic(); resetSim();
 applyQuality(); buildStatic(); computeFlightColors();
 renderLayout(); renderFlights(false); renderPax(); legend(); syncLvSel();
 requestAnimationFrame(frame);
-window.__app = { get frames() { return frames; }, setQuality, drawQueue(points) { startDraw('queue'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, get flightCol() { return flightCol; }, get ana() { return ana; }, select(type, id) { setSel({ type, id }); }, drawWall(points, kind) { pushUndo(); const w = { id: newId('W', scn.walls), kind: kind || 'wall', level: activeLv, points, thickness: 0.2 }; scn.walls.push(w); commit('layout', { noUndo: true }); return w.id; }, version: APP_VERSION, setLv(l) { activeLv = l; syncLvSel(); renderLayout(); }, get sim() { return sim; }, get scn() { return scn; }, updatePlanCam, sizeLabels, setSel, setView, togglePlay, fitPlan, plan, orbit, walk, runDayFast, renderResults, showTab };
+window.__app = { get frames() { return frames; }, get follow() { return follow; }, startFollow, followRandom, stopFollow, findParty, setQuality, drawQueue(points) { startDraw('queue'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, get flightCol() { return flightCol; }, get ana() { return ana; }, select(type, id) { setSel({ type, id }); }, drawWall(points, kind) { pushUndo(); const w = { id: newId('W', scn.walls), kind: kind || 'wall', level: activeLv, points, thickness: 0.2 }; scn.walls.push(w); commit('layout', { noUndo: true }); return w.id; }, version: APP_VERSION, setLv(l) { activeLv = l; syncLvSel(); renderLayout(); }, get sim() { return sim; }, get scn() { return scn; }, updatePlanCam, sizeLabels, setSel, setView, togglePlay, fitPlan, plan, orbit, walk, runDayFast, renderResults, showTab };

@@ -114,6 +114,19 @@ async def main():
         check('one-flight highlight offers a flight picker', await E("!document.getElementById('fSel').hidden && document.getElementById('fSel').options.length") == await E('__app.scn.flights.length'))
         await pg.select_option('#colorBy', 'area'); await E("__app.showTab('layout')")
 
+        # follow a passenger in plan, then ride along in walk mode
+        await E("__app.setView('plan')"); await pg.keyboard.press('f'); await pg.wait_for_timeout(1500)
+        fid = await E('__app.follow && __app.follow.id')
+        pos = await E(f"(()=>{{const p=__app.findParty({fid or 0});return p?[p.x,p.z,__app.plan.cx,__app.plan.cz]:null}})()")
+        card = await E("document.getElementById('follow').classList.contains('on') && document.querySelectorAll('#follow li').length")
+        check('follow: plan camera centres on the passenger, card shows their steps', bool(fid) and pos and abs(pos[0]-pos[2]) < 3 and abs(pos[1]-pos[3]) < 3 and card and card >= 3, str(pos) + ' ' + str(card))
+        await pg.click('#follow button[data-fl=walk]'); await E('__app.togglePlay()'); await pg.wait_for_timeout(2500); await E('__app.togglePlay()')
+        d = await E(f"(()=>{{const p=__app.findParty({fid or 0});return p?Math.hypot(p.x-__app.walk.x,p.z-__app.walk.z):99}})()")
+        check('follow: walk view rides behind the passenger', d < 6, f'{d:.1f} m')
+        await pg.keyboard.press('Escape'); await pg.wait_for_timeout(300)
+        check('Esc stops following', await E('__app.follow') is None and not await E("document.getElementById('follow').classList.contains('on')"))
+        await E("__app.setView('plan')")
+
         # underlay import: good and bad
         good = os.path.join(tmp, 'u.underlay.json'); bad = os.path.join(tmp, 'bad.json')
         json.dump({'schema': 'checkin-sim-underlay/1', 'units': 'm', 'layers': [{'name': 'W', 'role': 'wall', 'level': 'L0', 'polylines': [[[60, 40], [70, 40]]]}]}, open(good, 'w'))
