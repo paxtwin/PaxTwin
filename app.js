@@ -1,0 +1,1456 @@
+import * as THREE from 'three';
+
+const S = window.CheckinSim;
+const $ = id => document.getElementById(id);
+const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const r1 = v => (Math.round(v * 10) / 10);
+const clone = o => JSON.parse(JSON.stringify(o));
+const PAL = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
+const LS_KEY = 'checkin-sim-scenario-v1';
+
+// ---------------------------------------------------------------- state
+let scn = loadLocal() || S.defaultScenario();
+let ana = S.analyze(scn);
+let sim = null;
+let playing = false, speed = 30, view = 'plan';
+let sel = null; // {type, id}
+let snap = 0.1;
+const undoStack = [];
+let colorBy = 'area', heatMode = 'off';
+const tex = { floor: null, wall: null, tile: 1.2 };
+
+function loadLocal() { try { const t = localStorage.getItem(LS_KEY); return t ? S.normalize(JSON.parse(t)) : null; } catch (e) { return null; } }
+function saveLocal() { try { localStorage.setItem(LS_KEY, JSON.stringify(scn)); } catch (e) { } }
+function toast(msg, ms) { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('on'), ms || 2600); }
+function pushUndo() { undoStack.push(JSON.stringify(scn)); if (undoStack.length > 60) undoStack.shift(); }
+function undo() { if (!undoStack.length) return toast('Nothing to undo'); scn = S.normalize(JSON.parse(undoStack.pop())); if (sel && !findObj(sel.type, sel.id)) sel = null; commit('layout', { noUndo: true }); toast('Undone'); }
+
+function coll(type) { return { counter: scn.counters, kiosk: scn.kiosks, queue: scn.queues, entrance: scn.entrances, exit: scn.exits, object: scn.objects, station: scn.stations, zone: scn.zones, venue: scn.venues, connector: scn.connectors }[type]; }
+function findObj(type, id) { const c = coll(type); return c ? c.find(o => o.id === id) : null; }
+function newId(prefix, list) { let i = 1; while (list.some(o => o.id === prefix + i)) i++; return prefix + i; }
+
+// ---------------------------------------------------------------- three.js setup
+const canvas = $('cv');
+let renderer;
+try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }); }
+catch (e) { $('loading').textContent = 'This browser could not start WebGL graphics. Try Chrome or Edge with hardware acceleration on.'; throw e; }
+$('loading').remove();
+renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#e9ebee');
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8d939b, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.5); sun.position.set(30, 60, 50); scene.add(sun);
+const camPlan = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 2000); camPlan.up.set(0, 0, -1);
+const camPersp = new THREE.PerspectiveCamera(50, 1, 0.1, 2000); camPersp.rotation.order = 'YXZ';
+const plan = { cx: 50, cz: 37.5, zoom: 8 };
+const orbit = { yaw: 0.35, pitch: 0.72, dist: 95, tx: 50, tz: 37.5 };
+const walk = { x: 50, z: 70, yaw: 0, pitch: -0.05, keys: {}, lv: 'L0', y: 0, ride: null };
+
+const M = {
+  floor: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 }),
+  wall: new THREE.MeshStandardMaterial({ color: 0xd4d8dd, roughness: 0.9, side: THREE.DoubleSide }),
+  desk: new THREE.MeshStandardMaterial({ color: 0xf3f2ef, roughness: 0.6 }),
+  manual: new THREE.MeshStandardMaterial({ color: 0x3b4754, roughness: 0.6 }),
+  sbd: new THREE.MeshStandardMaterial({ color: 0x0e7490, roughness: 0.5 }),
+  closed: new THREE.MeshStandardMaterial({ color: 0xa3abb4, roughness: 0.8 }),
+  conveyor: new THREE.MeshStandardMaterial({ color: 0x24282d, roughness: 0.7 }),
+  agent: new THREE.MeshStandardMaterial({ color: 0x0f2a4a, roughness: 0.7 }),
+  kiosk: new THREE.MeshStandardMaterial({ color: 0xf6f6f4, roughness: 0.4 }),
+  screen: new THREE.MeshStandardMaterial({ color: 0x1d4ed8, emissive: 0x1d4ed8, emissiveIntensity: 0.6 }),
+  post: new THREE.MeshStandardMaterial({ color: 0xb9c0c8, metalness: 0.6, roughness: 0.35 }),
+  belt: new THREE.MeshStandardMaterial({ color: 0x1f2a44, roughness: 0.6 }),
+  beltLine: new THREE.LineBasicMaterial({ color: 0x1f2a44 }),
+  ent: new THREE.MeshBasicMaterial({ color: 0x101418 }),
+  exit: new THREE.MeshBasicMaterial({ color: 0xffd84a }),
+  selFill: new THREE.MeshBasicMaterial({ color: 0xffd84a, transparent: true, opacity: 0.35, depthWrite: false }),
+  selLine: new THREE.LineBasicMaterial({ color: 0xb08900 }),
+  warnFill: new THREE.MeshBasicMaterial({ color: 0xc62828, transparent: true, opacity: 0.18, depthWrite: false }),
+  qTint: { manual: new THREE.MeshBasicMaterial({ color: 0x1d4ed8, transparent: true, opacity: 0.07, depthWrite: false }), sbd: new THREE.MeshBasicMaterial({ color: 0x0e7490, transparent: true, opacity: 0.09, depthWrite: false }), kiosk: new THREE.MeshBasicMaterial({ color: 0xa15c00, transparent: true, opacity: 0.08, depthWrite: false }) },
+  under: new THREE.LineBasicMaterial({ color: 0x5b6672, transparent: true, opacity: 0.8 })
+};
+const G = { box: new THREE.BoxGeometry(1, 1, 1), plane: new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), post: new THREE.CylinderGeometry(0.03, 0.03, 1, 8).translate(0, 0.5, 0), postBase: new THREE.CylinderGeometry(0.17, 0.17, 0.03, 16).translate(0, 0.015, 0), person: new THREE.CapsuleGeometry(0.19, 0.97, 4, 10).translate(0, 0.675, 0), head: new THREE.SphereGeometry(0.115, 12, 8).translate(0, 1.5, 0), agent: new THREE.CapsuleGeometry(0.2, 0.9, 4, 10).translate(0, 0.65, 0) };
+
+function gridTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 512; const g = c.getContext('2d');
+  g.fillStyle = '#e8e6e1'; g.fillRect(0, 0, 512, 512);
+  g.strokeStyle = '#dad7d0'; g.lineWidth = 2; for (let i = 0; i <= 5; i++) { g.beginPath(); g.moveTo(i * 102.4, 0); g.lineTo(i * 102.4, 512); g.moveTo(0, i * 102.4); g.lineTo(512, i * 102.4); g.stroke(); }
+  g.strokeStyle = '#c8c4bb'; g.lineWidth = 4; g.strokeRect(0, 0, 512, 512);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
+const gridTex = gridTexture();
+
+const staticGroup = new THREE.Group(); scene.add(staticGroup);
+let TG = staticGroup, activeLv = 'L0';
+const levelGroups = {}, underGroups = {};
+const elevOf = lv => { const L = (scn.levels || []).find(l => l.id === lv); return L ? +L.elev || 0 : 0; };
+const lvOfO = o => (o && o.level) || 'L0';
+function LG(o) { return levelGroups[typeof o === 'string' ? o : lvOfO(o)] || staticGroup; }
+function lvVisible(lv) { return view === 'plan' ? lv === activeLv : view === 'orbit' ? elevOf(lv) <= elevOf(activeLv) + 0.01 : true; }
+function applyLevelVis() {
+  for (const L of scn.levels) { const v = lvVisible(L.id); if (levelGroups[L.id]) levelGroups[L.id].visible = v; if (underGroups[L.id]) underGroups[L.id].visible = v; }
+  selGroup.position.y = sel ? elevOf(sel.type === 'connector' ? (findObj('connector', sel.id) || {}).from : lvOfO(findObj(sel.type, sel.id))) : 0;
+  if (heatMesh) heatMesh.position.y = elevOf(activeLv) + 0.04;
+}
+const underGroup = new THREE.Group(); scene.add(underGroup);
+const selGroup = new THREE.Group(); scene.add(selGroup);
+let labels = [];
+const disposables = [];
+
+function makeLabel(text, opt) {
+  opt = opt || {};
+  const fs = 44, pad = 14, c = document.createElement('canvas'), g = c.getContext('2d');
+  g.font = `700 ${fs}px Manrope, system-ui, sans-serif`;
+  const w = Math.ceil(g.measureText(text).width) + pad * 2, h = fs + pad;
+  c.width = w; c.height = h;
+  g.font = `700 ${fs}px Manrope, system-ui, sans-serif`;
+  g.fillStyle = opt.bg || 'rgba(255,255,255,.92)';
+  const r = 12; g.beginPath(); g.moveTo(r, 0); g.arcTo(w, 0, w, h, r); g.arcTo(w, h, 0, h, r); g.arcTo(0, h, 0, 0, r); g.arcTo(0, 0, w, 0, r); g.fill();
+  g.fillStyle = opt.fg || '#101418'; g.textBaseline = 'middle'; g.fillText(text, pad, h / 2 + 2);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.minFilter = THREE.LinearFilter;
+  const m = new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true });
+  const s = new THREE.Sprite(m); s.renderOrder = 10; s.userData.aspect = w / h; s.userData.base = opt.size || 0.8;
+  disposables.push(t, m);
+  labels.push(s);
+  return s;
+}
+function sizeLabels() {
+  const k = view === 'plan' ? Math.max(1, 20 / plan.zoom) : view === 'walk' ? 0.3 : 1;
+  for (const s of labels) { const hh = s.userData.base * k; s.scale.set(hh * s.userData.aspect, hh, 1); s.material.depthTest = view === 'walk'; }
+}
+function boxAt(parent, mat, cx, cz, rot, lx, lz, w, d, h, y0) {
+  const m = new THREE.Mesh(G.box, mat); const p = S.tf({ x: cx, z: cz, rot }, lx, lz);
+  m.position.set(p[0], (y0 || 0) + h / 2, p[1]); m.scale.set(w, h, d); m.rotation.y = -rot * Math.PI / 180; parent.add(m); return m;
+}
+
+// ---------------------------------------------------------------- static scene
+function buildStatic() {
+  for (const d of disposables) d.dispose(); disposables.length = 0; labels = [];
+  staticGroup.traverse(o => { if (o.isInstancedMesh || o.userData.ownGeo) o.geometry.dispose(); });
+  staticGroup.clear();
+  const H = scn.hall, wallH = view === 'walk' ? H.h : (view === 'orbit' ? 2.6 : 0.4);
+  for (const k in levelGroups) delete levelGroups[k];
+  for (const L of scn.levels) { const g = new THREE.Group(); g.position.y = +L.elev || 0; g.userData.lv = L.id; levelGroups[L.id] = g; staticGroup.add(g); }
+  TG = LG(scn.levels[0].id);
+  // upper floors: a slab over the floor's area, with a glass balustrade round its edge
+  for (const L of scn.levels.slice(1)) {
+    const B = L.bounds || { x0: 0, z0: 0, x1: H.w, z1: H.d }, g = LG(L.id);
+    const sl = new THREE.Mesh(G.box, M.floor); sl.position.set((B.x0 + B.x1) / 2, -0.16, (B.z0 + B.z1) / 2); sl.scale.set(B.x1 - B.x0, 0.3, B.z1 - B.z0); g.add(sl);
+    const rail = [[B.x0, B.z0, B.x1, B.z0], [B.x1, B.z0, B.x1, B.z1], [B.x1, B.z1, B.x0, B.z1], [B.x0, B.z1, B.x0, B.z0]];
+    for (const r of rail) { const len = Math.hypot(r[2] - r[0], r[3] - r[1]); const m = new THREE.Mesh(G.box, SM.glass); m.position.set((r[0] + r[2]) / 2, 0.55, (r[1] + r[3]) / 2); m.scale.set(len, 1.1, 0.06); m.rotation.y = -Math.atan2(r[3] - r[1], r[2] - r[0]); g.add(m); }
+  }
+  // floor
+  if (tex.floor) { tex.floor.repeat.set(H.w / tex.tile, H.d / tex.tile); M.floor.map = tex.floor; }
+  else { gridTex.repeat.set(H.w / 5, H.d / 5); M.floor.map = gridTex; }
+  M.floor.needsUpdate = true;
+  const fl = new THREE.Mesh(G.plane, M.floor); fl.scale.set(H.w, 1, H.d); fl.position.set(H.w / 2, 0, H.d / 2); TG.add(fl);
+  // walls with openings for entrances/exits
+  const openings = { N: [], S: [], W: [], E: [] };
+  const wallOf = o => { const dN = o.z, dS = H.d - o.z, dW = o.x, dE = H.w - o.x, m = Math.min(dN, dS, dW, dE); return m === dS ? 'S' : m === dN ? 'N' : m === dW ? 'W' : 'E'; };
+  for (const o of scn.entrances.concat(scn.exits)) { const wl = wallOf(o); const c = (wl === 'N' || wl === 'S') ? o.x : o.z; openings[wl].push([c - o.width / 2, c + o.width / 2]); }
+  const T = 0.3;
+  const wallSeg = (wl, a, b) => {
+    if (b - a < 0.05) return; let m;
+    if (wl === 'N' || wl === 'S') { const z = wl === 'N' ? -T / 2 : H.d + T / 2; m = boxAt(TG, wallMat(b - a), (a + b) / 2, z, 0, 0, 0, b - a, T, wallH); }
+    else { const x = wl === 'W' ? -T / 2 : H.w + T / 2; m = boxAt(TG, wallMat(b - a), x, (a + b) / 2, 0, 0, 0, T, b - a, wallH); }
+  };
+  for (const wl of ['N', 'S', 'W', 'E']) {
+    const len = (wl === 'N' || wl === 'S') ? H.w : H.d; const ops = openings[wl].sort((a, b) => a[0] - b[0]);
+    let cur = -T; for (const o of ops) { wallSeg(wl, cur, Math.max(cur, o[0])); cur = Math.max(cur, o[1]); } wallSeg(wl, cur, len + T);
+  }
+  // entrances / exits
+  for (const e of scn.entrances) { TG = LG(e); boxAt(TG, M.ent, e.x, e.z, e.rot, 0, -0.4, e.width, 0.8, 0.02); const l = makeLabel(e.name || 'Entrance', { bg: '#101418', fg: '#fff', size: 1.1 }); const p = S.tf(e, 0, -2); l.position.set(p[0], 2.6, p[1]); TG.add(l); }
+  for (const x of scn.exits) { TG = LG(x); boxAt(TG, M.exit, x.x, x.z, x.rot, 0, -0.4, x.width, 0.8, 0.02); const l = makeLabel(x.name || 'Exit', { bg: '#ffd84a', fg: '#101418', size: 1.1 }); const p = S.tf(x, 0, -2); l.position.set(p[0], 2.6, p[1]); TG.add(l); }
+  // counters
+  for (const c of scn.counters) {
+    TG = LG(c); const w = c.width || 2.4, front = c.mode === 'sbd' ? M.sbd : c.mode === 'closed' ? M.closed : M.manual;
+    boxAt(TG, M.desk, c.x, c.z, c.rot, -0.35, 0, w - 0.75, 0.75, 1.05);
+    boxAt(TG, front, c.x, c.z, c.rot, -0.35, 0.39, w - 0.75, 0.04, 1.0);
+    boxAt(TG, M.conveyor, c.x, c.z, c.rot, w / 2 - 0.36, 0.05, 0.68, 0.9, 0.38);
+    if (c.mode === 'sbd') boxAt(TG, M.sbd, c.x, c.z, c.rot, w / 2 - 0.85, 0.2, 0.32, 0.3, 1.55);
+    if (c.mode === 'manual') { const n = Math.max(1, c.positions | 0); for (let i = 0; i < n; i++) { const a = new THREE.Mesh(G.agent, M.agent); const p = S.tf(c, n === 1 ? -0.35 : (i - (n - 1) / 2) * (w / n), -0.75); a.position.set(p[0], 0, p[1]); TG.add(a); } }
+    const codes = (c.airlines || ['*']).includes('*') ? 'all' : c.airlines.join('+');
+    const l = makeLabel(`${c.name || c.id} · ${c.mode === 'sbd' ? 'SBD' : c.mode === 'closed' ? 'closed' : codes}`, { size: 0.55, bg: c.mode === 'sbd' ? '#0e7490' : c.mode === 'closed' ? '#a3abb4' : '#ffffff', fg: c.mode === 'manual' ? '#101418' : '#ffffff' });
+    const p = S.tf(c, 0, -0.2); l.position.set(p[0], 2.1, p[1]); TG.add(l);
+  }
+  // kiosks
+  for (const k of scn.kiosks) {
+    TG = LG(k); boxAt(TG, k.active === false ? M.closed : M.kiosk, k.x, k.z, k.rot, 0, 0, 0.62, 0.45, 1.55);
+    boxAt(TG, M.screen, k.x, k.z, k.rot, 0, 0.23, 0.46, 0.02, 0.34, 1.05);
+    const l = makeLabel(k.name || k.id, { size: 0.5, bg: k.active === false ? '#a3abb4' : '#a15c00', fg: '#fff' });
+    const p = S.tf(k, 0, 0); l.position.set(p[0], 2.0, p[1]); TG.add(l);
+  }
+  buildStations();
+  // queues, floor by floor
+  for (const LV of scn.levels) {
+  TG = LG(LV.id); const QS = scn.queues.filter(q => lvOfO(q) === LV.id);
+  let nPosts = 0, nBelts = 0;
+  for (const q of QS) { const g = ana.geo[q.id]; if (g) { nPosts += g.posts.length; nBelts += g.belts.length; } }
+  const posts = new THREE.InstancedMesh(G.post, M.post, Math.max(1, nPosts)); posts.scale.set(1, 1, 1);
+  const bases = new THREE.InstancedMesh(G.postBase, M.post, Math.max(1, nPosts));
+  const belts = new THREE.InstancedMesh(G.box, M.belt, Math.max(1, nBelts));
+  posts.frustumCulled = bases.frustumCulled = belts.frustumCulled = false;
+  const lp = new Float32Array(nBelts * 6);
+  const mx = new THREE.Matrix4(), q4 = new THREE.Quaternion(), v3 = new THREE.Vector3(), sc = new THREE.Vector3();
+  let pi = 0, bi = 0;
+  for (const q of QS) {
+    const g = ana.geo[q.id]; if (!g) continue;
+    const tint = new THREE.Mesh(G.plane, M.qTint[q.kind] || M.qTint.manual); const pc = S.tf(q, 0, 0);
+    tint.position.set(pc[0], 0.012, pc[1]); tint.rotation.y = -q.rot * Math.PI / 180; tint.scale.set(q.L, 1, q.lanes * q.w); TG.add(tint);
+    for (const p of g.posts) { mx.makeScale(1, 0.98, 1).setPosition(p[0], 0, p[1]); posts.setMatrixAt(pi, mx); mx.makeTranslation(p[0], 0, p[1]); bases.setMatrixAt(pi, mx); pi++; }
+    for (const b of g.belts) {
+      const dx = b[2] - b[0], dz = b[3] - b[1], len = Math.hypot(dx, dz);
+      q4.setFromAxisAngle(v3.set(0, 1, 0), -Math.atan2(dz, dx)); sc.set(len, 0.05, 0.045);
+      mx.compose(v3.set((b[0] + b[2]) / 2, 0.93, (b[1] + b[3]) / 2), q4, sc); belts.setMatrixAt(bi, mx);
+      lp.set([b[0], 0.95, b[1], b[2], 0.95, b[3]], bi * 6); bi++;
+    }
+    const cap = q.capOverride || (ana.caps[q.id] && ana.caps[q.id].pax) || 0;
+    const l = makeLabel(`${q.name || q.id} · ${cap} pax`, { size: 0.65, bg: q.kind === 'sbd' ? '#0e7490' : q.kind === 'kiosk' ? '#a15c00' : '#1d4ed8', fg: '#fff' });
+    const lpnt = S.tf(q, 0, 0); l.position.set(lpnt[0], 2.4, lpnt[1]); TG.add(l);
+    // entry / exit arrows
+    const ar = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.7, 3).rotateX(Math.PI / 2), M.ent); ar.userData.ownGeo = true;
+    const e = g.entry, o = g.entryOut; ar.position.set(e[0] + o[0] * 0.2, 0.05, e[1] + o[1] * 0.2); ar.lookAt(e[0] - o[0], 0.05, e[1] - o[1]); ar.scale.set(1, 0.1, 1); TG.add(ar);
+  }
+  posts.count = bases.count = pi; belts.count = bi;
+  TG.add(posts, bases, belts);
+  const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.BufferAttribute(lp, 3));
+  const lines = new THREE.LineSegments(lg, M.beltLine); lines.userData.ownGeo = true; TG.add(lines);
+  }
+  // spatial warnings tint
+  const bad = new Set(); for (const w of ana.warnings) if (w.level === 'error') w.ids.forEach(i => bad.add(i));
+  for (const q of scn.queues) if (bad.has(q.id)) { TG = LG(q); const m = new THREE.Mesh(G.plane, M.warnFill); m.position.set(q.x, 0.02, q.z); m.rotation.y = -q.rot * Math.PI / 180; m.scale.set(q.L, 1, q.lanes * q.w); TG.add(m); }
+  buildObjects(); buildVenues(); buildConnectors(); buildUnderlay(); buildSelection(); sizeLabels(); buildHeatPlane(); applyLevelVis();
+}
+const SM = {
+  frame: new THREE.MeshStandardMaterial({ color: 0x5b6672, metalness: 0.4, roughness: 0.4 }), glass: new THREE.MeshStandardMaterial({ color: 0xb9d3e6, transparent: true, opacity: 0.45, roughness: 0.1 }),
+  belt: new THREE.MeshStandardMaterial({ color: 0x2b2f33, roughness: 0.7 }), xray: new THREE.MeshStandardMaterial({ color: 0xdfe3e8, roughness: 0.5 }),
+  arch: new THREE.MeshStandardMaterial({ color: 0x8d96a0, metalness: 0.5, roughness: 0.35 }), booth: new THREE.MeshStandardMaterial({ color: 0x2f3b4a, roughness: 0.6 }),
+  gate: new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.6 }), off: new THREE.MeshStandardMaterial({ color: 0xa3abb4, roughness: 0.8 }),
+  zone: { schengen: new THREE.MeshBasicMaterial({ color: 0x257de0, transparent: true, opacity: 0.05, depthWrite: false }), nonschengen: new THREE.MeshBasicMaterial({ color: 0x6a4ce2, transparent: true, opacity: 0.06, depthWrite: false }) },
+  zoneLine: new THREE.LineDashedMaterial({ color: 0x5b6672, dashSize: 0.8, gapSize: 0.6 })
+};
+const ST_COL = { apv: '#0e7490', security: '#a15c00', egate: '#6a4ce2', 'passport-eu': '#1d4ed8', passport: '#1d4ed8', gate: '#101418' };
+function buildStations() {
+  const H = scn.hall;
+  for (const z of scn.zones) {
+    TG = LG(z); const m = new THREE.Mesh(G.plane, SM.zone[z.kind] || SM.zone.schengen); m.position.set(z.x, 0.01, z.z); m.rotation.y = -(z.rot || 0) * Math.PI / 180; m.scale.set(z.w, 1, z.d); TG.add(m);
+    const cs = S.rectCorners(z, S.zoneRect(z)); const g = new THREE.BufferGeometry().setFromPoints(cs.concat([cs[0]]).map(c => new THREE.Vector3(c[0], 0.03, c[1])));
+    const ln = new THREE.Line(g, SM.zoneLine); ln.computeLineDistances(); ln.userData.ownGeo = true; TG.add(ln);
+    const l = makeLabel(z.name || 'Waiting area', { size: 0.9, bg: 'rgba(255,255,255,.85)', fg: z.kind === 'nonschengen' ? '#4b2fb8' : '#1d4ed8' }); const p = S.tf(z, -z.w / 2 + 6, -z.d / 2 + 1.2); l.position.set(p[0], 0.5, p[1]); TG.add(l);
+  }
+  for (const o of scn.stations) {
+    TG = LG(o); const off = o.active === false, r = o.rot || 0, k = o.kind;
+    if (k === 'apv' || k === 'egate') {
+      boxAt(TG, off ? SM.off : SM.frame, o.x, o.z, r, -o.w / 2 + 0.08, 0, 0.16, o.d, 1.0); boxAt(TG, off ? SM.off : SM.frame, o.x, o.z, r, o.w / 2 - 0.08, 0, 0.16, o.d, 1.0);
+      boxAt(TG, SM.glass, o.x, o.z, r, -0.18, k === 'egate' ? -0.5 : 0, 0.32, 0.04, 0.9, 0.2); boxAt(TG, SM.glass, o.x, o.z, r, 0.18, k === 'egate' ? -0.5 : 0, 0.32, 0.04, 0.9, 0.2);
+      boxAt(TG, M.screen, o.x, o.z, r, o.w / 2 - 0.08, o.d / 2 - 0.2, 0.2, 0.15, 0.12, 1.0);
+      if (k === 'egate') boxAt(TG, SM.glass, o.x, o.z, r, 0, 0.6, o.w - 0.3, 0.04, 0.9, 0.2);
+    } else if (k === 'security') {
+      boxAt(TG, off ? SM.off : SM.belt, o.x, o.z, r, -o.w / 2 + 0.6, 0, 0.9, o.d, 0.72);
+      boxAt(TG, SM.xray, o.x, o.z, r, -o.w / 2 + 0.6, 0, 1.25, 2.2, 1.45);
+      boxAt(TG, SM.arch, o.x, o.z, r, 0.5, 0, 0.12, 0.7, 2.1); boxAt(TG, SM.arch, o.x, o.z, r, o.w / 2 - 0.25, 0, 0.12, 0.7, 2.1); boxAt(TG, SM.arch, o.x, o.z, r, (0.5 + o.w / 2 - 0.25) / 2, 0, o.w / 2 - 0.6, 0.7, 0.12, 2.1);
+      boxAt(TG, M.desk, o.x, o.z, r, -o.w / 2 + 0.6, -o.d / 2 - 0.4, 1.2, 0.8, 0.8);
+    } else if (k === 'passport' || k === 'passport-eu') {
+      boxAt(TG, off ? SM.off : SM.booth, o.x, o.z, r, 0, 0, o.w, o.d - 1.2, 1.1); boxAt(TG, SM.glass, o.x, o.z, r, 0, 0, o.w, o.d - 1.2, 0.9, 1.1);
+      if (!off) { const a = new THREE.Mesh(G.agent, M.agent); const p = S.tf(o, 0, 0); a.position.set(p[0], 0, p[1]); TG.add(a); }
+    } else if (k === 'gate') {
+      boxAt(TG, M.desk, o.x, o.z, r, 0, 0, o.w, o.d, 1.05); boxAt(TG, off ? SM.off : SM.gate, o.x, o.z, r, 0, o.d / 2 + 0.01, o.w, 0.03, 1.0);
+      boxAt(TG, SM.frame, o.x, o.z, r, o.w / 2 + 0.3, 0, 0.12, 0.12, 2.4); boxAt(TG, SM.gate, o.x, o.z, r, o.w / 2 + 0.3, 0.07, 0.9, 0.04, 0.5, 2.0);
+    }
+    const l = makeLabel(o.name || o.id, { size: k === 'gate' ? 1.2 : 0.5, bg: off ? '#a3abb4' : ST_COL[k] || '#101418', fg: '#fff' });
+    const p = S.tf(o, 0, k === 'gate' ? 0 : 0); l.position.set(p[0], k === 'gate' ? 3 : 2.3, p[1]); TG.add(l);
+  }
+}
+const OM = {
+  bench: new THREE.MeshStandardMaterial({ color: 0x8a6a4a, roughness: 0.7 }), benchLeg: new THREE.MeshStandardMaterial({ color: 0x55595f, metalness: 0.5, roughness: 0.4 }),
+  planter: new THREE.MeshStandardMaterial({ color: 0xb8b2a7, roughness: 0.9 }), leaves: new THREE.MeshStandardMaterial({ color: 0x4f7d3a, roughness: 0.9 }),
+  table: new THREE.MeshStandardMaterial({ color: 0xe9e6df, roughness: 0.5 }), column: new THREE.MeshStandardMaterial({ color: 0xc9c5bc, roughness: 0.9 }),
+  sign: new THREE.MeshStandardMaterial({ color: 0x101418, roughness: 0.5 }), signFace: new THREE.MeshStandardMaterial({ color: 0xffd84a, emissive: 0x6b5a10, roughness: 0.5 }),
+  post: new THREE.MeshStandardMaterial({ color: 0x5b6672, metalness: 0.5, roughness: 0.4 }), screenBank: new THREE.MeshStandardMaterial({ color: 0x1a1f26, roughness: 0.5 }), screenFace: new THREE.MeshStandardMaterial({ color: 0x0b2a6b, emissive: 0x16357a, emissiveIntensity: 0.8 }),
+  adFrame: new THREE.MeshStandardMaterial({ color: 0x2b2f33, roughness: 0.4 }), adFace: new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xf2a600, emissiveIntensity: 0.35 }), carpet: new THREE.MeshStandardMaterial({ color: 0x6b5b4b, roughness: 1 }),
+  glass: new THREE.MeshStandardMaterial({ color: 0x9fb3c8, transparent: true, opacity: 0.45, roughness: 0.1 }), block: new THREE.MeshStandardMaterial({ color: 0xa3abb4, roughness: 0.8 })
+};
+function buildObjects() {
+  const H = scn.hall;
+  for (const o of scn.objects) {
+    TG = LG(o); const r = o.rot || 0;
+    if (o.type === 'bench') { boxAt(TG, OM.bench, o.x, o.z, r, 0, 0, o.w, o.d, 0.08, 0.38); boxAt(TG, OM.benchLeg, o.x, o.z, r, -o.w / 2 + 0.15, 0, 0.08, o.d * 0.8, 0.38); boxAt(TG, OM.benchLeg, o.x, o.z, r, o.w / 2 - 0.15, 0, 0.08, o.d * 0.8, 0.38); }
+    else if (o.type === 'planter') { boxAt(TG, OM.planter, o.x, o.z, r, 0, 0, o.w, o.d, 0.6); boxAt(TG, OM.leaves, o.x, o.z, r, 0, 0, o.w * 0.85, o.d * 0.85, 0.7, 0.6); }
+    else if (o.type === 'table') { boxAt(TG, OM.table, o.x, o.z, r, 0, 0, o.w, o.d, 0.05, 0.7); boxAt(TG, OM.benchLeg, o.x, o.z, r, 0, 0, 0.1, 0.1, 0.7); }
+    else if (o.type === 'column') boxAt(TG, OM.column, o.x, o.z, r, 0, 0, o.w, o.d, view === 'walk' ? H.h : view === 'orbit' ? 2.6 : 0.4);
+    else if (o.type === 'sign') { boxAt(TG, OM.sign, o.x, o.z, r, 0, 0, o.w, o.d, 2.2); boxAt(TG, OM.signFace, o.x, o.z, r, 0, o.d / 2 + 0.01, o.w * 0.9, 0.02, 0.5, 1.6); }
+    else if (o.type === 'barrier') boxAt(TG, OM.glass, o.x, o.z, r, 0, 0, o.w, o.d, 1.1);
+    else if (o.type === 'desk') { boxAt(TG, M.desk, o.x, o.z, r, 0, 0, o.w, o.d, 1.05); boxAt(TG, M.manual, o.x, o.z, r, 0, o.d / 2 + 0.01, o.w, 0.03, 1.0); }
+    else if (o.type === 'fids') { boxAt(TG, OM.post, o.x, o.z, r, 0, 0, 0.15, 0.15, 1.2); boxAt(TG, OM.screenBank, o.x, o.z, r, 0, 0, o.w, Math.max(0.1, o.d * 0.4), 1.1, 1.2); boxAt(TG, OM.screenFace, o.x, o.z, r, 0, o.d * 0.2 + 0.01, o.w * 0.94, 0.02, 1.0, 1.25); }
+    else if (o.type === 'fidsHang') { boxAt(TG, OM.screenBank, o.x, o.z, r, 0, 0, o.w, Math.max(0.1, o.d), 0.8, 2.6); boxAt(TG, OM.screenFace, o.x, o.z, r, 0, o.d / 2 + 0.01, o.w * 0.94, 0.02, 0.7, 2.65); boxAt(TG, OM.screenFace, o.x, o.z, r, 0, -o.d / 2 - 0.01, o.w * 0.94, 0.02, 0.7, 2.65); boxAt(TG, OM.post, o.x, o.z, r, 0, 0, 0.05, 0.05, 1.5, 3.4); }
+    else if (o.type === 'ad') { boxAt(TG, OM.adFrame, o.x, o.z, r, 0, 0, o.w, o.d, 2.2); boxAt(TG, OM.adFace, o.x, o.z, r, 0, o.d / 2 + 0.01, o.w * 0.88, 0.02, 1.9, 0.15); boxAt(TG, OM.adFace, o.x, o.z, r, 0, -o.d / 2 - 0.01, o.w * 0.88, 0.02, 1.9, 0.15); }
+    else if (o.type === 'totem') { boxAt(TG, OM.sign, o.x, o.z, r, 0, 0, o.w, o.d, 2.4); boxAt(TG, OM.signFace, o.x, o.z, r, 0, 0, o.w + 0.02, o.d + 0.02, 0.5, 1.8); }
+    else if (o.type === 'carpet') { const m = new THREE.Mesh(G.plane, OM.carpet); const c = S.tf(o, 0, 0); m.position.set(c[0], 0.006, c[1]); m.rotation.y = -r * Math.PI / 180; m.scale.set(o.w, 1, o.d); TG.add(m); }
+    else if (o.type === 'guide') {
+      const m = new THREE.Mesh(G.plane, guideMat(o.w)); const c = S.tf(o, 0, 0); m.position.set(c[0], 0.015, c[1]); m.rotation.y = -r * Math.PI / 180; m.scale.set(o.w, 1, Math.max(0.15, o.d) * 2.2); TG.add(m);
+    }
+    else boxAt(TG, OM.block, o.x, o.z, r, 0, 0, o.w, o.d, 1.0);
+  }
+}
+const guideTex = (() => { const c = document.createElement('canvas'); c.width = 128; c.height = 32; const g = c.getContext('2d'); g.fillStyle = '#16a34a'; g.fillRect(0, 12, 128, 8); g.fillStyle = '#16a34a'; g.beginPath(); g.moveTo(84, 2); g.lineTo(120, 16); g.lineTo(84, 30); g.fill(); const t = new THREE.CanvasTexture(c); t.wrapS = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; return t; })();
+function guideMat(len) { const t = guideTex.clone(); t.needsUpdate = true; t.repeat.set(Math.max(1, Math.round(len / 2.5)), 1); const m = new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false }); disposables.push(t, m); return m; }
+const VM = {
+  wall: new THREE.MeshStandardMaterial({ color: 0xe7e3dc, roughness: 0.8 }), glass: new THREE.MeshStandardMaterial({ color: 0xbcd6e8, transparent: true, opacity: 0.35, roughness: 0.1 }),
+  floor: { shop: new THREE.MeshBasicMaterial({ color: 0xf2a600, transparent: true, opacity: 0.12, depthWrite: false }), food: new THREE.MeshBasicMaterial({ color: 0xf47230, transparent: true, opacity: 0.12, depthWrite: false }), toilet: new THREE.MeshBasicMaterial({ color: 0x0e7490, transparent: true, opacity: 0.12, depthWrite: false }), lounge: new THREE.MeshBasicMaterial({ color: 0x6a4ce2, transparent: true, opacity: 0.12, depthWrite: false }) },
+  esc: new THREE.MeshStandardMaterial({ color: 0x9aa3ad, metalness: 0.5, roughness: 0.35 }), escStep: new THREE.MeshStandardMaterial({ color: 0x3b4754, roughness: 0.6 }), stairs: new THREE.MeshStandardMaterial({ color: 0xcfc9bf, roughness: 0.8 }),
+  shaft: new THREE.MeshStandardMaterial({ color: 0x9fb3c8, transparent: true, opacity: 0.4, roughness: 0.1 }), liftDoor: new THREE.MeshStandardMaterial({ color: 0x5b6672, metalness: 0.6, roughness: 0.3 })
+};
+const VEN_COL = { shop: '#a15c00', food: '#c2410c', toilet: '#0e7490', lounge: '#4b2fb8' };
+function buildVenues() {
+  for (const v of scn.venues) {
+    TG = LG(v); const r = v.rot || 0, hw = v.w / 2, hd = v.d / 2, H = 3.2, off = v.active === false;
+    const f = new THREE.Mesh(G.plane, VM.floor[v.kind] || VM.floor.shop); const c = S.tf(v, 0, 0); f.position.set(c[0], 0.008, c[1]); f.rotation.y = -r * Math.PI / 180; f.scale.set(v.w, 1, v.d); TG.add(f);
+    boxAt(TG, VM.wall, v.x, v.z, r, 0, -hd, v.w, 0.2, H); boxAt(TG, VM.wall, v.x, v.z, r, -hw, 0, 0.2, v.d, H); boxAt(TG, VM.wall, v.x, v.z, r, hw, 0, 0.2, v.d, H);
+    // glass front with a door gap in the middle
+    const gap = Math.min(3, v.w * 0.35); boxAt(TG, VM.glass, v.x, v.z, r, -(hw + gap / 2) / 2, hd, hw - gap / 2, 0.08, H); boxAt(TG, VM.glass, v.x, v.z, r, (hw + gap / 2) / 2, hd, hw - gap / 2, 0.08, H);
+    boxAt(TG, off ? OM.block : OM.sign, v.x, v.z, r, 0, hd + 0.05, v.w * 0.6, 0.12, 0.5, H - 0.6);
+    if (v.kind === 'food') for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) boxAt(TG, OM.table, v.x, v.z, r, (i - 1.5) * v.w / 4.5, (j - 0.5) * v.d / 2.5, 0.8, 0.8, 0.05, 0.7);
+    if (v.kind === 'shop') for (let i = 0; i < 3; i++) boxAt(TG, OM.planter, v.x, v.z, r, (i - 1) * v.w / 3.5, -hd * 0.2, v.w / 5, 0.6, 1.4);
+    if (v.kind === 'lounge') for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) boxAt(TG, OM.bench, v.x, v.z, r, (i - 1.5) * v.w / 4.6, (j - 1) * v.d / 3.4, 1.6, 0.8, 0.45);
+    const l = makeLabel(`${v.name || S.VENUE_TYPES[v.kind].name} · ${v.capacity}`, { size: 0.7, bg: off ? '#a3abb4' : VEN_COL[v.kind] || '#101418', fg: '#fff' });
+    const lp = S.tf(v, 0, hd); l.position.set(lp[0], H + 0.6, lp[1]); TG.add(l);
+  }
+}
+function buildConnectors() {
+  for (const c of scn.connectors) {
+    TG = LG(c.from); const r = c.rot || 0, rise = Math.max(0.5, elevOf(c.to) - elevOf(c.from));
+    const mid = S.tf(c, 0, 0);
+    if (c.kind === 'lift') {
+      const m = new THREE.Mesh(G.box, VM.shaft); m.position.set(mid[0], (rise + 3) / 2, mid[1]); m.scale.set(c.w, rise + 3, c.len); m.rotation.y = -r * Math.PI / 180; TG.add(m);
+      for (const y of [0, rise]) boxAt(TG, VM.liftDoor, c.x, c.z, r, 0, c.len / 2 + 0.03, c.w * 0.6, 0.06, 2.1, y);
+    } else {
+      // inclined flight from the bottom end (local +z) up to the top end (local -z)
+      const run = c.len, slope = Math.hypot(run, rise), ang = Math.atan2(rise, run);
+      const g = new THREE.Group(); g.position.set(mid[0], rise / 2, mid[1]); g.rotation.y = -r * Math.PI / 180; TG.add(g);
+      const body = new THREE.Mesh(G.box, c.kind === 'stairs' ? VM.stairs : VM.escStep); body.scale.set(c.w - (c.kind === 'escalator' ? 0.3 : 0), 0.35, slope); body.rotation.x = ang; g.add(body);
+      if (c.kind === 'escalator') for (const sx of [-1, 1]) { const b = new THREE.Mesh(G.box, VM.esc); b.scale.set(0.15, 1.0, slope); b.position.set(sx * (c.w / 2 - 0.08), 0.5, 0); b.rotation.x = ang; g.add(b); }
+      else for (const sx of [-1, 1]) { const b = new THREE.Mesh(G.box, VM.glass); b.scale.set(0.05, 1.0, slope); b.position.set(sx * (c.w / 2 - 0.03), 0.5, 0); b.rotation.x = ang; g.add(b); }
+    }
+    const l = makeLabel(`${c.name || c.id}${c.kind === 'escalator' ? (c.dir === 'up' ? ' ▲' : ' ▼') : ''}`, { size: 0.55, bg: '#101418', fg: '#fff' }); const lp = S.tf(c, 0, c.kind === 'lift' ? 0 : c.len / 2); l.position.set(lp[0], 2.4, lp[1]); TG.add(l);
+  }
+}
+const wallMats0 = [];
+const wallMats = [];
+function wallMat(len) {
+  if (!tex.wall) return M.wall;
+  const t = tex.wall.clone(); t.needsUpdate = true; t.repeat.set(len / tex.tile, (view === 'walk' ? scn.hall.h : 2.6) / tex.tile);
+  const m = new THREE.MeshStandardMaterial({ map: t, roughness: 0.9, side: THREE.DoubleSide }); disposables.push(t, m); return m;
+}
+
+function objRect(type, o) {
+  if (type === 'counter') return S.counterRect(o);
+  if (type === 'kiosk') return S.kioskRect(o);
+  if (type === 'queue') return S.queueRect(o);
+  if (type === 'object') return S.objectRect(o);
+  if (type === 'station') return S.stationRect(o);
+  if (type === 'zone') return S.zoneRect(o);
+  if (type === 'venue') return S.venueRect(o);
+  if (type === 'connector') return S.connectorRect(o);
+  return { x0: -o.width / 2, x1: o.width / 2, z0: -1, z1: 0.3 };
+}
+function buildSelection() {
+  selGroup.traverse(o => { if (o.geometry && o.userData.ownGeo) o.geometry.dispose(); }); selGroup.clear();
+  if (!sel) return; const o = findObj(sel.type, sel.id); if (!o) return;
+  const r = objRect(sel.type, o), pad = 0.15;
+  const cs = S.rectCorners(o, { x0: r.x0 - pad, x1: r.x1 + pad, z0: r.z0 - pad, z1: r.z1 + pad });
+  const g = new THREE.BufferGeometry().setFromPoints(cs.concat([cs[0]]).map(c => new THREE.Vector3(c[0], 1.25, c[1])));
+  const ln = new THREE.Line(g, M.selLine); ln.userData.ownGeo = true; selGroup.add(ln);
+  const f = new THREE.Mesh(G.plane, M.selFill); const c = S.tf(o, (r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2);
+  f.position.set(c[0], 0.03, c[1]); f.rotation.y = -(o.rot || 0) * Math.PI / 180; f.scale.set(r.x1 - r.x0 + 2 * pad, 1, r.z1 - r.z0 + 2 * pad); selGroup.add(f);
+}
+
+// ---------------------------------------------------------------- dynamic instances (passengers & luggage)
+const CAP = { p: 8000, s: 8000, t: 2000, b: 6000, tb: 5000, h: 8000, cb: 6000 };
+function inst(geo, mat, n, colors) { const m = new THREE.InstancedMesh(geo, mat, n); m.frustumCulled = false; m.count = 0; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); if (colors) { m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3); m.instanceColor.setUsage(THREE.DynamicDrawUsage); } scene.add(m); return m; }
+const D = {
+  p: inst(G.person, new THREE.MeshStandardMaterial({ roughness: 0.75 }), CAP.p, true),
+  s: inst(new THREE.BoxGeometry(0.4, 0.58, 0.24).translate(0, 0.33, 0), new THREE.MeshStandardMaterial({ roughness: 0.6 }), CAP.s, true),
+  t: inst(new THREE.BoxGeometry(0.58, 0.1, 1.0).translate(0, 0.3, 0), new THREE.MeshStandardMaterial({ color: 0x8d96a0, metalness: 0.5, roughness: 0.4 }), CAP.t),
+  b: inst(new THREE.BoxGeometry(0.3, 0.38, 0.17).translate(0, 1.12, 0), new THREE.MeshStandardMaterial({ color: 0x4a4f57, roughness: 0.8 }), CAP.b),
+  tb: inst(new THREE.BoxGeometry(0.44, 0.24, 0.6), new THREE.MeshStandardMaterial({ roughness: 0.6 }), CAP.tb, true),
+  h: inst(G.head, new THREE.MeshStandardMaterial({ roughness: 0.8 }), CAP.h, true),
+  cb: inst(new THREE.BoxGeometry(0.34, 0.5, 0.22).translate(0, 0.3, 0), new THREE.MeshStandardMaterial({ roughness: 0.6 }), CAP.cb, true)
+};
+const SKIN = ['#f1c7a5', '#d9a47e', '#a8714e', '#6e4630', '#e8b996'].map(c => new THREE.Color(c));
+const CASE_COLS = ['#2f3338', '#5a2a2a', '#1f3b5c', '#3d4a36', '#6b6f75', '#7a4b1c'].map(c => new THREE.Color(c));
+const colCache = {};
+function col(hex) { return colCache[hex] || (colCache[hex] = new THREE.Color(hex)); }
+const ROUTE_COL = { manual: '#257de0', kiosk: '#f47230', etag: '#00b894', none: '#8a939d', fallback: '#ec4647' };
+const AREA_COL = { landside: '#257de0', checks: '#f47230', airside: '#00b894', venue: '#f2a600', board: '#6a4ce2' };
+const STATE_COL = { walk: '#8a939d', queue: '#257de0', overflow: '#ec4647', toServer: '#00b894', service: '#00b894', through: '#00b894', recompose: '#00b894', dwell: '#6a4ce2', exit: '#8a939d' };
+const ESC_COL = '#b4bac1';
+function partyColor(p) {
+  if (p.escort) return col(ESC_COL);
+  if (colorBy === 'airline') { const a = sim.airline[p.al]; return col(a ? a.color : '#888'); }
+  if (colorBy === 'route') { if (p.fallback || p.failed) return col(ROUTE_COL.fallback); if (!p.route.length) return col(ROUTE_COL.none); if (p.route[0] === 'kiosk') return col(ROUTE_COL.kiosk); if (p.route[0] === 'sbd') return col(ROUTE_COL.etag); return col(ROUTE_COL.manual); }
+  if (colorBy === 'area') { const k = p.cur ? p.cur.kind : p.route[p.stage]; if (k === 'board') return col(AREA_COL.board); return col(AREA_COL[sim.area(p)] || '#888'); }
+  if (colorBy === 'comfort') { const b = scn.params.bubble; return col(p.near < b ? '#d32f2f' : p.near < b * 1.35 ? '#f2a600' : '#18794e'); }
+  const st = p.state === 'walk' && p.goal === 'exit' ? 'exit' : p.state; return col(STATE_COL[st] || '#888');
+}
+function updateDynamic() {
+  if (!sim) return;
+  const cnt = { p: 0, s: 0, t: 0, b: 0, tb: 0, h: 0, cb: 0 };
+  const arr = { p: D.p.instanceMatrix.array, s: D.s.instanceMatrix.array, t: D.t.instanceMatrix.array, b: D.b.instanceMatrix.array, tb: D.tb.instanceMatrix.array, h: D.h.instanceMatrix.array, cb: D.cb.instanceMatrix.array };
+  const pc = D.p.instanceColor.array, sc = D.s.instanceColor.array, tc = D.tb.instanceColor.array, hc = D.h.instanceColor.array, cc = D.cb.instanceColor.array;
+  const key = ['p', 's', 't', 'b', 'tb', 'cb'], keys = key.concat('h');
+  const actE = elevOf(activeLv);
+  for (const p of sim.active) {
+    if (p.state === 'gone') continue;
+    if (view === 'plan' ? (p.lv !== activeLv && !(p.ride && p.ride.toLv === activeLv)) : view === 'orbit' ? (p.elev || 0) > actE + 0.5 : false) continue;
+    const c = partyColor(p), pe = p.elev || 0;
+    let ci = p.id;
+    sim.partyItems(p, (t, x, z, hx, hz, it) => {
+      const k = key[t]; const i = cnt[k]; if (i >= CAP[k]) return; cnt[k]++;
+      const a = arr[k], o = i * 16, len = Math.hypot(hx, hz) || 1, sn = hx / len, cs = hz / len;
+      a[o] = cs; a[o + 1] = 0; a[o + 2] = -sn; a[o + 3] = 0; a[o + 4] = 0; a[o + 5] = 1; a[o + 6] = 0; a[o + 7] = 0; a[o + 8] = sn; a[o + 9] = 0; a[o + 10] = cs; a[o + 11] = 0; a[o + 12] = x; a[o + 13] = pe + (t === 4 ? it.h : (p.seated ? -0.4 : 0)); a[o + 14] = z; a[o + 15] = 1;
+      if (t === 0) {
+        pc[i * 3] = c.r; pc[i * 3 + 1] = c.g; pc[i * 3 + 2] = c.b;
+        const j = cnt.h; if (j < CAP.h) { cnt.h++; const ha = arr.h, ho = j * 16; for (let q = 0; q < 16; q++) ha[ho + q] = a[o + q]; const sk = SKIN[(p.id * 7 + (it.m || 0) * 3) % SKIN.length]; hc[j * 3] = sk.r; hc[j * 3 + 1] = sk.g; hc[j * 3 + 2] = sk.b; }
+      }
+      else if (t === 1 || t === 4 || t === 5) { const k2 = CASE_COLS[(ci++) % CASE_COLS.length], ar = t === 1 ? sc : t === 4 ? tc : cc; ar[i * 3] = k2.r; ar[i * 3 + 1] = k2.g; ar[i * 3 + 2] = k2.b; }
+    });
+  }
+  for (const k of keys) { D[k].count = cnt[k]; D[k].instanceMatrix.needsUpdate = true; if (D[k].instanceColor) D[k].instanceColor.needsUpdate = true; }
+}
+
+// ---------------------------------------------------------------- heatmap
+let heatMesh = null, heatTex = null;
+function buildHeatPlane() {
+  if (heatMesh) { scene.remove(heatMesh); heatMesh.material.dispose(); heatTex && heatTex.dispose(); heatMesh = null; }
+  if (heatMode === 'off' || !sim) return;
+  const w = sim.dcols, h = sim.drows; heatTex = new THREE.DataTexture(new Uint8Array(w * h * 4), w, h, THREE.RGBAFormat); heatTex.magFilter = THREE.LinearFilter; heatTex.minFilter = THREE.LinearFilter; heatTex.flipY = false;
+  heatMesh = new THREE.Mesh(new THREE.PlaneGeometry(w * 2, h * 2).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: heatTex, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+  // PlaneGeometry UV v=0 at bottom (z = +h); texture row 0 must be z = 0 → flip via scale
+  heatMesh.scale.z = -1; heatMesh.position.set(w, elevOf(activeLv) + 0.04, h); heatMesh.renderOrder = 2; scene.add(heatMesh); updateHeat();
+}
+function updateHeat() {
+  if (!heatMesh || !sim) return;
+  const li = Math.max(0, scn.levels.findIndex(l => l.id === activeLv)), src = (heatMode === 'over' ? sim.over : sim.occ).subarray(li * sim.dlv, (li + 1) * sim.dlv); let mx = 0; for (const v of src) mx = Math.max(mx, v);
+  const d = heatTex.image.data; const lo = [255, 214, 170], hi = [176, 26, 0];
+  for (let i = 0; i < src.length; i++) {
+    const v = mx > 0 ? Math.sqrt(src[i] / mx) : 0;
+    d[i * 4] = lo[0] + (hi[0] - lo[0]) * v; d[i * 4 + 1] = lo[1] + (hi[1] - lo[1]) * v; d[i * 4 + 2] = lo[2] + (hi[2] - lo[2]) * v; d[i * 4 + 3] = src[i] > 0 ? 60 + 170 * v : 0;
+  }
+  heatTex.needsUpdate = true;
+}
+
+// ---------------------------------------------------------------- cameras & views
+function resize() {
+  const r = $('stage').getBoundingClientRect(); const W = Math.max(50, r.width), H = Math.max(50, r.height);
+  renderer.setSize(W, H, false); camPersp.aspect = W / H; camPersp.updateProjectionMatrix(); updatePlanCam();
+}
+function updatePlanCam() {
+  const r = canvas.getBoundingClientRect(), W = r.width || 800, H = r.height || 600;
+  camPlan.left = -W / 2 / plan.zoom; camPlan.right = W / 2 / plan.zoom; camPlan.top = H / 2 / plan.zoom; camPlan.bottom = -H / 2 / plan.zoom;
+  camPlan.position.set(plan.cx, 300, plan.cz); camPlan.lookAt(plan.cx, 0, plan.cz); camPlan.updateProjectionMatrix();
+}
+function fitPlan() { const r = canvas.getBoundingClientRect(), W = r.width || 800, H = r.height || 600, hudH = 84; plan.zoom = Math.min(W / (scn.hall.w + 6), (H - hudH) / (scn.hall.d + 6)); plan.cx = scn.hall.w / 2; plan.cz = scn.hall.d / 2 + hudH / 2 / plan.zoom; updatePlanCam(); sizeLabels(); }
+function updateOrbitCam() {
+  const c = Math.cos(orbit.pitch); camPersp.position.set(orbit.tx + orbit.dist * c * Math.sin(orbit.yaw), orbit.dist * Math.sin(orbit.pitch), orbit.tz + orbit.dist * c * Math.cos(orbit.yaw));
+  camPersp.lookAt(orbit.tx, 0, orbit.tz);
+}
+function updateWalkCam() { camPersp.position.set(walk.x, walk.y + 1.65, walk.z); camPersp.rotation.set(walk.pitch, walk.yaw, 0, 'YXZ'); }
+function setView(v) {
+  if (document.pointerLockElement) document.exitPointerLock();
+  view = v; ['Plan', 'Orbit', 'Walk'].forEach(n => $('v' + n).setAttribute('aria-pressed', String(v === n.toLowerCase())));
+  if (v === 'orbit') { orbit.tx = scn.hall.w / 2; orbit.tz = scn.hall.d / 2; }
+  if (v === 'walk') { const e = scn.entrances[0]; if (e) { const p = S.entrancePoint(e, scn, 0.5); walk.x = p[0]; walk.z = p[1] - 2; walk.lv = lvOfO(e); walk.y = elevOf(walk.lv); } walk.yaw = 0; walk.pitch = -0.05; walk.ride = null; }
+  buildStatic(); applyLevelVis();
+  const help = $('help');
+  if (v === 'walk') { help.innerHTML = 'Click the view to look around · <b>W A S D</b> move · <b>Shift</b> run · <b>Esc</b> release mouse'; help.style.display = 'block'; $('cross').style.display = 'block'; }
+  else if (v === 'orbit') { help.innerHTML = 'Drag to orbit · right-drag to pan · wheel to zoom · click an object to select it'; help.style.display = 'block'; $('cross').style.display = 'none'; setTimeout(() => { if (view === 'orbit') help.style.display = 'none'; }, 4000); }
+  else { help.style.display = 'none'; $('cross').style.display = 'none'; }
+}
+function screenToWorld(ev) {
+  const r = canvas.getBoundingClientRect(), sx = ev.clientX - r.left, sy = ev.clientY - r.top;
+  if (view === 'plan') return [plan.cx + (sx - r.width / 2) / plan.zoom, plan.cz + (sy - r.height / 2) / plan.zoom];
+  const ndc = new THREE.Vector2(sx / r.width * 2 - 1, -(sy / r.height) * 2 + 1); const rc = new THREE.Raycaster(); rc.setFromCamera(ndc, camPersp);
+  const t = (elevOf(activeLv) - rc.ray.origin.y) / rc.ray.direction.y; if (!(t > 0)) return null; return [rc.ray.origin.x + rc.ray.direction.x * t, rc.ray.origin.z + rc.ray.direction.z * t];
+}
+function pick(w) {
+  if (!w) return null;
+  const onLv = (type, o) => type === 'connector' ? (o.from === activeLv || o.to === activeLv) : lvOfO(o) === activeLv;
+  const order = [['counter', scn.counters], ['kiosk', scn.kiosks], ['station', scn.stations], ['connector', scn.connectors], ['object', scn.objects.filter(o => o.type !== 'carpet')], ['entrance', scn.entrances], ['exit', scn.exits], ['venue', scn.venues], ['queue', scn.queues], ['object', scn.objects.filter(o => o.type === 'carpet')]];
+  let best = null, ba = Infinity;
+  for (const [type, list] of order) for (const o of list) {
+    if (!onLv(type, o)) continue;
+    const r = objRect(type, o), l = S.toLocal(o, w[0], w[1]), pad = type === 'kiosk' || type === 'object' ? 0.3 : 0.15;
+    if (l[0] >= r.x0 - pad && l[0] <= r.x1 + pad && l[1] >= r.z0 - pad && l[1] <= r.z1 + pad) { const a = (r.x1 - r.x0) * (r.z1 - r.z0); if (a < ba) { ba = a; best = { type, id: o.id }; } }
+  }
+  if (!best) for (const z of scn.zones.filter(z => lvOfO(z) === activeLv)) { // waiting areas: pick by their edge only, so dragging inside them still pans
+    const r = S.zoneRect(z), l = S.toLocal(z, w[0], w[1]); const inside = l[0] >= r.x0 - 0.8 && l[0] <= r.x1 + 0.8 && l[1] >= r.z0 - 0.8 && l[1] <= r.z1 + 0.8;
+    const edge = Math.min(Math.abs(l[0] - r.x0), Math.abs(l[0] - r.x1), Math.abs(l[1] - r.z0), Math.abs(l[1] - r.z1)); if (inside && edge < 0.8) return { type: 'zone', id: z.id };
+  }
+  return best;
+}
+
+// ---------------------------------------------------------------- input
+let drag = null;
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('pointerdown', ev => {
+  canvas.setPointerCapture(ev.pointerId);
+  const w = screenToWorld(ev);
+  if (view === 'walk') {
+    if (!document.pointerLockElement) { try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => { }); } catch (e) { } }
+    drag = { mode: 'look', x: ev.clientX, y: ev.clientY }; return;
+  }
+  if (view === 'orbit') { drag = { mode: ev.button === 2 || ev.shiftKey ? 'opan' : 'orbit', x: ev.clientX, y: ev.clientY, moved: 0, w }; return; }
+  if (ev.button === 0) {
+    const hit = pick(w);
+    if (hit) { setSel(hit); const o = findObj(hit.type, hit.id); pushUndo(); drag = { mode: 'move', o, dx: w[0] - o.x, dz: w[1] - o.z, moved: 0 }; return; }
+    drag = { mode: 'pan', x: ev.clientX, y: ev.clientY, moved: 0, click: true };
+  } else drag = { mode: 'pan', x: ev.clientX, y: ev.clientY, moved: 0 };
+});
+canvas.addEventListener('pointermove', ev => {
+  if (!drag) return;
+  const dx = ev.clientX - (drag.x || 0), dy = ev.clientY - (drag.y || 0);
+  if (drag.mode === 'pan') { plan.cx -= dx / plan.zoom; plan.cz -= dy / plan.zoom; drag.x = ev.clientX; drag.y = ev.clientY; drag.moved += Math.abs(dx) + Math.abs(dy); updatePlanCam(); }
+  else if (drag.mode === 'move') {
+    const w = screenToWorld(ev); const sn = v => snap ? Math.round(v / snap) * snap : v;
+    drag.o.x = +sn(w[0] - drag.dx).toFixed(2); drag.o.z = +sn(w[1] - drag.dz).toFixed(2); drag.moved++;
+    liveLayout();
+  }
+  else if (drag.mode === 'orbit') { orbit.yaw -= dx * 0.005; orbit.pitch = Math.min(1.5, Math.max(0.08, orbit.pitch + dy * 0.004)); drag.x = ev.clientX; drag.y = ev.clientY; drag.moved += Math.abs(dx) + Math.abs(dy); }
+  else if (drag.mode === 'opan') { const k = orbit.dist / 700, c = Math.cos(orbit.yaw), s = Math.sin(orbit.yaw); orbit.tx -= (dx * c + dy * s) * k; orbit.tz -= (-dx * s + dy * c) * k; drag.x = ev.clientX; drag.y = ev.clientY; drag.moved += Math.abs(dx) + Math.abs(dy); }
+  else if (drag.mode === 'look' && !document.pointerLockElement) { walk.yaw -= dx * 0.004; walk.pitch = Math.max(-1.3, Math.min(1.3, walk.pitch - dy * 0.004)); drag.x = ev.clientX; drag.y = ev.clientY; }
+});
+canvas.addEventListener('pointerup', ev => {
+  if (!drag) return;
+  if (drag.mode === 'move') { if (drag.moved) commit('layout', { noUndo: true }); else undoStack.pop(); }
+  else if (drag.mode === 'pan' && drag.click && drag.moved < 4) setSel(null);
+  else if (drag.mode === 'orbit' && drag.moved < 4) setSel(pick(drag.w));
+  drag = null;
+});
+document.addEventListener('mousemove', ev => { if (document.pointerLockElement === canvas && view === 'walk') { walk.yaw -= ev.movementX * 0.0025; walk.pitch = Math.max(-1.3, Math.min(1.3, walk.pitch - ev.movementY * 0.0025)); } });
+canvas.addEventListener('wheel', ev => {
+  ev.preventDefault();
+  if (view === 'plan') { const before = screenToWorld(ev); plan.zoom = Math.min(120, Math.max(2, plan.zoom * Math.exp(-ev.deltaY * 0.0015))); const r = canvas.getBoundingClientRect(); plan.cx = before[0] - (ev.clientX - r.left - r.width / 2) / plan.zoom; plan.cz = before[1] - (ev.clientY - r.top - r.height / 2) / plan.zoom; updatePlanCam(); sizeLabels(); }
+  else if (view === 'orbit') orbit.dist = Math.min(400, Math.max(5, orbit.dist * Math.exp(ev.deltaY * 0.0012)));
+}, { passive: false });
+let liveRaf = 0;
+function liveLayout() { if (liveRaf) return; liveRaf = requestAnimationFrame(() => { liveRaf = 0; if (drag && drag.o && sel && sel.type === 'queue') ana.geo[drag.o.id] = S.queueGeometry(drag.o); buildStatic(); renderSelCard(); }); }
+
+const typing = el => el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA');
+document.addEventListener('keydown', ev => {
+  if (typing(document.activeElement)) { if (ev.key === 'Escape') document.activeElement.blur(); return; }
+  const k = ev.key.toLowerCase();
+  if (view === 'walk') walk.keys[k] = true;
+  if (k === ' ') { ev.preventDefault(); togglePlay(); return; }
+  if ((ev.ctrlKey || ev.metaKey) && k === 'z') { ev.preventDefault(); undo(); return; }
+  if ((ev.ctrlKey || ev.metaKey) && k === 'd') { ev.preventDefault(); duplicateSel(); return; }
+  if (k === 'home') { resetSim(); return; }
+  if (view === 'walk') return;
+  if (!sel) return;
+  const o = findObj(sel.type, sel.id); if (!o) return;
+  if (k === 'delete' || k === 'backspace') { ev.preventDefault(); deleteSel(); }
+  else if (k === 'r') { pushUndo(); o.rot = (((o.rot || 0) + (ev.shiftKey ? -15 : 15)) % 360 + 360) % 360; commit('layout', { noUndo: true }); }
+  else if (k === 'escape') setSel(null);
+  else if (k.startsWith('arrow')) { ev.preventDefault(); pushUndo(); const st = ev.shiftKey ? 1 : 0.1; if (k === 'arrowleft') o.x -= st; if (k === 'arrowright') o.x += st; if (k === 'arrowup') o.z -= st; if (k === 'arrowdown') o.z += st; o.x = +o.x.toFixed(2); o.z = +o.z.toFixed(2); commit('layout', { noUndo: true }); }
+});
+document.addEventListener('keyup', ev => { walk.keys[ev.key.toLowerCase()] = false; });
+window.addEventListener('blur', () => { walk.keys = {}; });
+
+function walkStep(dt) {
+  if (walk.ride) { // riding stairs, escalator or lift
+    const r = walk.ride; r.f = Math.min(1, r.f + dt / r.dur); walk.x = r.a[0] + (r.b[0] - r.a[0]) * r.f; walk.z = r.a[1] + (r.b[1] - r.a[1]) * r.f; walk.y = r.a[2] + (r.b[2] - r.a[2]) * r.f;
+    if (r.f >= 1) { walk.lv = r.toLv; walk.y = elevOf(walk.lv); walk.ride = null; activeLv = walk.lv; syncLvSel(); }
+    return;
+  }
+  for (const c of scn.connectors) { // step onto a connector end to ride it
+    const pts = S.connectorPts(c);
+    for (const [end, here, there, other] of [[0, c.from, c.to, 1], [1, c.to, c.from, 0]]) {
+      if (here !== walk.lv) continue; if (c.kind === 'escalator' && ((end === 0 && c.dir !== 'up') || (end === 1 && c.dir !== 'down'))) continue;
+      const p = pts[end]; if (Math.hypot(p[0] - walk.x, p[1] - walk.z) < 0.9) { const q = pts[other]; walk.ride = { a: [walk.x, walk.z, walk.y], b: [q[0] + (q[0] - p[0]) * 0.05, q[1] + (q[1] - p[1]) * 0.05, elevOf(there)], toLv: there, f: 0, dur: c.kind === 'lift' ? 6 : 5 }; toast(c.name || 'Riding…', 1500); return; }
+    }
+  }
+  const K = walk.keys, sp = (K.shift ? 4.2 : 1.5) * dt;
+  let f = (K.w || K.arrowup ? 1 : 0) - (K.s || K.arrowdown ? 1 : 0), s = (K.d || K.arrowright ? 1 : 0) - (K.a || K.arrowleft ? 1 : 0);
+  if (!f && !s) return; const l = Math.hypot(f, s); f /= l; s /= l;
+  const sy = Math.sin(walk.yaw), cy = Math.cos(walk.yaw);
+  const dx = (-sy * f + cy * s) * sp, dz = (-cy * f - sy * s) * sp;
+  const ok = (x, z) => x > 0.3 && z > 0.3 && x < scn.hall.w - 0.3 && z < scn.hall.d - 0.3 && !(sim && sim.G(walk.lv).isHard(x, z));
+  if (ok(walk.x + dx, walk.z)) walk.x += dx; if (ok(walk.x, walk.z + dz)) walk.z += dz;
+}
+
+// ---------------------------------------------------------------- simulation control
+let replayJob = 0;
+function resetSim(toTime) {
+  sim = S.create(scn); const job = ++replayJob;
+  $('tStart').textContent = S.fmtT(sim.t0).slice(0, 5); $('tEnd').textContent = S.fmtT(sim.t1).slice(0, 5);
+  buildHeatPlane(); updateDynamic(); hud(); renderResults(true);
+  if (toTime && toTime > sim.t0 + 30) { // replay to where we were, in slices so the page stays responsive
+    const wasPlaying = playing; playing = false; updatePlayBtn(); const me = sim;
+    const tick = () => { if (job !== replayJob || sim !== me) return; sim.runUntil(Math.min(toTime, sim.t + 900), 25); hud(); if (sim.t < toTime) { toast('Replaying to ' + S.fmtT(toTime).slice(0, 5) + '…', 800); requestAnimationFrame(tick); } else { updateHeat(); renderResults(true); if (wasPlaying) { playing = true; updatePlayBtn(); } } };
+    tick();
+  }
+}
+function togglePlay() { if (sim && sim.finished()) resetSim(); playing = !playing; updatePlayBtn(); }
+function updatePlayBtn() { $('playTxt').textContent = playing ? 'Pause' : 'Play'; $('playIco').innerHTML = playing ? '<path d="M4 2h3v12H4zM9 2h3v12H9z" fill="currentColor"/>' : '<path d="M4 2l10 6-10 6z" fill="currentColor"/>'; }
+$('bPlay').onclick = togglePlay;
+$('bReset').onclick = () => { resetSim(); toast('Day restarted at ' + S.fmtT(sim.t0).slice(0, 5)); };
+$('speed').onchange = e => { speed = +e.target.value; };
+let scrubPending = null;
+$('scrub').addEventListener('input', e => { scrubPending = +e.target.value; });
+function doScrub() {
+  if (scrubPending == null || !sim) return; const v = scrubPending; scrubPending = null;
+  const t = sim.t0 + v / 1000 * (sim.t1 - sim.t0);
+  if (t < sim.t) resetSim(t); else sim.runUntil(t, 400);
+  updateHeat();
+}
+function syncLvSel() {
+  if (!scn.levels.some(l => l.id === activeLv)) activeLv = scn.levels[0].id;
+  $('lvSel').innerHTML = scn.levels.map(l => `<option value="${esc(l.id)}" ${l.id === activeLv ? 'selected' : ''}>${esc(l.name || l.id)}</option>`).join('');
+  $('lvSel').style.display = scn.levels.length > 1 ? '' : 'none';
+  applyLevelVis(); buildHeatPlane();
+}
+$('lvSel').onchange = e => { activeLv = e.target.value; if (sel) { const o = findObj(sel.type, sel.id); if (o && (sel.type === 'connector' ? o.from !== activeLv && o.to !== activeLv : lvOfO(o) !== activeLv)) { sel = null; buildSelection(); } } applyLevelVis(); buildHeatPlane(); renderLayout(); };
+$('vPlan').onclick = () => { setView('plan'); fitPlan(); };
+$('vOrbit').onclick = () => setView('orbit');
+$('vWalk').onclick = () => setView('walk');
+$('colorBy').onchange = e => { colorBy = e.target.value; legend(); };
+$('heat').onchange = e => { heatMode = e.target.value; buildHeatPlane(); };
+
+function legend() {
+  let items = [];
+  if (colorBy === 'airline') items = scn.airlines.map(a => [a.color, a.name]);
+  else if (colorBy === 'route') items = [[ROUTE_COL.manual, 'Manual check-in'], [ROUTE_COL.kiosk, 'Bag tag kiosk → SBD'], [ROUTE_COL.etag, 'E-tag → SBD'], [ROUTE_COL.none, 'Hand luggage only'], [ROUTE_COL.fallback, 'Sent to manual']];
+  else if (colorBy === 'area') items = [[AREA_COL.landside, 'Landside'], [AREA_COL.checks, 'APV, security, passport'], [AREA_COL.airside, 'Waiting airside'], [AREA_COL.venue, 'Shops, food, toilets, lounge'], [AREA_COL.board, 'Boarding']];
+  else if (colorBy === 'comfort') items = [['#18794e', 'Comfortable'], ['#f2a600', 'Close'], ['#d32f2f', `Inside ${scn.params.bubble} m bubble`]];
+  else items = [[STATE_COL.walk, 'Walking'], [STATE_COL.queue, 'In queue'], [STATE_COL.overflow, 'Spill-over'], [STATE_COL.service, 'Being served'], [STATE_COL.dwell, 'Waiting / seated']];
+  items.push([ESC_COL, 'Well-wishers']);
+  $('legend').innerHTML = items.map(i => `<span><i style="background:${esc(i[0])}"></i>${esc(i[1])}</span>`).join('');
+}
+
+function hud() {
+  if (!sim) return;
+  let land = 0, chk = 0, air = 0, ven = 0, spill = 0, maxW = 0, escN = 0;
+  for (const p of sim.active) {
+    if (p.escort) { escN += p.size; continue; }
+    const a = sim.area(p); if (a === 'landside') land += p.size; else if (a === 'checks') chk += p.size; else air += p.size; if (a === 'venue') ven += p.size;
+    if (p.state === 'overflow' && p.cur && p.cur.kind !== 'board') spill += p.size;
+    if ((p.state === 'queue' || p.state === 'overflow') && p.cur && p.cur.tJoin != null && p.cur.kind !== 'board') maxW = Math.max(maxW, sim.t - p.cur.tJoin);
+  }
+  let boarded = 0, missed = 0; for (const p of sim.done) { if (p.boarded) boarded += p.size; if (p.missed) missed += p.size; }
+  $('hud').innerHTML = `<div><span>Landside</span><b>${land}</b></div><div><span>At checks</span><b>${chk}</b></div><div><span>Airside</span><b>${air}</b></div><div><span>In shops / lounge</span><b>${ven}</b></div><div><span>Well-wishers</span><b>${escN}</b></div><div><span>Spill-over</span><b style="color:${spill ? 'var(--bad)' : 'inherit'}">${spill}</b></div><div><span>Longest wait now</span><b>${Math.round(maxW / 60)} min</b></div><div><span>Boarded</span><b>${boarded}</b></div><div><span>Missed flight</span><b style="color:${missed ? 'var(--bad)' : 'inherit'}">${missed}</b></div>`;
+  $('clock').textContent = S.fmtT(sim.t);
+  if (scrubPending == null && document.activeElement !== $('scrub')) $('scrub').value = Math.round(Math.min(1, Math.max(0, (sim.t - sim.t0) / (sim.t1 - sim.t0))) * 1000);
+}
+
+// ---------------------------------------------------------------- commit changes
+function commit(kind, opt) {
+  opt = opt || {};
+  ana = S.analyze(scn); saveLocal();
+  const t = sim ? sim.t : 0;
+  buildStatic();
+  resetSim(t);
+  renderLayout(); if (kind !== 'layout') { renderFlights(false); }
+  legend(); syncLvSel();
+}
+function setSel(s) { sel = s; buildSelection(); applyLevelVis(); renderSelCard(); if (s) showTab('layout'); }
+function deleteSel() {
+  if (!sel) return; pushUndo(); const c = coll(sel.type); const i = c.findIndex(o => o.id === sel.id); if (i < 0) return;
+  c.splice(i, 1);
+  if (sel.type === 'counter' || sel.type === 'kiosk' || sel.type === 'station') for (const q of scn.queues) q.targets = q.targets.filter(t => t !== sel.id);
+  if (sel.type === 'station') scn.flights.forEach(f => { if (f.gate === sel.id) f.gate = ''; });
+  sel = null; commit('layout', { noUndo: true }); toast('Deleted · Ctrl+Z to undo');
+}
+function duplicateSel() {
+  if (!sel) return; const o = findObj(sel.type, sel.id); if (!o) return; pushUndo();
+  const c = coll(sel.type), prefix = { counter: 'C', kiosk: 'K', queue: 'Q', entrance: 'E', exit: 'X', object: 'O', station: 'S', zone: 'Z', venue: 'V', connector: 'T' }[sel.type];
+  const n = clone(o); n.id = newId(prefix, c); if (sel.type === 'counter') n.name = String(scn.counters.length + 1); else n.name = (o.name || '') + ' copy';
+  const r = objRect(sel.type, o), off = sel.type === 'queue' ? (r.x1 - r.x0) + 1.5 : (r.x1 - r.x0) + 0.4; const p = S.tf(o, off, 0); n.x = +p[0].toFixed(2); n.z = +p[1].toFixed(2);
+  c.push(n); sel = { type: sel.type, id: n.id }; commit('layout', { noUndo: true });
+}
+
+// ---------------------------------------------------------------- side panels
+function showTab(t) {
+  document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
+  for (const n of ['layout', 'flights', 'pax', 'results', 'opt']) $('p-' + n).hidden = n !== t;
+  if (t === 'results') renderResults(true);
+  if (t === 'flights') renderFlights(true);
+  if (t === 'opt') renderOpt();
+}
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+
+const QTEMPLATES = { s4: { name: 'Serpentine 4 × 8 m', lanes: 4, L: 8, w: 1.2 }, s6: { name: 'Serpentine 6 × 10 m', lanes: 6, L: 10, w: 1.2 }, s3: { name: 'Serpentine 3 × 6 m', lanes: 3, L: 6, w: 1.2 }, wide: { name: 'Wide lanes (pairs) 4 × 9 m', lanes: 4, L: 9, w: 1.6 }, single: { name: 'Single lane 10 m', lanes: 1, L: 10, w: 1.2 } };
+function renderLayout() {
+  const P = $('p-layout');
+  P.innerHTML = `
+  <h3>Add to the hall</h3>
+  <div class="row">
+    <button class="btn sm" data-add="counter">Check-in counter</button><button class="btn sm" data-add="sbd">Self bag drop</button><button class="btn sm" data-add="kiosk">Bag tag kiosk</button>
+    <button class="btn sm" data-add="entrance">Entrance</button><button class="btn sm" data-add="exit">Exit</button>
+  </div>
+  <div class="row" style="margin-top:6px"><select class="sel" id="sTpl" style="height:32px;flex:1">${Object.entries(S.STATION_TYPES).map(([k, t]) => `<option value="${k}">${esc(t.name)}</option>`).join('')}</select><button class="btn sm" data-add="station">Add unit</button><button class="btn sm" data-add="zone">Waiting area</button></div>
+  <div class="row" style="margin-top:6px"><select class="sel" id="vTpl" style="height:32px;flex:1">${Object.entries(S.VENUE_TYPES).map(([k, t]) => `<option value="${k}">${esc(t.name)}</option>`).join('')}</select><button class="btn sm" data-add="venue">Add venue</button></div>
+  <div class="row" style="margin-top:6px"><select class="sel" id="cTpl" style="height:32px;flex:1"><option value="escalator:up">Escalator, up</option><option value="escalator:down">Escalator, down</option><option value="stairs">Stairs</option><option value="lift">Lift</option></select><button class="btn sm" data-add="connector">Add link between floors</button></div>
+  <div class="row" style="margin-top:6px"><select class="sel" id="oTpl" style="height:32px;flex:1">${Object.entries(S.OBJ_TYPES).map(([k, t]) => `<option value="${k}">${esc(t.name)} ${t.w} × ${t.d} m</option>`).join('')}</select><button class="btn sm" data-add="object">Add object</button></div>
+  <div class="row" style="margin-top:6px"><select class="sel" id="qTpl" style="height:32px;flex:1">${Object.entries(QTEMPLATES).map(([k, t]) => `<option value="${k}">${esc(t.name)}</option>`).join('')}</select><button class="btn sm" data-add="queue">Add queue</button></div>
+  <p class="note">Click to select · drag to move · <b>R</b> rotates 15° · arrows nudge · <b>Delete</b> removes · <b>Ctrl+D</b> duplicates · <b>Ctrl+Z</b> undoes.</p>
+  <div id="selCard"></div>
+  <h3>Spatial check</h3><div id="warnList"></div>
+  <h3>Floors</h3>
+  ${scn.levels.map((L, i) => `<div class="card" style="padding:9px 10px;margin-bottom:6px"><div style="display:grid;grid-template-columns:minmax(0,1fr) 70px 26px;gap:6px;align-items:end">
+    <label class="fld">Name<input class="ti" data-lv="${i}.name" value="${esc(L.name || L.id)}"></label><label class="fld">Height (m)<input type="number" step="0.5" data-lv="${i}.elev" value="${L.elev}"></label>${i ? `<button class="del" data-dellv="${i}" title="Remove floor">×</button>` : '<span></span>'}</div>
+    <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:6px">${['x0', 'z0', 'x1', 'z1'].map(k => `<label class="fld">${k === 'x0' ? 'From x' : k === 'z0' ? 'From z' : k === 'x1' ? 'To x' : 'To z'}<input type="number" step="0.5" data-lvb="${i}.${k}" value="${L.bounds ? L.bounds[k] : (k[0] === 'x' ? (k === 'x0' ? 0 : scn.hall.w) : (k === 'z0' ? 0 : scn.hall.d))}"></label>`).join('')}</div></div>`).join('')}
+  <div class="row"><button class="btn sm" id="addLv">Add floor</button></div>
+  <p class="note">Each floor has its own walkable area. Pick the floor you edit at the top. Stairs, escalators and lifts link floors; people with trolleys or reduced mobility use lifts.</p>
+  <h3>Hall</h3>
+  <div class="grid2">
+    <label class="fld">Width (m)<input type="number" step="0.5" data-k="hall.w" data-t="num" value="${scn.hall.w}"></label>
+    <label class="fld">Depth (m)<input type="number" step="0.5" data-k="hall.d" data-t="num" value="${scn.hall.d}"></label>
+    <label class="fld">Ceiling height (m)<input type="number" step="0.5" data-k="hall.h" data-t="num" value="${scn.hall.h}"></label>
+    <label class="fld">Snap when dragging<select id="snapSel"><option value="0.1">0.1 m</option><option value="0.5">0.5 m</option><option value="0">off</option></select></label>
+  </div>
+  <h3>Floor plan underlay</h3>
+  <div class="row"><button class="btn sm" id="bUnd">Import underlay (.json)…</button><button class="btn sm" id="bFitHall">Fit hall to underlay</button>${scn.underlay ? '<button class="btn sm" id="bClrU">Remove</button>' : ''}</div>
+  ${scn.underlay ? `<p class="note"><b>${esc(scn.underlay.name || 'Underlay')}</b>${scn.underlay.source ? ' · ' + esc(scn.underlay.source) : ''}. Walls and obstacles block passengers. Untick a layer to hide it; it still blocks.</p>
+  <div style="display:flex;flex-direction:column;gap:4px;margin-top:6px">${scn.underlay.layers.map((L, i) => `<label class="row" style="font-size:12.5px;gap:8px"><input type="checkbox" data-ul="${i}" ${L.visible === false ? '' : 'checked'}><i style="width:10px;height:10px;border-radius:2px;background:${esc(/^#[0-9a-fA-F]{6}$/.test(L.color || '') ? L.color : '#9aa6b2')}"></i><span style="flex:1">${esc(L.name)}</span><span class="note" style="margin:0">${esc(L.role)}</span></label>`).join('')}</div>`
+  : '<p class="note">Format checkin-sim-underlay/1 (JSON, metres); see the format spec. Convert a DXF with dxf_to_underlay.py, or attach it in a Claude chat and ask for an underlay.</p>'}`;
+  $('snapSel').value = String(snap);
+  renderSelCard(); renderWarnings();
+}
+function renderWarnings() {
+  const el = $('warnList'); if (!el) return;
+  if (!ana.warnings.length) { el.innerHTML = '<p class="note">No clashes. Every queue is reachable and aisles meet the ' + scn.params.minAisle + ' m minimum.</p>'; return; }
+  el.innerHTML = ana.warnings.map((w, i) => `<div class="warn" data-w="${i}"><b class="${w.level === 'error' ? 'e' : 'w'}">${w.level === 'error' ? 'Fix' : 'Check'}</b><span>${esc(w.msg)}</span></div>`).join('');
+}
+function chipsAirlines(list, key) {
+  const all = !list || !list.length || list.includes('*');
+  return `<div class="chips" data-chips="${key}"><span class="chip ${all ? 'on' : ''}" data-v="*">All airlines</span>${scn.airlines.map(a => `<span class="chip ${!all && list.includes(a.code) ? 'on' : ''}" data-v="${esc(a.code)}"><i style="width:8px;height:8px;border-radius:2px;background:${esc(a.color)}"></i>${esc(a.code)}</span>`).join('')}</div>`;
+}
+function fld(label, prop, val, t, extra) { return `<label class="fld">${label}<input ${t === 'str' ? '' : 'type="number"'} data-p="${prop}" data-t="${t}" value="${esc(val)}" ${extra || ''}></label>`; }
+function renderSelCard() {
+  const el = $('selCard'); if (!el) return;
+  if (!sel) { el.innerHTML = '<div class="card"><p class="note" style="margin:0">Select something in the hall to edit it. Counters, kiosks, queues, the entrance and the exit can all be moved and rotated.</p></div>'; return; }
+  const o = findObj(sel.type, sel.id); if (!o) { el.innerHTML = ''; return; }
+  const lvOpts = cur => scn.levels.map(l => `<option value="${esc(l.id)}" ${l.id === cur ? 'selected' : ''}>${esc(l.name || l.id)}</option>`).join('');
+  const pos = `<div class="grid2" style="margin-top:8px">${fld('x (m)', 'x', o.x, 'num', 'step="0.1"')}${fld('z (m)', 'z', o.z, 'num', 'step="0.1"')}${fld('Rotation (°)', 'rot', o.rot || 0, 'num', 'step="15"')}${sel.type !== 'connector' && scn.levels.length > 1 ? `<label class="fld">Floor<select data-p="level" data-t="str">${lvOpts(lvOfO(o))}</select></label>` : ''}</div>`;
+  const acts = `<div class="row" style="margin-top:10px"><button class="btn sm" data-act="rot">Rotate 90°</button><button class="btn sm" data-act="dup">Duplicate</button><button class="btn sm" data-act="del">Delete</button></div>`;
+  let body = '';
+  if (sel.type === 'counter') {
+    body = `<h3 style="margin-top:0">Counter ${esc(o.name)}</h3>
+    <div class="grid2">${fld('Name', 'name', o.name, 'str')}
+      <label class="fld">Mode<select data-p="mode" data-t="str"><option value="manual">Manual (agent)</option><option value="sbd">Self bag drop</option><option value="closed">Closed</option></select></label>
+      ${fld('Positions (parallel)', 'positions', o.positions, 'int', 'min="1" max="4"')}
+      ${fld('Open hours (auto or 06:00-12:00)', 'hours', o.hours, 'str')}
+      ${fld('Time per passenger (s)', 'tPax', o.tPax, 'num')}${fld('Time per bag (s)', 'tBag', o.tBag, 'num')}
+      ${fld('Variability (%)', 'cv', Math.round(o.cv * 100), 'pct')}${fld('Rejected → manual (%)', 'failRate', r1(o.failRate * 100), 'pct')}</div>
+    <h3>Airlines served</h3>${chipsAirlines(o.airlines, 'airlines')}`;
+  } else if (sel.type === 'kiosk') {
+    body = `<h3 style="margin-top:0">Bag tag kiosk ${esc(o.name)}</h3><div class="grid2">${fld('Name', 'name', o.name, 'str')}
+      <label class="fld">Status<select data-p="active" data-t="bool"><option value="true">In use</option><option value="false">Switched off</option></select></label>
+      ${fld('Time per passenger (s)', 'tPax', o.tPax, 'num')}${fld('Time per tag (s)', 'tBag', o.tBag, 'num')}
+      ${fld('Variability (%)', 'cv', Math.round(o.cv * 100), 'pct')}${fld('Fails → manual (%)', 'failRate', r1(o.failRate * 100), 'pct')}</div>`;
+  } else if (sel.type === 'queue') {
+    const cap = ana.caps[o.id] || { pax: 0, pathLen: 0, perRow: 1 };
+    const rq = sim && sim.qById[o.id];
+    const units = o.kind === 'kiosk' ? scn.kiosks : (o.kind === 'manual' || o.kind === 'sbd') ? scn.counters.filter(c => c.mode === o.kind || o.targets.includes(c.id)) : scn.stations.filter(x => (x.kind === 'gate' ? 'board' : x.kind) === o.kind || o.targets.includes(x.id));
+    body = `<h3 style="margin-top:0">Queue ${esc(o.name)}</h3><div class="grid2">${fld('Name', 'name', o.name, 'str')}
+      <label class="fld">Feeds<select data-p="kind" data-t="str">${S.QUEUE_KINDS.map(k => `<option value="${k}">${esc(S.KIND_NAMES[k])}</option>`).join('')}</select></label>
+      ${fld('Lanes', 'lanes', o.lanes, 'int', 'min="1" max="20"')}${fld('Lane length (m)', 'L', o.L, 'num', 'step="0.5"')}
+      ${fld('Lane width (m)', 'w', o.w, 'num', 'step="0.1"')}${fld('Capacity override (pax, 0 = auto)', 'capOverride', o.capOverride || 0, 'int')}
+      <label class="fld">Entry side<select data-p="flip" data-t="bool"><option value="false">Left (normal)</option><option value="true">Right (mirrored)</option></select></label></div>
+    <div class="card" style="margin:10px 0 0;padding:9px 11px;font-size:12.5px">
+      <b>${o.capOverride || cap.pax} passengers</b> fit ${o.capOverride ? '(set by hand)' : '(from geometry)'} · walk path ${r1(cap.pathLen)} m · ${cap.perRow === 2 ? 'pairs side by side' : 'single file'} · footprint ${r1(o.L)} × ${r1(o.lanes * o.w)} m${rq ? ` · now <b>${rq.paxNow || 0}</b> in lanes, ${rq.overNow || 0} spilling` : ''}
+    </div>
+    <h3>${o.kind === 'kiosk' ? 'Kiosks' : o.kind === 'manual' || o.kind === 'sbd' ? 'Counters' : 'Units'} it feeds</h3>
+    <div class="chips" data-chips="targets">${units.map(u => `<span class="chip ${o.targets.includes(u.id) ? 'on' : ''}" data-v="${esc(u.id)}">${esc(u.name || u.id)}</span>`).join('') || '<span class="note">None of that type in the hall yet.</span>'}</div>
+    <p class="note">One target = individual queue. Several = shared queue (first free unit takes the next party).</p>
+    <h3>Airlines allowed</h3>${chipsAirlines(o.airlines, 'airlines')}`;
+  } else if (sel.type === 'station') {
+    const k = o.kind, feeders = scn.queues.filter(q => q.targets.includes(o.id)).map(q => q.name || q.id);
+    const fl = sim ? scn.flights.filter(f => sim.gateOf[f.id] === o.id).map(f => f.id + ' ' + f.std) : [];
+    body = `<h3 style="margin-top:0">${esc(S.STATION_TYPES[k] ? S.STATION_TYPES[k].name : k)}: ${esc(o.name)}</h3><div class="grid2">${fld('Name', 'name', o.name, 'str')}
+      <label class="fld">Status<select data-p="active" data-t="bool"><option value="true">Open</option><option value="false">Closed</option></select></label>
+      ${fld(k === 'gate' ? 'Scanners' : 'Positions (parallel)', 'positions', o.positions, 'int', 'min="1" max="4"')}${fld('Open hours (auto or 06:00-12:00)', 'hours', o.hours || 'auto', 'str')}
+      ${fld(k === 'passport' ? 'Time per EU passenger (s)' : 'Time per passenger (s)', 'tPax', o.tPax, 'num')}${k === 'passport' ? fld('Time per non-EU passenger (s)', 'tPax2', o.tPax2, 'num') : ''}
+      ${fld('Variability (%)', 'cv', Math.round(o.cv * 100), 'pct')}${fld(k === 'egate' ? 'Rejected → booth (%)' : k === 'security' ? 'Extra check (%)' : 'Problem rate (%)', 'failRate', r1(o.failRate * 100), 'pct')}
+      ${k !== 'egate' && k !== 'gate' ? fld('Extra time on a problem (s)', 'tFail', o.tFail, 'num') : ''}${k === 'security' || k === 'apv' ? fld('Repack time after (s)', 'tAfter', o.tAfter, 'num') : ''}
+      ${fld('Width (m)', 'w', o.w, 'num', 'step="0.1"')}${fld('Depth (m)', 'd', o.d, 'num', 'step="0.1"')}</div>
+      <p class="note">People are served on the arrow side and walk through. Fed by: ${feeders.length ? feeders.map(esc).join(', ') : '<b>no queue yet</b>'}.${k === 'gate' ? ' Flights today: ' + (fl.length ? fl.map(esc).join(', ') : 'none') + '.' : ''}</p>`;
+  } else if (sel.type === 'zone') {
+    body = `<h3 style="margin-top:0">${esc(o.name)}</h3><div class="grid2">${fld('Name', 'name', o.name, 'str')}
+      <label class="fld">For flights<select data-p="kind" data-t="str"><option value="schengen">Schengen</option><option value="nonschengen">Non-Schengen</option></select></label>
+      ${fld('Width (m)', 'w', o.w, 'num', 'step="0.5"')}${fld('Depth (m)', 'd', o.d, 'num', 'step="0.5"')}</div>
+      <p class="note">Passengers wait here, seated on benches inside it when they can, until their boarding group is called at the nearest gate. Drag it by its dashed edge.</p>`;
+  } else if (sel.type === 'venue') {
+    body = `<h3 style="margin-top:0">${esc(S.VENUE_TYPES[o.kind].name)}: ${esc(o.name)}</h3><div class="grid2">${fld('Name', 'name', o.name, 'str')}
+      <label class="fld">Status<select data-p="active" data-t="bool"><option value="true">Open</option><option value="false">Closed</option></select></label>
+      <label class="fld">Serves<select data-p="area" data-t="str"><option value="schengen">Schengen side</option><option value="nonschengen">Non-Schengen side</option><option value="any">Everyone airside</option></select></label>
+      ${fld('Capacity (people)', 'capacity', o.capacity, 'int')}
+      ${o.kind !== 'lounge' ? fld('Stay from (min)', 'dwellMin', o.dwellMin, 'num') + fld('Stay up to (min)', 'dwellMax', o.dwellMax, 'num') : ''}${o.kind === 'shop' || o.kind === 'food' ? fld('Spend per person (€)', 'spend', o.spend, 'num') : ''}
+      ${fld('Width (m)', 'w', o.w, 'num', 'step="0.5"')}${fld('Depth (m)', 'd', o.d, 'num', 'step="0.5"')}</div>
+      <p class="note">${o.kind === 'toilet' ? 'When full, people queue at the door.' : o.kind === 'lounge' ? 'Eligible passengers (lounge % per airline) wait here until their call, instead of the waiting area.' : 'When full, people skip it.'} The door is on the arrow side.</p>`;
+  } else if (sel.type === 'connector') {
+    const lvSel = k => `<select data-p="${k}" data-t="str">${lvOpts(o[k])}</select>`;
+    body = `<h3 style="margin-top:0">${esc(S.CONNECTOR_TYPES[o.kind].name)}: ${esc(o.name)}</h3><div class="grid2">${fld('Name', 'name', o.name, 'str')}
+      <label class="fld">Status<select data-p="active" data-t="bool"><option value="true">In service</option><option value="false">Out of service</option></select></label>
+      <label class="fld">Lower floor${lvSel('from')}</label><label class="fld">Upper floor${lvSel('to')}</label>
+      ${o.kind === 'escalator' ? `<label class="fld">Direction<select data-p="dir" data-t="str"><option value="up">Up</option><option value="down">Down</option></select></label>` : ''}
+      ${o.kind === 'lift' ? fld('Capacity (people)', 'capacity', o.capacity, 'int') + fld('Round trip (s)', 'cycle', o.cycle, 'num') : fld('Speed along it (m/s)', 'speed', o.speed, 'num', 'step="0.05"') + fld('Gap between people (s)', 'headway', o.headway, 'num', 'step="0.1"')}
+      ${fld('Width (m)', 'w', o.w, 'num', 'step="0.1"')}${fld('Length (m)', 'len', o.len, 'num', 'step="0.5"')}</div>
+      <p class="note">The lower end is on the arrow side, the upper end on the opposite side${o.kind === 'lift' ? ' (a lift opens on the arrow side on both floors)' : ''}. People with trolleys or reduced mobility, and some others, take lifts.</p>`;
+  } else if (sel.type === 'object') {
+    body = `<h3 style="margin-top:0">${esc(o.name || 'Object')}</h3><div class="grid2">${fld('Name', 'name', o.name, 'str')}
+      <label class="fld">Type<select data-p="type" data-t="str">${Object.entries(S.OBJ_TYPES).map(([k, t]) => `<option value="${k}">${esc(t.name)}</option>`).join('')}</select></label>
+      ${fld('Width (m)', 'w', o.w, 'num', 'step="0.1"')}${fld('Depth (m)', 'd', o.d, 'num', 'step="0.1"')}</div>
+      <p class="note">Blocks passengers.${o.type === 'bench' ? ` Seats ${S.benchSeats(o).length} well-wishers while they wait.` : ''}</p>`;
+  } else {
+    body = `<h3 style="margin-top:0">${sel.type === 'entrance' ? 'Entrance' : 'Exit to gates'}</h3><div class="grid2">${fld('Name', 'name', o.name, 'str')}${fld('Width (m)', 'width', o.width, 'num', 'step="0.5"')}</div>`;
+  }
+  el.innerHTML = `<div class="card">${body}${pos}${acts}${sel.type === 'queue' ? '<div class="row" style="margin-top:6px"><button class="btn sm" data-act="flip">Mirror entry</button><button class="btn sm" data-act="split">Split into individual queues</button></div>' : ''}</div>`;
+  el.querySelectorAll('select[data-p]').forEach(s => { s.value = s.dataset.p === 'active' ? String(o.active !== false) : s.dataset.p === 'level' ? lvOfO(o) : String(o[s.dataset.p]); });
+}
+function convert(v, t) { if (t === 'num') return parseFloat(v) || 0; if (t === 'int') return parseInt(v, 10) || 0; if (t === 'pct') return (parseFloat(v) || 0) / 100; if (t === 'bool') return v === true || v === 'true'; return String(v); }
+
+$('p-layout').addEventListener('change', ev => {
+  const t = ev.target;
+  if (t.id === 'snapSel') { snap = +t.value; return; }
+  if (t.dataset.lv) { const [i, k] = t.dataset.lv.split('.'); pushUndo(); scn.levels[+i][k] = k === 'elev' ? (+t.value || 0) : t.value; commit('layout', { noUndo: true }); return; }
+  if (t.dataset.lvb) { const [i, k] = t.dataset.lvb.split('.'); pushUndo(); const L = scn.levels[+i]; L.bounds = L.bounds || { x0: 0, z0: 0, x1: scn.hall.w, z1: scn.hall.d }; L.bounds[k] = +t.value || 0; commit('layout', { noUndo: true }); return; }
+  if (t.dataset.ul != null && scn.underlay) { const L = scn.underlay.layers[+t.dataset.ul]; if (L) { if (t.checked) delete L.visible; else L.visible = false; saveLocal(); buildUnderlay(); } return; }
+  if (t.dataset.k) { pushUndo(); setPath(scn, t.dataset.k, convert(t.value, t.dataset.t)); commit('layout', { noUndo: true }); if (t.dataset.k.startsWith('hall')) fitPlan(); return; }
+  if (t.dataset.p && sel) {
+    const o = findObj(sel.type, sel.id); if (!o) return; pushUndo();
+    let v = convert(t.value, t.dataset.t);
+    if ((sel.type === 'object' || sel.type === 'station' || sel.type === 'venue' || sel.type === 'connector') && (t.dataset.p === 'w' || t.dataset.p === 'd' || t.dataset.p === 'len')) v = Math.max(0.1, Math.min(200, v));
+    if (t.dataset.p === 'level') { o.level = v; activeLv = v; }
+    if (sel.type === 'zone' && (t.dataset.p === 'w' || t.dataset.p === 'd')) v = Math.max(2, Math.min(500, v));
+    if (sel.type === 'queue') { if (t.dataset.p === 'lanes') v = Math.max(1, v); if (t.dataset.p === 'w') v = Math.max(0.6, v); if (t.dataset.p === 'L') v = Math.max(1, v); } if (t.dataset.p === 'positions') v = Math.max(1, Math.min(4, v));
+    o[t.dataset.p] = v;
+    if (sel.type === 'queue' && t.dataset.p === 'kind') o.targets = [];
+    commit('layout', { noUndo: true });
+  }
+});
+$('p-layout').addEventListener('click', ev => {
+  const t = ev.target.closest('button,.chip,.warn'); if (!t) return;
+  if (t.dataset.add) return addObject(t.dataset.add);
+  if (t.classList.contains('warn')) { const w = ana.warnings[+t.dataset.w]; if (w && w.ids[0]) { const id = w.ids[0]; const type = ['queue', 'kiosk', 'counter', 'entrance', 'object', 'station', 'zone', 'venue', 'connector', 'exit'].find(t => findObj(t, id)) || 'exit'; if (findObj(type, id)) setSel({ type, id }); } return; }
+  if (t.classList.contains('chip') && sel) {
+    const o = findObj(sel.type, sel.id), key = t.parentElement.dataset.chips, v = t.dataset.v; pushUndo();
+    if (key === 'airlines') { let l = (o.airlines || ['*']).filter(x => x !== '*'); if (v === '*') l = ['*']; else { l = l.includes(v) ? l.filter(x => x !== v) : l.concat(v); if (!l.length) l = ['*']; } o.airlines = l; }
+    else if (key === 'targets') { o.targets = o.targets.includes(v) ? o.targets.filter(x => x !== v) : o.targets.concat(v); }
+    commit('layout', { noUndo: true }); return;
+  }
+  const act = t.dataset.act;
+  if (act && sel) {
+    const o = findObj(sel.type, sel.id);
+    if (act === 'rot') { pushUndo(); o.rot = ((o.rot || 0) + 90) % 360; commit('layout', { noUndo: true }); }
+    if (act === 'dup') duplicateSel(); if (act === 'del') deleteSel();
+    if (act === 'flip') { pushUndo(); o.flip = !o.flip; commit('layout', { noUndo: true }); }
+    if (act === 'split') splitQueue(o);
+    return;
+  }
+  if (t.id === 'bUnd') pickFile('.json,application/json', importUnderlay, 'text');
+  if (t.id === 'addLv') { pushUndo(); const top = scn.levels[scn.levels.length - 1]; let n = scn.levels.length; while (scn.levels.some(l => l.id === 'L' + n)) n++; scn.levels.push({ id: 'L' + n, name: 'Floor ' + n, elev: (+top.elev || 0) + 6 }); activeLv = 'L' + n; commit('layout', { noUndo: true }); toast('Floor added · it is now the floor you edit'); }
+  if (t.dataset.dellv != null) {
+    const L = scn.levels[+t.dataset.dellv]; const used = ['counters', 'kiosks', 'stations', 'queues', 'zones', 'objects', 'venues', 'entrances', 'exits'].some(k => scn[k].some(o => lvOfO(o) === L.id)) || scn.connectors.some(c => c.from === L.id || c.to === L.id);
+    if (used) return toast('Move or delete everything on ' + (L.name || L.id) + ' first');
+    pushUndo(); scn.levels.splice(+t.dataset.dellv, 1); commit('layout', { noUndo: true });
+  }
+  if (t.id === 'bClrU') { pushUndo(); scn.underlay = null; commit('layout', { noUndo: true }); toast('Underlay removed · Ctrl+Z to undo'); }
+  if (t.id === 'bFitHall') fitHallToUnderlay();
+});
+function setPath(obj, path, v) { const k = path.split('.'); let o = obj; for (let i = 0; i < k.length - 1; i++) o = o[isNaN(k[i]) ? k[i] : +k[i]]; o[isNaN(k[k.length - 1]) ? k[k.length - 1] : +k[k.length - 1]] = v; }
+
+function viewCenter() { if (view === 'plan') return [plan.cx, plan.cz]; return [scn.hall.w / 2, scn.hall.d / 2]; }
+function addObject(kind) {
+  pushUndo(); const c = viewCenter(); let o, type;
+  const P = scn.params;
+  if (kind === 'counter' || kind === 'sbd') {
+    type = 'counter'; const sbd = kind === 'sbd';
+    o = { id: newId('C', scn.counters), name: String(scn.counters.length + 1), x: c[0], z: Math.min(c[1], 1.5), rot: 0, mode: sbd ? 'sbd' : 'manual', airlines: ['*'], hours: 'auto', positions: 1, tPax: sbd ? 35 : 70, tBag: sbd ? 45 : 22, cv: 0.4, failRate: sbd ? 0.07 : 0 };
+    const last = scn.counters[scn.counters.length - 1]; if (last) { const p = S.tf(last, 2.8, 0); o.x = +p[0].toFixed(2); o.z = +p[1].toFixed(2); o.rot = last.rot; }
+    scn.counters.push(o);
+  } else if (kind === 'kiosk') {
+    type = 'kiosk'; o = { id: newId('K', scn.kiosks), name: 'K' + (scn.kiosks.length + 1), x: c[0], z: c[1], rot: 90, active: true, tPax: 25, tBag: 22, cv: 0.35, failRate: 0.03 };
+    const last = scn.kiosks[scn.kiosks.length - 1]; if (last) { const p = S.tf(last, -1.8, 0); o.x = +p[0].toFixed(2); o.z = +p[1].toFixed(2); o.rot = last.rot; }
+    scn.kiosks.push(o);
+  } else if (kind === 'queue') {
+    type = 'queue'; const tp = QTEMPLATES[$('qTpl').value] || QTEMPLATES.s4;
+    o = { id: newId('Q', scn.queues), name: 'Queue ' + (scn.queues.length + 1), kind: 'manual', x: +c[0].toFixed(1), z: +c[1].toFixed(1), rot: 0, L: tp.L, lanes: tp.lanes, w: tp.w, flip: false, airlines: ['*'], targets: [], capOverride: 0 };
+    scn.queues.push(o);
+  } else if (kind === 'station') {
+    type = 'station'; const k = $('sTpl').value, t = S.STATION_TYPES[k];
+    const n = scn.stations.filter(x => x.kind === k).length + 1;
+    o = Object.assign({ id: newId('S', scn.stations), kind: k, x: +c[0].toFixed(1), z: +c[1].toFixed(1), rot: 0, active: true, hours: 'auto' }, clone(t), { name: k === 'gate' ? 'Gate ' + n : t.name + ' ' + n }); scn.stations.push(o);
+  } else if (kind === 'zone') {
+    type = 'zone'; o = { id: newId('Z', scn.zones), name: 'Waiting area ' + (scn.zones.length + 1), kind: 'schengen', x: +c[0].toFixed(1), z: +c[1].toFixed(1), rot: 0, w: 20, d: 12 }; scn.zones.push(o);
+  } else if (kind === 'object') {
+    type = 'object'; const k = $('oTpl').value, t = S.OBJ_TYPES[k];
+    o = { id: newId('O', scn.objects), type: k, name: t.name, x: +c[0].toFixed(1), z: +c[1].toFixed(1), rot: 0, w: t.w, d: t.d }; scn.objects.push(o);
+  } else if (kind === 'entrance') { type = 'entrance'; o = { id: newId('E', scn.entrances), name: 'Entrance ' + (scn.entrances.length + 1), x: c[0], z: scn.hall.d, rot: 0, width: 6 }; scn.entrances.push(o); }
+  else if (kind === 'venue') {
+    type = 'venue'; const k = $('vTpl').value, t = S.VENUE_TYPES[k];
+    o = Object.assign(clone(t), { id: newId('V', scn.venues), kind: k, name: t.name, x: +c[0].toFixed(1), z: +c[1].toFixed(1), rot: 0, area: 'schengen', active: true }); scn.venues.push(o);
+  } else if (kind === 'connector') {
+    const [k, dir] = $('cTpl').value.split(':'), t = S.CONNECTOR_TYPES[k];
+    const i = scn.levels.findIndex(l => l.id === activeLv); if (scn.levels.length < 2) { undoStack.pop(); return toast('Add a second floor first (Layout → Floors)'); }
+    const from = i < scn.levels.length - 1 ? activeLv : scn.levels[i - 1].id, to = i < scn.levels.length - 1 ? scn.levels[i + 1].id : activeLv;
+    type = 'connector'; o = Object.assign(clone(t), { id: newId('T', scn.connectors), kind: k, name: t.name + (k === 'escalator' ? (dir === 'up' ? ' up' : ' down') : ''), from, to, dir: dir || t.dir, x: +c[0].toFixed(1), z: +c[1].toFixed(1), rot: 0, active: true }); scn.connectors.push(o);
+  }
+  else { type = 'exit'; o = { id: newId('X', scn.exits), name: 'To gates ' + (scn.exits.length + 1), x: 0, z: c[1], rot: 90, width: 4 }; scn.exits.push(o); }
+  if (type !== 'connector') o.level = activeLv;
+  sel = { type, id: o.id }; commit('layout', { noUndo: true });
+  if (type === 'queue') toast('Queue added · pick the counters it feeds in the panel');
+}
+function splitQueue(q) {
+  const n = q.targets.length; if (n < 2) return toast('A queue needs at least two counters to split');
+  pushUndo(); const i0 = scn.queues.indexOf(q); scn.queues.splice(i0, 1);
+  const Li = Math.max(2, q.L / n - 0.6), made = [];
+  // order targets left-to-right in the queue's frame
+  const tg = q.targets.slice().sort((a, b) => { const A = findObj('counter', a) || findObj('kiosk', a), B = findObj('counter', b) || findObj('kiosk', b); return (A ? S.toLocal(q, A.x, A.z)[0] : 0) - (B ? S.toLocal(q, B.x, B.z)[0] : 0); });
+  tg.forEach((t, i) => { const p = S.tf(q, -q.L / 2 + (i + 0.5) * q.L / n, 0); const nq = Object.assign(clone(q), { id: newId('Q', scn.queues), name: (q.name || 'Queue') + ' ' + (i + 1), x: +p[0].toFixed(2), z: +p[1].toFixed(2), L: +Li.toFixed(1), targets: [t] }); scn.queues.push(nq); made.push(nq); });
+  sel = { type: 'queue', id: made[0].id }; commit('layout', { noUndo: true }); toast(`Split into ${n} individual queues · Ctrl+Z to undo`);
+}
+
+// ---------------------------------------------------------------- flights tab
+function renderFlights(withChart) {
+  const P = scn.params, el = $('p-flights');
+  const aOpts = code => scn.airlines.map(a => `<option value="${esc(a.code)}" ${a.code === code ? 'selected' : ''}>${esc(a.code)}</option>`).join('');
+  const gates = scn.stations.filter(o => o.kind === 'gate');
+  el.innerHTML = `
+  <h3>Check-in window and show-up</h3>
+  <div class="grid2">
+    <label class="fld">Check-in opens (min before dep.)<input type="number" data-k="params.ciOpen" data-t="num" value="${P.ciOpen}"></label>
+    <label class="fld">Check-in closes (min before dep.)<input type="number" data-k="params.ciClose" data-t="num" value="${P.ciClose}"></label>
+    <label class="fld">Average arrival at terminal (min before dep.)<input type="number" data-k="params.showMean" data-t="num" value="${P.showMean}"></label>
+    <label class="fld">Arrival spread (± min)<input type="number" data-k="params.showSd" data-t="num" value="${P.showSd}"></label>
+    <label class="fld">Demand scale (%)<input type="number" data-k="params.demandScale" data-t="pct" value="${Math.round(P.demandScale * 100)}"></label>
+  </div>
+  <h3>Passengers arriving per 15 min</h3><div class="fig" id="arrFig" style="height:150px"><svg></svg><div class="tip"></div></div>
+  <h3>Airlines</h3>
+  ${scn.airlines.map((a, i) => { const ap = (k, l, v, t, st) => `<label class="fld">${l}<input type="number" ${st ? `step="${st}"` : ''} data-k="airlines.${i}.${k}" data-t="${t}" value="${v}"></label>`; return `<div class="card" style="padding:9px 10px;margin-bottom:6px">
+    <div style="display:grid;grid-template-columns:54px minmax(0,1fr) 34px 26px;gap:6px;align-items:center">
+      <input class="ti" data-k="airlines.${i}.code" data-t="str" value="${esc(a.code)}" aria-label="Code"><input class="ti" data-k="airlines.${i}.name" data-t="str" value="${esc(a.name)}" aria-label="Name">
+      <input type="color" data-k="airlines.${i}.color" data-t="str" value="${esc(a.color)}" style="width:32px;height:30px;padding:0;border:0;background:none" aria-label="Colour"><button class="del" data-delA="${i}" title="Remove airline">×</button></div>
+    <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:6px;align-items:end">
+      <label class="fld">Self bag drop<span style="height:32px;display:flex;align-items:center"><input type="checkbox" data-k="airlines.${i}.sbd" data-t="chk" ${a.sbd ? 'checked' : ''}></span></label>
+      ${ap('sbdShare', 'SBD %', Math.round(a.sbdShare * 100), 'pct')}${ap('etagShare', 'E-tag %', Math.round(a.etagShare * 100), 'pct')}${ap('bagsPerPax', 'Bags/pax', a.bagsPerPax, 'num', '0.05')}
+      ${ap('bagless', 'No bags %', Math.round(a.bagless * 100), 'pct')}${ap('bpShare', 'BP at counter %', Math.round(a.bpShare * 100), 'pct')}${ap('euShare', 'EU passport %', Math.round(a.euShare * 100), 'pct')}</div>
+    <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:6px;align-items:end">
+      <label class="fld">Boarding<select data-k="airlines.${i}.boardModel" data-t="str">${[['free', 'Free for all'], ['groups', 'Groups'], ['zones', 'Back to front']].map(([v, l]) => `<option value="${v}" ${a.boardModel === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      ${ap('groups', 'Groups / zones', a.groups, 'int')}${ap('priorityShare', 'Priority %', Math.round(a.priorityShare * 100), 'pct')}${ap('callInterval', 'Call gap (min)', a.callInterval, 'num', '0.5')}
+      ${ap('boardStart', 'Boarding from (min)', a.boardStart, 'num')}${ap('boardClose', 'Gate closes (min)', a.boardClose, 'num')}
+      <label class="fld">Early at gate<select data-k="airlines.${i}.strict" data-t="bool"><option value="false" ${!a.strict ? 'selected' : ''}>Boarded anyway</option><option value="true" ${a.strict ? 'selected' : ''}>Sent back</option></select></label>
+      ${ap('ignoreShare', 'Ignore call %', Math.round(a.ignoreShare * 100), 'pct')}${ap('loungeShare', 'Lounge access %', Math.round((a.loungeShare || 0) * 100), 'pct')}</div></div>`; }).join('')}
+  <p class="note">SBD % = passengers with bags who use self bag drop, when the airline has it. E-tag % = of those, who skip the bag tag kiosk. No bags % = already checked in online; of those, BP at counter % still queue at a counter for a printed boarding pass. Ignore their call % = passengers who go to the gate early; a strict airline sends them back to wait.</p>
+  <div class="row" style="margin-top:6px"><button class="btn sm" id="addA">Add airline</button></div>
+  <h3>Departures (${scn.flights.length} flights, ${scn.flights.reduce((s, f) => s + (+f.pax || 0), 0)} pax)</h3>
+  <div class="row" style="margin-bottom:8px"><button class="btn sm" id="addF">Add departure</button><button class="btn sm" id="sortF">Sort by time</button><button class="btn sm" id="impF">Import CSV…</button><button class="btn sm" id="expF">Export CSV</button></div>
+  <div class="scroll"><table><thead><tr><th>Flight</th><th>Airline</th><th>Departs</th><th class="n">Pax</th><th>Gate</th><th title="Schengen">Sch.</th><th></th></tr></thead><tbody>
+  ${scn.flights.map((f, i) => { const auto = sim && sim.gateOf[f.id] ? (findObj('station', sim.gateOf[f.id]) || {}).name : ''; return `<tr><td><input data-k="flights.${i}.id" data-t="str" value="${esc(f.id)}"></td><td><select data-k="flights.${i}.airline" data-t="str">${aOpts(f.airline)}</select></td><td><input type="time" data-k="flights.${i}.std" data-t="str" value="${esc(f.std)}"></td><td style="width:62px"><input type="number" data-k="flights.${i}.pax" data-t="int" value="${f.pax}"></td><td style="width:78px"><select data-k="flights.${i}.gate" data-t="str"><option value="">auto${auto ? ' · ' + esc(auto) : ''}</option>${gates.map(g => `<option value="${esc(g.id)}" ${f.gate === g.id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></td><td><input type="checkbox" data-k="flights.${i}.schengen" data-t="chk" ${f.schengen !== false ? 'checked' : ''} style="width:18px"></td><td><button class="del" data-delF="${i}" title="Remove flight">×</button></td></tr>`; }).join('')}
+  </tbody></table></div>
+  <h3>Arrivals (${scn.arrivals.length} flights)</h3>
+  <p class="note" style="margin-top:0">Kept with the scenario for the arrivals and baggage claim stage; they don't move people in the departures simulation yet.</p>
+  <div class="row" style="margin:6px 0 8px"><button class="btn sm" id="addR">Add arrival</button></div>
+  <div class="scroll"><table><thead><tr><th>Flight</th><th>Airline</th><th>Arrives</th><th class="n">Pax</th><th>From</th><th title="Schengen">Sch.</th><th></th></tr></thead><tbody>
+  ${scn.arrivals.map((f, i) => `<tr><td><input data-k="arrivals.${i}.id" data-t="str" value="${esc(f.id)}"></td><td><select data-k="arrivals.${i}.airline" data-t="str">${aOpts(f.airline)}</select></td><td><input type="time" data-k="arrivals.${i}.sta" data-t="str" value="${esc(f.sta)}"></td><td style="width:62px"><input type="number" data-k="arrivals.${i}.pax" data-t="int" value="${f.pax}"></td><td style="width:70px"><input data-k="arrivals.${i}.from" data-t="str" value="${esc(f.from || '')}"></td><td><input type="checkbox" data-k="arrivals.${i}.schengen" data-t="chk" ${f.schengen !== false ? 'checked' : ''} style="width:18px"></td><td><button class="del" data-delR="${i}" title="Remove arrival">×</button></td></tr>`).join('')}
+  </tbody></table></div>`;
+  drawArrivals();
+}
+function drawArrivals() {
+  const fig = $('arrFig'); if (!fig || !sim) return;
+  const svg = fig.querySelector('svg'), tip = fig.querySelector('.tip');
+  const t0 = sim.t0, t1 = sim.t1, bin = 900, n = Math.ceil((t1 - t0) / bin), counts = new Array(n).fill(0);
+  for (const a of sim.arrivals) { const k = Math.floor((a.t - t0) / bin); if (k >= 0 && k < n) counts[k] += a.shape.size; }
+  const draw = () => {
+    const W = svg.clientWidth, H = svg.clientHeight; if (W < 50 || H < 50) return; const pl = 30, pb = 18, pt = 6, mx = Math.max(10, ...counts), bw = (W - pl) / n;
+    let s = '';
+    for (let v = 0; v <= mx; v += Math.ceil(mx / 4 / 10) * 10) { const y = pt + (H - pt - pb) * (1 - v / mx); s += `<line x1="${pl}" x2="${W}" y1="${y}" y2="${y}" stroke="currentColor" opacity=".12"/><text x="${pl - 4}" y="${y + 4}" text-anchor="end" font-size="10" fill="currentColor" opacity=".6">${v}</text>`; }
+    counts.forEach((c, i) => { const h = (H - pt - pb) * c / mx; s += `<rect x="${pl + i * bw + 1}" y="${H - pb - h}" width="${Math.max(1, bw - 2)}" height="${h}" rx="2" fill="#257de0" data-i="${i}"/>`; });
+    for (let i = 0; i < n; i += 4) s += `<text x="${pl + i * bw}" y="${H - 4}" font-size="10" fill="currentColor" opacity=".6">${S.fmtT(t0 + i * bin).slice(0, 5)}</text>`;
+    svg.innerHTML = s;
+  };
+  draw(); new ResizeObserver(draw).observe(svg);
+  svg.onmousemove = e => { const i = e.target.dataset && e.target.dataset.i; if (i == null) { tip.style.display = 'none'; return; } tip.style.display = 'block'; tip.textContent = `${S.fmtT(t0 + i * bin).slice(0, 5)}–${S.fmtT(t0 + (+i + 1) * bin).slice(0, 5)} · ${counts[i]} pax`; const r = fig.getBoundingClientRect(); tip.style.left = Math.min(r.width - 150, e.clientX - r.left + 8) + 'px'; tip.style.top = (e.clientY - r.top - 30) + 'px'; };
+  svg.onmouseleave = () => { tip.style.display = 'none'; };
+}
+$('p-flights').addEventListener('change', ev => {
+  const t = ev.target; if (!t.dataset.k) return; pushUndo();
+  if (/^airlines\.\d+\.code$/.test(t.dataset.k)) { const i = +t.dataset.k.split('.')[1], old = scn.airlines[i].code, nw = t.value.trim().toUpperCase() || old; renameAirline(old, nw); }
+  else setPath(scn, t.dataset.k, t.dataset.t === 'chk' ? t.checked : convert(t.value, t.dataset.t));
+  commit('data', { noUndo: true });
+});
+$('p-flights').addEventListener('click', ev => {
+  const t = ev.target.closest('button'); if (!t) return;
+  if (t.dataset.dela != null) { if (scn.airlines.length <= 1) return toast('Keep at least one airline'); pushUndo(); const code = scn.airlines[+t.dataset.dela].code; scn.airlines.splice(+t.dataset.dela, 1); scn.flights = scn.flights.filter(f => f.airline !== code); commit('data', { noUndo: true }); }
+  else if (t.dataset.delf != null) { pushUndo(); scn.flights.splice(+t.dataset.delf, 1); commit('data', { noUndo: true }); }
+  else if (t.dataset.delr != null) { pushUndo(); scn.arrivals.splice(+t.dataset.delr, 1); commit('data', { noUndo: true }); }
+  else if (t.id === 'addR') { pushUndo(); const last = scn.arrivals[scn.arrivals.length - 1]; scn.arrivals.push({ id: 'ARR' + (scn.arrivals.length + 1), airline: scn.airlines[0].code, sta: last ? last.sta : '10:00', pax: 150, from: '', schengen: true }); commit('data', { noUndo: true }); }
+  else if (t.id === 'addA') { pushUndo(); let code = 'E'; while (scn.airlines.some(a => a.code === code)) code = String.fromCharCode(code.charCodeAt(0) + 1); scn.airlines.push(Object.assign({}, S.AIRLINE_DEFAULTS, { code, name: 'Airline ' + code, color: PAL[scn.airlines.length % PAL.length] })); commit('data', { noUndo: true }); }
+  else if (t.id === 'addF') { pushUndo(); const last = scn.flights[scn.flights.length - 1]; scn.flights.push({ id: 'NEW' + (scn.flights.length + 1), airline: scn.airlines[0].code, std: last ? last.std : '10:00', pax: 150, gate: '', schengen: true }); commit('data', { noUndo: true }); }
+  else if (t.id === 'sortF') { pushUndo(); scn.flights.sort((a, b) => S.hm(a.std) - S.hm(b.std)); commit('data', { noUndo: true }); }
+  else if (t.id === 'impF') pickFile('.csv,text/csv', importCsv, 'text');
+  else if (t.id === 'expF') exportCsv();
+});
+function renameAirline(old, nw) {
+  if (old === nw || scn.airlines.some(a => a.code === nw)) return;
+  scn.airlines.forEach(a => { if (a.code === old) a.code = nw; });
+  scn.flights.concat(scn.arrivals).forEach(f => { if (f.airline === old) f.airline = nw; });
+  scn.counters.concat(scn.queues).forEach(o => { o.airlines = (o.airlines || []).map(c => c === old ? nw : c); });
+}
+
+// ---------------------------------------------------------------- passengers tab
+function renderPax() {
+  const P = scn.params, el = $('p-pax');
+  const f = (l, k, v, t, st) => `<label class="fld">${l}<input type="number" ${st ? `step="${st}"` : ''} data-k="params.${k}" data-t="${t}" value="${v}"></label>`;
+  el.innerHTML = `
+  <h3>Party size (% of parties)</h3>
+  <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px">${P.groupDist.map((v, i) => `<label class="fld">${i + 1}${i === 4 ? '+' : ''}<input type="number" data-k="params.groupDist.${i}" data-t="pct" value="${Math.round(v * 100)}"></label>`).join('')}</div>
+  <p class="note">Parties check in together at one counter and stand together in the queue. Children in groups of 3+ carry fewer bags.</p>
+  <h3>Luggage</h3>
+  <div class="grid2">${f('Parties with a trolley (%)', 'trolleyShare', Math.round(P.trolleyShare * 100), 'pct')}${f('Passengers with a backpack (%)', 'backpackShare', Math.round(P.backpackShare * 100), 'pct')}</div>
+  <h3>Well-wishers</h3>
+  <div class="grid2">${f('Parties with well-wishers (%)', 'escortShare', Math.round(P.escortShare * 100), 'pct')}${f('Most well-wishers per party', 'escortMax', P.escortMax, 'int')}
+  ${f('Goodbye time min (min)', 'farewellMin', P.farewellMin, 'num', '0.5')}${f('Goodbye time max (min)', 'farewellMax', P.farewellMax, 'num', '0.5')}</div>
+  <p class="note">Family and friends come in with the party, wait near its queue (on a bench if one is free), walk with it to the exit, say goodbye there, then leave through the entrance. They add to crowding but not to the passenger figures.</p>
+  <h3>Walking and queue behaviour</h3>
+  <div class="grid2">${f('Walking speed (m/s)', 'walkSpeed', P.walkSpeed, 'num', '0.05')}${f('Shuffle speed in queue (m/s)', 'queueSpeed', P.queueSpeed, 'num', '0.05')}
+  ${f('Reaction delay min (s)', 'reactMin', P.reactMin, 'num', '0.1')}${f('Reaction delay max (s)', 'reactMax', P.reactMax, 'num', '0.1')}
+  ${f('Gap kept to party ahead (m)', 'gap', P.gap, 'num', '0.05')}${f('Gap before stepping forward (m)', 'startGap', P.startGap, 'num', '0.05')}</div>
+  <p class="note">Snake effect: each party waits until the gap ahead opens past the step-forward gap, then reacts after a random delay, so movement ripples back through the lanes in waves.</p>
+  <h3>Comfort and space</h3>
+  <div class="grid2">${f('Personal bubble (m, centre to centre)', 'bubble', P.bubble, 'num', '0.05')}${f('Crowding limit (pax/m²)', 'densityLimit', P.densityLimit, 'num', '0.1')}${f('Minimum aisle between queues (m)', 'minAisle', P.minAisle, 'num', '0.1')}</div>
+  <h3>Airside</h3>
+  <div class="grid2">${f('EU passengers using e-gates (%)', 'egateShare', Math.round(P.egateShare * 100), 'pct')}${f('Prefer to sit while waiting (%)', 'seatShare', Math.round(P.seatShare * 100), 'pct')}
+  ${f('Reaction to boarding call, up to (min)', 'callReactMax', P.callReactMax, 'num', '0.5')}${f('Early queuers arrive up to (min before boarding)', 'earlyMax', P.earlyMax, 'num')}</div>
+  <h3>Shops, food and toilets (when there is time before boarding)</h3>
+  <div class="grid2">${f('Visit toilets (%)', 'visitToilet', Math.round(P.visitToilet * 100), 'pct')}${f('Visit a shop (%)', 'visitShop', Math.round(P.visitShop * 100), 'pct')}${f('Eat or drink (%)', 'visitFood', Math.round(P.visitFood * 100), 'pct')}</div>
+  <h3>Floors and wayfinding</h3>
+  <div class="grid2">${f('Reduced mobility, lift only (%)', 'prmShare', Math.round(P.prmShare * 100), 'pct')}${f('Others who prefer the lift (%)', 'liftShare', Math.round(P.liftShare * 100), 'pct')}${f('Guide line pull (0.5 strong – 1 none)', 'guideCost', P.guideCost, 'num', '0.05')}</div>
+  <p class="note">Guide lines make walking along them feel shorter, so people follow them when the detour is small. Compare the footfall heatmap with and without them.</p>
+  <h3>Service targets (max wait, minutes)</h3>
+  <div class="grid2">${S.QUEUE_KINDS.concat('bp').map(k => f(esc(KIND_NAME[k] || k), 'targets.' + k, P.targets[k] != null ? P.targets[k] : 15, 'num')).join('')}</div>
+  <h3>Simulation</h3>
+  <div class="grid2">${f('Random seed', 'seed', P.seed, 'int')}${f('Time step (s)', 'dt', P.dt, 'num', '0.05')}</div>
+  <p class="note">Same seed and settings give the same day, so layouts compare fairly. Change the seed to test a different day.</p>`;
+}
+$('p-pax').addEventListener('change', ev => { const t = ev.target; if (!t.dataset.k) return; pushUndo(); setPath(scn, t.dataset.k, convert(t.value, t.dataset.t)); if (t.dataset.k === 'params.dt') scn.params.dt = Math.min(1, Math.max(0.05, scn.params.dt)); commit('data', { noUndo: true }); renderPax(); });
+
+// ---------------------------------------------------------------- results tab
+const KIND_NAME = S.KIND_NAMES;
+let qGroup = 'landside';
+const QGROUPS = { landside: ['manual', 'sbd', 'kiosk'], checks: ['apv', 'security', 'egate', 'passport-eu', 'passport'], gates: ['board'] };
+function renderResults(force) {
+  const el = $('p-results'); if (el.hidden) return;
+  if (!$('resBody')) {
+    el.innerHTML = `<div class="row"><button class="btn pri sm" id="runDay">Run the whole day now</button><button class="btn sm" id="expRep">Export run report</button><button class="btn sm" id="copySum">Copy summary for Claude</button></div>
+    <div class="prog" id="runProg" hidden><i></i></div><p class="note" id="resNote"></p><div id="resBody"></div>`;
+    $('runDay').onclick = runDayFast; $('expRep').onclick = exportReport; $('copySum').onclick = copySummary;
+  }
+  if (!sim) return;
+  const R = sim.results(); const P = scn.params;
+  $('resNote').textContent = sim.finished() ? `Full day ${R.simStart}–${R.simEnd}.` : `Results so far, up to ${S.fmtT(sim.t).slice(0, 5)}. Play on, or run the whole day (about 5–10 s).`;
+  const st = R.stages, kp = (l, v, s, cls) => `<div class="kpi ${cls || ''}"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
+  const spill = R.queues.filter(q => q.kind !== 'board').reduce((s, q) => s + q.overflowPaxMinutes, 0);
+  let worst = null; for (const k in st) { const o = st[k].p95 - st[k].targetMin; if (!worst || o > worst.o) worst = { k, o }; }
+  const z = R.zones;
+  let html = `<div class="kpis" style="margin-top:8px">
+    ${kp('Passengers', R.passengers, `${R.boarded} boarded · ${R.stillInHall} still inside`)}
+    ${kp('Missed their flight', R.missedFlight, `${R.rejectedAtGate} sent back at the gate for boarding early`, R.missedFlight > 0 ? 'bad' : 'good')}
+    ${kp('Kerb to aircraft', R.journeyMin.mean + ' min', `95% within ${R.journeyMin.p95} min · ${R.airsideDwellMin.mean} min waiting airside`)}
+    ${worst ? kp('Worst 95% wait', st[worst.k].p95.toFixed(1) + ' min', `${KIND_NAME[worst.k] || worst.k} · target ${st[worst.k].targetMin} min`, worst.o > 0 ? 'bad' : 'good') : ''}
+    ${kp('Queue spill-over', Math.round(spill) + ' pax·min', 'outside full lanes, gates excluded', spill > 30 ? 'bad' : '')}
+    ${z.length ? kp('Airside seats', z.map(x => x.peakPax + '/' + x.seats).join(' · '), 'peak people waiting / seats, per area', z.some(x => x.peakPax > x.seats) ? 'bad' : '') : ''}
+    ${kp('Inside personal bubble', R.comfort.queueShareBelowBubble + '%', `of queue time, bubble ${P.bubble} m`, R.comfort.queueShareBelowBubble > 10 ? 'bad' : '')}
+    ${kp('Well-wishers', R.wellWishers.total, `${R.goodbyes || 0} goodbyes before security · peak ${R.wellWishers.peakInHall} at once`)}
+    ${(R.venues || []).length ? kp('Shop and food spend', '€' + R.venues.reduce((a, v) => a + v.spend, 0).toLocaleString(), R.venues.filter(v => v.kind === 'toilet').map(v => `${v.name}: queue up to ${v.queueMaxMin} min`).join(' · ') || 'per day') : ''}
+  </div>
+  <h3>People by area</h3>
+  <div class="fig" id="aFig" style="height:170px"><svg></svg><div class="tip"></div></div><div class="legend" id="aLeg"></div>
+  <h3>Waiting per queue <select id="qGrp" style="height:28px;border:1px solid var(--line);border-radius:6px;margin-left:6px;font-size:12.5px"><option value="landside">Check-in</option><option value="checks">APV, security, passport</option><option value="gates">Boarding gates</option></select></h3>
+  <div class="fig" id="qFig"><svg></svg><div class="tip"></div></div><div class="legend" id="qLeg"></div>
+  <h3>Waits by process (minutes)</h3>
+  <div class="scroll"><table><thead><tr><th>Process</th><th class="n">Pax</th><th class="n">Mean</th><th class="n">95%</th><th class="n">Max</th><th class="n">Target</th><th class="n">Within</th></tr></thead><tbody>
+  ${S.QUEUE_KINDS.concat('bp').filter(k => st[k]).map(k => `<tr><td>${esc(KIND_NAME[k] || k)}</td><td class="n">${st[k].pax}</td><td class="n">${st[k].meanWait.toFixed(1)}</td><td class="n" style="${st[k].p95 > st[k].targetMin ? 'color:var(--bad);font-weight:700' : ''}">${st[k].p95.toFixed(1)}</td><td class="n">${st[k].maxWait.toFixed(1)}</td><td class="n">${st[k].targetMin}</td><td class="n">${st[k].withinTarget}%</td></tr>`).join('') || '<tr><td colspan="7" class="note">No one served yet.</td></tr>'}
+  </tbody></table></div><p class="note">From joining a queue to walking up to a free unit. At gates this includes early queuers waiting for boarding to start.</p>
+  <h3>Boarding by flight</h3>
+  <div class="scroll"><table><thead><tr><th>Flight</th><th>Dep.</th><th>Gate</th><th>Model</th><th class="n">Pax</th><th class="n">Boarded</th><th class="n">Missed</th><th class="n">Sent back</th><th class="n">Boarding</th><th class="n">Done before dep.</th></tr></thead><tbody>
+  ${R.flights.map(f => `<tr><td>${esc(f.id)}${f.schengen ? '' : ' <span class="note">non-Sch.</span>'}</td><td>${esc(f.std)}</td><td>${esc(f.gate)}</td><td>${esc(f.model === 'free' ? 'free' : f.model === 'zones' ? 'back-front' : 'groups')}</td><td class="n">${f.pax}</td><td class="n">${f.boarded}</td><td class="n" style="${f.missed ? 'color:var(--bad);font-weight:700' : ''}">${f.missed}</td><td class="n">${f.rejectedAtGate}</td><td class="n">${f.firstScan ? f.firstScan + '–' + f.lastScan : '–'}</td><td class="n">${f.lastScanBeforeStdMin != null ? f.lastScanBeforeStdMin + ' min' : '–'}</td></tr>`).join('')}
+  </tbody></table></div>
+  ${(R.venues || []).length ? `<h3>Shops, food, toilets, lounges</h3><div class="scroll"><table><thead><tr><th>Venue</th><th class="n">Visitors</th><th class="n">Peak inside</th><th class="n">Capacity</th><th class="n">Turned away</th><th class="n">Queue max</th><th class="n">Spend €</th></tr></thead><tbody>${R.venues.map(v => `<tr><td>${esc(v.name)}</td><td class="n">${v.visitors}</td><td class="n" style="${v.peakInside >= v.capacity ? 'color:var(--bad);font-weight:700' : ''}">${v.peakInside}</td><td class="n">${v.capacity}</td><td class="n">${v.turnedAway}</td><td class="n">${v.kind === 'toilet' ? v.queueMaxMin + ' min' : '–'}</td><td class="n">${v.spend ? v.spend.toLocaleString() : '–'}</td></tr>`).join('')}</tbody></table></div>` : ''}
+  ${(R.connectors || []).length ? `<h3>Stairs, escalators, lifts</h3><div class="scroll"><table><thead><tr><th>Link</th><th class="n">Up</th><th class="n">Down</th><th class="n">Mean wait</th><th class="n">Max wait</th></tr></thead><tbody>${R.connectors.map(c => `<tr><td>${esc(c.name)}</td><td class="n">${c.ridersUp}</td><td class="n">${c.ridersDown}</td><td class="n">${c.meanWaitS} s</td><td class="n">${c.maxWaitS} s</td></tr>`).join('')}</tbody></table></div>` : ''}
+  ${z.length ? `<h3>Waiting areas</h3><div class="scroll"><table><thead><tr><th>Area</th><th class="n">Seats</th><th class="n">Peak waiting</th><th class="n">Peak seated</th></tr></thead><tbody>${z.map(x => `<tr><td>${esc(x.name)}</td><td class="n">${x.seats}</td><td class="n" style="${x.peakPax > x.seats ? 'color:var(--bad);font-weight:700' : ''}">${x.peakPax}</td><td class="n">${x.peakSeated}</td></tr>`).join('')}</tbody></table></div>` : ''}
+  <h3>Queues</h3>
+  <div class="scroll"><table><thead><tr><th>Queue</th><th class="n">Fits</th><th class="n">Peak</th><th class="n">Peak spill</th><th class="n">Spill min</th></tr></thead><tbody>
+  ${R.queues.map(q => `<tr><td>${esc(q.name || q.id)}</td><td class="n">${q.capacityPax}</td><td class="n" style="${q.maxPax >= q.capacityPax ? 'color:var(--bad);font-weight:700' : ''}">${q.maxPax}</td><td class="n">${q.maxOverflowPax}</td><td class="n">${q.minutesOverflowing}</td></tr>`).join('')}
+  </tbody></table></div>
+  <h3>By airline</h3>
+  <div class="scroll"><table><thead><tr><th>Airline</th><th class="n">Pax</th><th class="n">Mean queuing</th><th class="n">95% queuing</th><th class="n">Mean kerb to aircraft</th></tr></thead><tbody>
+  ${Object.keys(R.airlines).map(k => `<tr><td>${esc((sim.airline[k] || {}).name || k)}</td><td class="n">${R.airlines[k].pax}</td><td class="n">${R.airlines[k].meanQueueWait}</td><td class="n">${R.airlines[k].p95QueueWait}</td><td class="n">${R.airlines[k].meanTimeInHall}</td></tr>`).join('')}
+  </tbody></table></div>
+  <h3>How busy each unit is (% of open time)</h3>
+  ${R.resources.map(r => `<div style="display:grid;grid-template-columns:86px minmax(0,1fr) 92px;gap:8px;align-items:center;font-size:12.5px;margin:4px 0"><span>${esc(r.kind === 'counter' ? 'Counter ' + r.name : r.name)}</span><div class="bar"><i style="width:${Math.min(100, r.utilization)}%;background:${r.mode === 'closed' ? 'var(--line)' : r.utilization > 85 ? 'var(--bad)' : 'var(--ink)'}"></i></div><span style="text-align:right;font-variant-numeric:tabular-nums">${r.mode === 'closed' ? 'closed' : r.utilization + '% · ' + r.openHours + ' h'}</span></div>`).join('')}`;
+  $('resBody').innerHTML = html;
+  $('qGrp').value = qGroup; $('qGrp').onchange = e => { qGroup = e.target.value; drawQueueChart(); };
+  drawAreaChart(); drawQueueChart();
+}
+function lineChart(fig, T, series, capFn) {
+  if (!fig) return; const svg = fig.querySelector('svg'), tip = fig.querySelector('.tip');
+  const draw = () => {
+    const W = svg.clientWidth, H = svg.clientHeight; if (W < 50 || H < 50) return; const pl = 34, pr = 8, pb = 18, pt = 8;
+    const mx = Math.max(10, ...series.map(s => Math.max(0, ...s.data))), t0 = sim.t0, t1 = Math.max(sim.t1, sim.t);
+    const X = t => pl + (W - pl - pr) * (t - t0) / (t1 - t0), Y = v => pt + (H - pt - pb) * (1 - v / mx);
+    let s = ''; const mag = Math.pow(10, Math.floor(Math.log10(mx / 4))), step = Math.max(1, Math.ceil(mx / 4 / mag) * mag);
+    for (let v = 0; v <= mx; v += step) s += `<line x1="${pl}" x2="${W - pr}" y1="${Y(v)}" y2="${Y(v)}" stroke="currentColor" opacity=".12"/><text x="${pl - 4}" y="${Y(v) + 4}" text-anchor="end" font-size="10" fill="currentColor" opacity=".6">${v}</text>`;
+    for (let t = Math.ceil(t0 / 3600) * 3600; t <= t1; t += 3600 * (W < 420 ? 2 : 1)) s += `<text x="${X(t)}" y="${H - 4}" text-anchor="middle" font-size="10" fill="currentColor" opacity=".6">${S.fmtT(t).slice(0, 5)}</text>`;
+    series.forEach(d => { if (!d.data.length) return; let p = ''; d.data.forEach((v, j) => { p += (j ? 'L' : 'M') + X(T[j]).toFixed(1) + ',' + Y(v).toFixed(1); }); s += `<path d="${p}" fill="none" stroke="${d.color}" stroke-width="2" stroke-linejoin="round"/>`; });
+    s += `<line class="xh" y1="${pt}" y2="${H - pb}" stroke="currentColor" opacity="0" />`;
+    svg.innerHTML = s;
+    svg.onmousemove = e => {
+      if (!T.length) return; const r = svg.getBoundingClientRect(), x = e.clientX - r.left; const t = t0 + (x - pl) / (W - pl - pr) * (t1 - t0);
+      let j = 0, bd = Infinity; T.forEach((tt, k) => { const d = Math.abs(tt - t); if (d < bd) { bd = d; j = k; } });
+      const l = svg.querySelector('.xh'); l.setAttribute('x1', X(T[j])); l.setAttribute('x2', X(T[j])); l.setAttribute('opacity', '.4');
+      tip.style.display = 'block'; tip.innerHTML = `<b>${S.fmtT(T[j]).slice(0, 5)}</b><br>` + series.map((d, i) => `<span style="display:inline-block;width:8px;height:8px;background:${d.color};border-radius:2px"></span> ${esc(d.name)}: ${d.data[j] || 0}${capFn ? ' / ' + capFn(i) : ''}`).join('<br>');
+      tip.style.left = Math.min(r.width - 200, x + 10) + 'px'; tip.style.top = '6px';
+    };
+    svg.onmouseleave = () => { tip.style.display = 'none'; const l = svg.querySelector('.xh'); l && l.setAttribute('opacity', '0'); };
+  };
+  draw(); if (fig._ro) fig._ro.disconnect(); fig._ro = new ResizeObserver(draw); fig._ro.observe(svg);
+}
+function drawAreaChart() {
+  const S2 = sim.samples, ser = [{ name: 'Landside', color: PAL[0], data: S2.landside }, { name: 'APV, security, passport', color: PAL[1], data: S2.checks }, { name: 'Airside', color: PAL[2], data: S2.airside }, { name: 'Well-wishers', color: '#8a939d', data: S2.esc }];
+  lineChart($('aFig'), S2.t, ser); $('aLeg').innerHTML = ser.map(d => `<span><i style="background:${d.color}"></i>${esc(d.name)}</span>`).join('');
+}
+function drawQueueChart() {
+  const kinds = QGROUPS[qGroup]; const qs = scn.queues.filter(q => kinds.includes(q.kind)).slice(0, 8);
+  const ser = qs.map((q, i) => { const s2 = sim.samples.queues[q.id]; return { name: q.name || q.id, color: PAL[i], data: s2 ? s2.pax.map((v, j) => v + s2.over[j]) : [] }; });
+  const caps = qs.map(q => q.capOverride || (ana.caps[q.id] || {}).pax || 0);
+  lineChart($('qFig'), sim.samples.t, ser, i => caps[i]);
+  $('qLeg').innerHTML = ser.map(d => `<span><i style="background:${d.color}"></i>${esc(d.name)}</span>`).join('') + (scn.queues.filter(q => kinds.includes(q.kind)).length > 8 ? '<span>first 8 queues shown</span>' : '');
+}
+function runDayFast() {
+  if (!sim) return; playing = false; updatePlayBtn();
+  const pr = $('runProg'); pr.hidden = false; const bar = pr.firstElementChild;
+  const tick = () => {
+    const tEnd = sim.t1 + 3 * 3600; sim.runUntil(Math.min(tEnd, sim.t + 3600), 150);
+    bar.style.width = Math.min(100, (sim.t - sim.t0) / (sim.t1 - sim.t0) * 100) + '%'; hud();
+    if (!sim.finished() && sim.t < tEnd) requestAnimationFrame(tick); else { pr.hidden = true; updateHeat(); renderResults(true); toast('Whole day simulated'); }
+  };
+  tick();
+}
+
+// ---------------------------------------------------------------- optimizer
+const opt = { knobs: null, weights: { staff: 10, wait: 30, spill: 0.5, comfort: 5, late: 20 }, results: [], running: false };
+function defaultKnobs() {
+  return scn.queues.map(q => ({ qid: q.id, openOn: q.kind === 'manual', openMin: 1, openMax: q.targets.length, lanesOn: false, lanes: [Math.max(1, q.lanes - 1), q.lanes, q.lanes + 1].join(', ') }));
+}
+function renderOpt() {
+  if (!opt.knobs || opt.knobs.length !== scn.queues.length || opt.knobs.some((k, i) => k.qid !== scn.queues[i].id)) opt.knobs = defaultKnobs();
+  const W = opt.weights, el = $('p-opt');
+  el.innerHTML = `<p class="note" style="margin-top:0">Runs the whole day for every combination you tick, on all processor cores, and ranks them. Same seed for every run, so differences come from the layout and staffing only.</p>
+  <h3>What to vary</h3>
+  ${scn.queues.map((q, i) => { const k = opt.knobs[i]; return `<div class="card" style="padding:10px">
+    <b>${esc(q.name || q.id)}</b> <span class="note">· ${q.targets.length} ${q.kind === 'kiosk' ? 'kiosks' : 'counters'}</span>
+    <label class="row" style="margin-top:6px;font-size:13px"><input type="checkbox" data-o="${i}.openOn" ${k.openOn ? 'checked' : ''}> Open units from <input type="number" data-o="${i}.openMin" value="${k.openMin}" style="width:52px;height:28px"> to <input type="number" data-o="${i}.openMax" value="${k.openMax}" style="width:52px;height:28px"></label>
+    <label class="row" style="margin-top:6px;font-size:13px"><input type="checkbox" data-o="${i}.lanesOn" ${k.lanesOn ? 'checked' : ''}> Lanes: <input data-o="${i}.lanes" value="${esc(k.lanes)}" style="width:110px;height:28px"></label></div>`; }).join('')}
+  <h3>Scoring (lower is better)</h3>
+  <div class="grid2">
+    <label class="fld">Cost per staffed counter-hour<input type="number" data-w="staff" value="${W.staff}"></label>
+    <label class="fld">Penalty per min the 95% wait is over target<input type="number" data-w="wait" value="${W.wait}"></label>
+    <label class="fld">Penalty per spill-over pax·min<input type="number" step="0.1" data-w="spill" value="${W.spill}"></label>
+    <label class="fld">Penalty per % inside bubble<input type="number" data-w="comfort" value="${W.comfort}"></label>
+    <label class="fld">Penalty per passenger late or missing the flight<input type="number" data-w="late" value="${W.late}"></label>
+  </div>
+  <div class="row" style="margin-top:10px"><button class="btn pri sm" id="optRun">Run optimization</button><span class="note" id="optCount"></span></div>
+  <div class="prog" id="optProg" hidden><i></i></div>
+  <div id="optRes"></div>`;
+  $('optCount').textContent = variants().length + ' variants';
+  $('optRun').onclick = runOpt;
+  renderOptResults();
+}
+$('p-opt').addEventListener('change', ev => {
+  const t = ev.target;
+  if (t.dataset.o) { const [i, k] = t.dataset.o.split('.'); opt.knobs[+i][k] = t.type === 'checkbox' ? t.checked : (k === 'lanes' ? t.value : +t.value); $('optCount').textContent = variants().length + ' variants'; }
+  if (t.dataset.w) { opt.weights[t.dataset.w] = +t.value || 0; opt.results.forEach(r => r.score = score(r.res)); renderOptResults(); }
+});
+function variants() {
+  let combos = [{ desc: [], ops: [] }];
+  opt.knobs.forEach((k, i) => {
+    const q = scn.queues[i]; if (!q) return;
+    if (k.openOn && q.targets.length) {
+      const lo = Math.max(0, Math.min(k.openMin, k.openMax)), hi = Math.min(q.targets.length, Math.max(k.openMin, k.openMax)), nx = [];
+      for (const c of combos) for (let v = lo; v <= hi; v++) nx.push({ desc: c.desc.concat(`${q.name || q.id}: ${v} open`), ops: c.ops.concat({ t: 'open', qid: q.id, v }) });
+      combos = nx;
+    }
+    if (k.lanesOn) {
+      const vals = String(k.lanes).split(/[ ,;]+/).map(Number).filter(v => v >= 1 && v <= 30); const nx = [];
+      for (const c of combos) for (const v of vals) nx.push({ desc: c.desc.concat(`${q.name || q.id}: ${v} lanes`), ops: c.ops.concat({ t: 'lanes', qid: q.id, v }) });
+      if (vals.length) combos = nx;
+    }
+  });
+  return combos.slice(0, 600);
+}
+function applyOps(base, ops) {
+  const s = clone(base); s.params.dt = Math.max(s.params.dt || 0.25, 0.5); // coarser step for sweeps
+  for (const op of ops) {
+    const q = s.queues.find(x => x.id === op.qid); if (!q) continue;
+    if (op.t === 'open') {
+      const g = S.queueGeometry(q); const units = q.targets.map(id => s.counters.find(c => c.id === id) || s.kiosks.find(k => k.id === id) || s.stations.find(k => k.id === id)).filter(Boolean);
+      units.sort((a, b) => Math.hypot(a.x - g.exit[0], a.z - g.exit[1]) - Math.hypot(b.x - g.exit[0], b.z - g.exit[1]));
+      units.forEach((u, i) => { if (u.mode === undefined) u.active = i < op.v; else if (i >= op.v) u.mode = 'closed'; else if (u.mode === 'closed') u.mode = q.kind; });
+    } else if (op.t === 'lanes') {
+      const dz = (op.v - q.lanes) * q.w / 2; const p = S.tf(q, 0, dz); q.lanes = op.v; q.x = +p[0].toFixed(2); q.z = +p[1].toFixed(2);
+    }
+  }
+  return s;
+}
+function score(R) {
+  const W = opt.weights, P = scn.params; let over = 0;
+  for (const k in R.stages) if (k !== 'board') over += Math.max(0, R.stages[k].p95 - (P.targets[k] || 15));
+  const spill = R.queues.filter(q => q.kind !== 'board').reduce((s, q) => s + q.overflowPaxMinutes, 0);
+  return W.staff * R.staffedCounterHours + W.wait * over + W.spill * spill + W.comfort * R.comfort.queueShareBelowBubble + W.late * (R.lateAfterCutoff + (R.missedFlight || 0));
+}
+function runOpt() {
+  if (opt.running) return; const vs = variants(); if (!vs.length) return;
+  opt.running = true; opt.results = []; const base = clone(scn); const pr = $('optProg'); pr.hidden = false; const bar = pr.firstElementChild; $('optRun').disabled = true;
+  let next = 0, doneN = 0; const t0 = performance.now();
+  const finish = () => { opt.running = false; pr.hidden = true; const b = $('optRun'); if (b) b.disabled = false; renderOptResults(); toast(`${vs.length} variants in ${Math.round((performance.now() - t0) / 1000)} s`); };
+  const record = (i, res) => { opt.results.push({ i, desc: vs[i].desc, ops: vs[i].ops, res, score: score(res) }); doneN++; bar.style.width = (doneN / vs.length * 100) + '%'; if (doneN % 4 === 0) renderOptResults(); if (doneN === vs.length) finish(); };
+  let workers = [];
+  try { const n = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1)); for (let i = 0; i < n; i++) workers.push(new Worker('worker.js')); } catch (e) { workers = []; }
+  if (workers.length) {
+    let failed = false;
+    const feed = w => { if (next >= vs.length) { w.terminate(); return; } const i = next++; w.postMessage({ id: i, scenario: applyOps(base, vs[i].ops) }); };
+    workers.forEach(w => { w.onmessage = e => { if (e.data.ok) record(e.data.id, e.data.results); else { doneN++; } feed(w); }; w.onerror = () => { if (!failed) { failed = true; workers.forEach(x => x.terminate()); next = 0; doneN = 0; opt.results = []; mainThread(); } }; feed(w); });
+  } else mainThread();
+  function mainThread() { const step = () => { if (next >= vs.length) return; const i = next++; const s = S.create(applyOps(base, vs[i].ops), { batch: true }); s.runToEnd(); record(i, s.results()); setTimeout(step, 0); }; step(); }
+}
+function renderOptResults() {
+  const el = $('optRes'); if (!el) return; if (!opt.results.length) { el.innerHTML = ''; return; }
+  const P = scn.params; const rs = opt.results.slice().sort((a, b) => a.score - b.score).slice(0, 20);
+  el.innerHTML = `<h3>Best variants (${opt.results.length} run)</h3><div class="scroll"><table><thead><tr><th>#</th><th>Changes</th><th class="n">Staff h</th><th class="n">Worst 95% wait</th><th class="n">Spill pax·min</th><th class="n">Bubble %</th><th class="n">Late</th><th class="n">Score</th><th></th></tr></thead><tbody>
+  ${rs.map((r, n) => { const R = r.res; let worst = 0, wk = ''; for (const k in R.stages) { const o = R.stages[k].p95 - (P.targets[k] || 15); if (k && (wk === '' || o > worst)) { worst = o; wk = k; } } const w = R.stages[wk];
+    return `<tr><td class="n">${n + 1}</td><td style="min-width:150px;font-size:12px">${r.desc.map(esc).join('<br>') || 'Current layout'}</td><td class="n">${R.staffedCounterHours}</td><td class="n" style="${worst > 0 ? 'color:var(--bad)' : ''}">${w ? w.p95.toFixed(1) + ' min' : '–'}<br><span class="note">${esc(KIND_NAME[wk] || '')}</span></td><td class="n">${Math.round(R.queues.filter(q => q.kind !== 'board').reduce((s, q) => s + q.overflowPaxMinutes, 0))}</td><td class="n">${R.comfort.queueShareBelowBubble}</td><td class="n">${R.lateAfterCutoff}</td><td class="n"><b>${Math.round(r.score)}</b></td><td><button class="btn sm" data-apply="${r.i}">Apply</button></td></tr>`; }).join('')}
+  </tbody></table></div>`;
+}
+$('p-opt').addEventListener('click', ev => {
+  const b = ev.target.closest('button[data-apply]'); if (!b) return;
+  const r = opt.results.find(x => x.i === +b.dataset.apply); if (!r) return; pushUndo();
+  scn = S.normalize(applyOps(scn, r.ops)); commit('layout', { noUndo: true }); toast('Variant applied to the layout · Ctrl+Z to undo');
+});
+
+// ---------------------------------------------------------------- files
+let downloads = null;
+(async () => { try { if (window.claude && window.claude.use) downloads = await window.claude.use('downloads'); } catch (e) { downloads = null; } })();
+async function offerFile(filename, text, title) {
+  if (downloads) { try { await downloads.save({ filename, data: text }); toast('Saved ' + filename); return; } catch (e) { if (e && e.code === 'declined') return; } }
+  $('mTitle').textContent = title || filename; $('mNote').textContent = 'Copy this and save it as ' + filename + '. It loads back through the File menu.';
+  $('mText').value = text; $('mSave').hidden = true; $('modal').classList.add('on');
+}
+$('mClose').onclick = () => $('modal').classList.remove('on');
+$('mCopy').onclick = async () => { try { await navigator.clipboard.writeText($('mText').value); toast('Copied'); } catch (e) { $('mText').select(); toast('Select all and copy with Ctrl+C'); } };
+function pickFile(accept, cb, as) {
+  const inp = $('fileIn'); inp.value = ''; inp.accept = accept;
+  inp.onchange = () => { const f = inp.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => { try { cb(rd.result, f.name); } catch (e) { toast('Could not read ' + f.name + ': ' + e.message, 5000); } }; if (as === 'url') rd.readAsDataURL(f); else rd.readAsText(f); };
+  inp.click();
+}
+const menu = $('fileMenu');
+$('bFile').onclick = e => { e.stopPropagation(); menu.classList.toggle('open'); };
+document.addEventListener('click', () => menu.classList.remove('open'));
+menu.querySelector('div').addEventListener('click', e => {
+  const a = e.target.dataset.act; if (!a) return; menu.classList.remove('open');
+  if (a === 'new') { pushUndo(); scn = S.defaultScenario(); sel = null; commit('layout', { noUndo: true }); fitPlan(); renderPax(); toast('Mock layout loaded · Ctrl+Z to undo'); }
+  if (a === 'openScn') pickFile('.json,application/json', txt => { const j = JSON.parse(txt); if (!j.counters && j.scenario) { loadScenario(j.scenario); } else loadScenario(j); }, 'text');
+  if (a === 'saveScn') offerFile(slug(scn.name) + '.json', JSON.stringify(scn, null, 2), 'Scenario');
+  if (a === 'impQ') pickFile('.json,application/json', importQueues, 'text');
+  if (a === 'expQ') offerFile('queue-definitions.json', JSON.stringify({ schema: 'checkin-sim-queues/1', hall: scn.hall, queues: scn.queues }, null, 2), 'Queue definitions');
+  if (a === 'impCsv') pickFile('.csv,text/csv', importCsv, 'text');
+  if (a === 'expCsv') exportCsv();
+  if (a === 'report') exportReport();
+  if (a === 'summary') copySummary();
+});
+const slug = s => String(s || 'scenario').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'scenario';
+function loadScenario(j) { if (!j || !Array.isArray(j.counters)) throw new Error('not a scenario file'); pushUndo(); scn = S.normalize(j); sel = null; commit('layout', { noUndo: true }); fitPlan(); renderPax(); toast('Scenario loaded: ' + (scn.name || '')); }
+function importQueues(txt) {
+  const j = JSON.parse(txt); const qs = Array.isArray(j) ? j : j.queues; if (!Array.isArray(qs)) throw new Error('no "queues" list in file');
+  pushUndo();
+  const ok = qs.filter(q => q && typeof q.x === 'number' && typeof q.L === 'number').map(q => Object.assign({ kind: 'manual', rot: 0, lanes: 4, w: 1.2, flip: false, airlines: ['*'], targets: [], capOverride: 0 }, q));
+  ok.forEach(q => { if (!q.id || scn.queues.some(x => x.id === q.id) && !ok.includes(q)) q.id = newId('Q', scn.queues); q.targets = (q.targets || []).filter(t => findObj('counter', t) || findObj('kiosk', t)); });
+  scn.queues = ok; sel = null; commit('layout', { noUndo: true }); toast(`${ok.length} queues imported (replacing the old ones) · Ctrl+Z to undo`, 4000);
+}
+function importCsv(txt) {
+  const lines = txt.split(/\r?\n/).filter(l => l.trim()); if (!lines.length) throw new Error('empty file');
+  const sep = (lines[0].match(/;/g) || []).length > (lines[0].match(/,/g) || []).length ? ';' : ',';
+  const head = lines[0].toLowerCase().split(sep).map(s => s.trim().replace(/"/g, ''));
+  const idx = names => head.findIndex(h => names.some(n => h === n || h.includes(n)));
+  const iType = idx(['type', 'direction', 'arr/dep', 'adi']), iF = idx(['flight', 'id']), iA = idx(['airline', 'carrier']), iT = idx(['time', 'std', 'sta', 'dep', 'arr', 'sched']), iP = idx(['pax', 'passeng']), iG = idx(['gate']), iS = idx(['schengen', 'sch']), iO = idx(['from', 'to', 'origin', 'dest', 'airport']);
+  if (iA < 0 || iT < 0 || iP < 0) throw new Error('need columns: airline, time, pax (and optionally type, flight, gate, schengen, from_to)');
+  const dep = [], arr = [], gates = scn.stations.filter(o => o.kind === 'gate');
+  for (const l of lines.slice(1)) {
+    const c = l.split(sep).map(s => s.trim().replace(/^"|"$/g, '')); const al = (c[iA] || '').toUpperCase(); if (!al) continue;
+    const m = /(\d{1,2})[:.](\d{2})/.exec(c[iT] || ''); if (!m) continue;
+    const time = m[1].padStart(2, '0') + ':' + m[2], type = iType >= 0 ? (c[iType] || '').toLowerCase() : 'd';
+    const sch = iS < 0 ? true : !/^(n|no|0|false|non)/i.test(c[iS] || 'y');
+    const id = iF >= 0 && c[iF] ? c[iF] : al + (dep.length + arr.length + 1);
+    if (type.startsWith('a')) arr.push({ id, airline: al, sta: time, pax: parseInt(c[iP], 10) || 0, from: iO >= 0 ? c[iO] || '' : '', schengen: sch });
+    else { const gn = iG >= 0 ? (c[iG] || '') : ''; const g = gates.find(x => x.id === gn || x.name === gn); dep.push({ id, airline: al, std: time, pax: parseInt(c[iP], 10) || 0, gate: g ? g.id : '', schengen: sch, to: iO >= 0 ? c[iO] || '' : '' }); }
+  }
+  if (!dep.length && !arr.length) throw new Error('no rows with airline, time and pax');
+  pushUndo();
+  for (const f of dep.concat(arr)) if (!scn.airlines.some(a => a.code === f.airline)) scn.airlines.push(Object.assign({}, S.AIRLINE_DEFAULTS, { code: f.airline, name: 'Airline ' + f.airline, color: PAL[scn.airlines.length % PAL.length] }));
+  if (dep.length) scn.flights = dep; if (arr.length) scn.arrivals = arr;
+  commit('data', { noUndo: true }); renderFlights(true); toast(`${dep.length} departures and ${arr.length} arrivals imported · Ctrl+Z to undo`, 4000);
+}
+function exportCsv() {
+  const g = id => (findObj('station', id) || {}).name || '';
+  const rows = scn.flights.map(f => ['D', f.id, f.airline, f.std, f.pax, g(f.gate), f.schengen !== false ? 'Y' : 'N', f.to || ''].join(','))
+    .concat(scn.arrivals.map(f => ['A', f.id, f.airline, f.sta, f.pax, '', f.schengen !== false ? 'Y' : 'N', f.from || ''].join(',')));
+  offerFile('flight-schedule.csv', 'type,flight,airline,time,pax,gate,schengen,from_to\n' + rows.join('\n') + '\n', 'Flight schedule');
+}
+// whole-day run off the main thread (falls back to the page if workers are blocked)
+function runFullDay(opts) {
+  return new Promise((resolve, reject) => {
+    let w; try { w = new Worker('worker.js'); } catch (e) { w = null; }
+    const local = () => { try { const s = S.create(scn); s.runToEnd(); resolve(s.results(opts)); } catch (e) { reject(e); } };
+    if (!w) return setTimeout(local, 30);
+    w.onmessage = e => { w.terminate(); e.data.ok ? resolve(e.data.results) : reject(new Error(e.data.error)); };
+    w.onerror = () => { w.terminate(); local(); };
+    w.postMessage({ id: 0, scenario: scn, opts });
+  });
+}
+async function buildReport() {
+  const R = await runFullDay({ series: true, grids: true });
+  const caps = {}; for (const k in ana.caps) caps[k] = ana.caps[k];
+  return { schema: 'checkin-sim-report/2', app: 'terminal-flow-simulator ' + S.VERSION, generated: new Date().toLocaleString(), scenario: scn, analysis: { warnings: ana.warnings, capacities: caps }, results: R, summaryMarkdown: summaryMd(R) };
+}
+function summaryMd(R) {
+  const P = scn.params, L = [];
+  L.push(`# Terminal flow simulation: ${scn.name}`, '', `Report schema checkin-sim-report/2. Floors: ${scn.levels.map(l => (l.name || l.id) + ' at ' + l.elev + ' m').join(', ')}. Building ${scn.hall.w} × ${scn.hall.d} m. Day ${R.simStart}–${R.simEnd}, ${scn.flights.length} departures (${scn.flights.filter(f => f.schengen === false).length} non-Schengen), ${R.passengers} passengers, seed ${P.seed}.`, '');
+  L.push('## Journey', `- Boarded ${R.boarded}, missed their flight ${R.missedFlight}, sent back at the gate for boarding early ${R.rejectedAtGate}`, `- Kerb to aircraft: mean ${R.journeyMin.mean} min, 95% within ${R.journeyMin.p95} min; mean wait airside ${R.airsideDwellMin.mean} min`, `- Peak people: landside ${R.peakByArea.landside}, at APV/security/passport ${R.peakByArea.checks}, airside ${R.peakByArea.airside}`);
+  R.zones.forEach(z => L.push(`- ${z.name}: ${z.seats} seats, peak ${z.peakPax} waiting, peak ${z.peakSeated} seated`));
+  if ((R.venues || []).length) { L.push('', '## Shops, food, toilets, lounges', '| Venue | Kind | Visitors | Peak inside / capacity | Turned away | Toilet queue max (min) | Spend € |', '|---|---|---:|---:|---:|---:|---:|'); R.venues.forEach(v => L.push(`| ${v.name} | ${v.kind} | ${v.visitors} | ${v.peakInside} / ${v.capacity} | ${v.turnedAway} | ${v.kind === 'toilet' ? v.queueMaxMin : ''} | ${v.spend || ''} |`)); }
+  if ((R.connectors || []).length) { L.push('', '## Stairs, escalators, lifts', '| Link | Kind | Floors | Up | Down | Mean wait (s) | Max wait (s) |', '|---|---|---|---:|---:|---:|---:|'); R.connectors.forEach(c => L.push(`| ${c.name} | ${c.kind} | ${c.from}→${c.to} | ${c.ridersUp} | ${c.ridersDown} | ${c.meanWaitS} | ${c.maxWaitS} |`)); }
+  L.push(`- Well-wishers: ${R.wellWishers.total}, ${R.goodbyes || 0} goodbyes on the way to security`);
+  L.push('', '## Boarding by flight', '| Flight | Dep. | Gate | Schengen | Model | Pax | Boarded | Missed | Sent back | Boarding | Last scan before dep. (min) |', '|---|---|---|---|---|---:|---:|---:|---:|---|---:|');
+  R.flights.forEach(f => L.push(`| ${f.id} | ${f.std} | ${f.gate} | ${f.schengen ? 'yes' : 'no'} | ${f.model} | ${f.pax} | ${f.boarded} | ${f.missed} | ${f.rejectedAtGate} | ${f.firstScan}–${f.lastScan} | ${f.lastScanBeforeStdMin == null ? '' : f.lastScanBeforeStdMin} |`));
+  L.push('');
+  L.push('## Headline', `- Peak people in hall at once: ${R.peakInHall} (well-wishers: ${R.wellWishers.total} in total, peak ${R.wellWishers.peakInHall})`, `- Staffed counter hours: ${R.staffedCounterHours}`, `- Passengers finishing after check-in cut-off: ${R.lateAfterCutoff}`, `- Sent back to a manual counter (bag drop or kiosk failure): ${R.rerouted}`, `- Share of queue time inside the ${P.bubble} m personal bubble: ${R.comfort.queueShareBelowBubble}% (hall ${R.comfort.hallShareBelowBubble}%), peak density ${R.comfort.maxDensity} pax/m²`, '');
+  L.push('## Waits by process (minutes)', '| Process | Pax | Mean | Median | 95% | Max | Target | Within target |', '|---|---:|---:|---:|---:|---:|---:|---:|');
+  for (const k in R.stages) { const s = R.stages[k]; L.push(`| ${KIND_NAME[k] || k} | ${s.pax} | ${s.meanWait} | ${s.p50} | ${s.p95} | ${s.maxWait} | ${s.targetMin} | ${s.withinTarget}% |`); }
+  L.push('', '## Queues', '| Queue | Feeds | Lanes × length × width | Fits (pax) | Peak (pax) | Peak spill-over | Spill-over pax·min |', '|---|---|---|---:|---:|---:|---:|');
+  for (const q of R.queues) { const o = scn.queues.find(x => x.id === q.id) || {}; L.push(`| ${q.name || q.id} | ${q.kind}: ${(o.targets || []).join(', ')} | ${q.lanes} × ${q.laneLength} m × ${q.laneWidth} m | ${q.capacityPax} | ${q.maxPax} | ${q.maxOverflowPax} | ${q.overflowPaxMinutes} |`); }
+  L.push('', '## Units', '| Unit | Mode | Airlines | Open h | Busy % | Parties |', '|---|---|---|---:|---:|---:|');
+  for (const r of R.resources) { const o = scn.counters.find(c => c.id === r.id) || scn.kiosks.find(k => k.id === r.id) || {}; L.push(`| ${r.kind === 'counter' ? 'Counter ' : ''}${r.name} | ${r.mode} | ${(o.airlines || ['*']).join('+')} | ${r.openHours} | ${r.utilization} | ${r.parties} |`); }
+  L.push('', '## Airlines', '| Airline | Boarding | Groups | Early at gate | Ignore call % | EU % | SBD | SBD % | E-tag % | Hand luggage only % | Pax | 95% queue wait |', '|---|---|---:|---|---:|---:|---|---:|---:|---:|---:|---:|');
+  for (const a of scn.airlines) { const r = R.airlines[a.code] || {}; L.push(`| ${a.name} (${a.code}) | ${a.boardModel} | ${a.groups} | ${a.strict ? 'sent back' : 'boarded'} | ${Math.round(a.ignoreShare * 100)} | ${Math.round(a.euShare * 100)} | ${a.sbd ? 'yes' : 'no'} | ${Math.round(a.sbdShare * 100)} | ${Math.round(a.etagShare * 100)} | ${Math.round(a.bagless * 100)} | ${r.pax || 0} | ${r.p95QueueWait || 0} |`); }
+  if (scn.objects.length) L.push('', '## Objects in the hall', scn.objects.map(o => `${o.name} (${o.type}) ${o.w} × ${o.d} m at x ${o.x}, z ${o.z}`).join('; '));
+  if (scn.underlay) L.push('', `Underlay: ${scn.underlay.name || 'unnamed'} (${scn.underlay.layers.length} layers; ${scn.underlay.layers.filter(l => l.role !== 'reference').map(l => l.name + ' = ' + l.role).join(', ') || 'no solid layers'}).`);
+  if (ana.warnings.length) { L.push('', '## Spatial check'); ana.warnings.forEach(w => L.push(`- ${w.level === 'error' ? 'FIX' : 'CHECK'}: ${w.msg}`)); }
+  const hints = [];
+  for (const k in R.stages) if (R.stages[k].p95 > R.stages[k].targetMin) hints.push(`${KIND_NAME[k]} 95% wait ${R.stages[k].p95} min is over the ${R.stages[k].targetMin} min target.`);
+  for (const q of R.queues) if (q.overflowPaxMinutes > 10) hints.push(`Queue "${q.name}" spills outside its lanes for ${q.minutesOverflowing} min (peak ${q.maxOverflowPax} pax beyond ${q.capacityPax} capacity).`);
+  for (const r of R.resources) if (r.mode !== 'closed' && r.openHours > 1 && r.utilization < 25 && r.kind !== 'station') hints.push(`${r.kind === 'kiosk' ? 'Kiosk' : 'Counter'} ${r.name} is busy only ${r.utilization}% of its open time.`);
+  for (const r of R.resources) if (r.utilization > 85) hints.push(`${r.kind === 'counter' ? 'Counter ' : ''}${r.name} is busy ${r.utilization}% of its open time.`);
+  for (const f of R.flights) if (f.missed > 0) hints.push(`${f.missed} passengers missed ${f.id} (${f.std}, gate ${f.gate}).`);
+  for (const z of R.zones) if (z.peakPax > z.seats) hints.push(`${z.name}: up to ${z.peakPax} people waiting for ${z.seats} seats.`);
+  if (hints.length) { L.push('', '## Observed pressure points'); hints.forEach(h => L.push('- ' + h)); }
+  L.push('', '## Request', 'Suggest changes to counter modes and staffing, security lanes, APV and passport units, queue sharing (individual vs shared), lane counts and sizes, seating, gate allocation and boarding rules that cut the 95% waits, spill-over and missed flights without adding staff hours, while keeping aisles and the personal bubble. Return the changed queues as JSON in the checkin-sim-queues/1 format so they can be imported.');
+  return L.join('\n');
+}
+function exportReport() { toast('Simulating the whole day for the report…', 8000); buildReport().then(r => offerFile('run-report-' + slug(scn.name) + '.json', JSON.stringify(r, null, 1), 'Run report')).catch(e => toast('Report failed: ' + e.message, 5000)); }
+function copySummary() {
+  toast('Simulating the whole day…', 8000);
+  runFullDay({}).then(R => {
+    const md = summaryMd(R);
+    $('mTitle').textContent = 'Summary for Claude'; $('mNote').textContent = 'Paste this into a Claude chat. For the full data, export the run report (.json) and attach it.';
+    $('mText').value = md; $('mSave').hidden = !downloads; $('mSave').onclick = () => offerFile('summary-' + slug(scn.name) + '.md', md); $('modal').classList.add('on');
+    navigator.clipboard.writeText(md).then(() => toast('Summary copied'), () => { });
+  }).catch(e => toast('Summary failed: ' + e.message, 5000));
+}
+
+// ---------------------------------------------------------------- underlay (checkin-sim-underlay/1)
+const underKeys = new WeakMap(); let underBuilt = null, underImg = { data: null, tex: null };
+function underKey() { const U = scn.underlay; if (!U) return 'none' + scn.levels.map(l => l.id + l.elev).join(); if (!underKeys.has(U)) underKeys.set(U, Math.random().toString(36).slice(2)); return underKeys.get(U) + view + (U.layers || []).map(l => l.visible === false ? 0 : 1).join('') + scn.levels.map(l => l.id + l.elev).join(); }
+function buildUnderlay() {
+  const key = underKey(); if (key === underBuilt) return; underBuilt = key;
+  underGroup.traverse(o => { if (o.geometry && o.geometry !== G.box) o.geometry.dispose(); if (o.material && o.material.userData.own) o.material.dispose(); }); underGroup.clear();
+  for (const k in underGroups) delete underGroups[k];
+  for (const L of scn.levels) { const g = new THREE.Group(); g.position.y = +L.elev || 0; underGroups[L.id] = g; underGroup.add(g); }
+  const UG = lv => underGroups[lv || 'L0'] || underGroup;
+  const U = scn.underlay; if (!U) { applyLevelVis(); return; }
+  const h = view === 'walk' ? scn.hall.h : view === 'orbit' ? 2.6 : 0.4;
+  const mat = (c, kind) => { const m = kind === 'line' ? new THREE.LineBasicMaterial({ color: c }) : new THREE.MeshStandardMaterial({ color: c, roughness: 0.85 }); m.userData.own = true; return m; };
+  if (U.image && U.image.data) {
+    if (underImg.data !== U.image.data) { underImg.tex && underImg.tex.dispose(); underImg = { data: U.image.data, tex: new THREE.TextureLoader().load(U.image.data, () => { underBuilt = null; buildUnderlay(); }) }; underImg.tex.colorSpace = THREE.SRGBColorSpace; }
+    const t = underImg.tex; if (t.image && t.image.width) {
+      const w = U.image.width || 100, hh = w * t.image.height / t.image.width; const m = new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity: U.image.opacity != null ? U.image.opacity : 0.7, depthWrite: false }); m.userData.own = true;
+      const pl = new THREE.Mesh(new THREE.PlaneGeometry(w, hh).rotateX(-Math.PI / 2), m); pl.position.set((U.image.x || 0) + w / 2, 0.008, (U.image.z || 0) + hh / 2); UG(U.image.level).add(pl);
+    }
+  }
+  for (const L of U.layers || []) {
+    if (L.visible === false) continue;
+    const lvH = view === 'walk' ? Math.max(3, (() => { const lv = scn.levels.find(x => x.id === (L.level || 'L0')); const nx = scn.levels.filter(x => +x.elev > +(lv ? lv.elev : 0)).map(x => +x.elev).sort((a, b) => a - b)[0]; return nx != null ? nx - (lv ? +lv.elev : 0) : scn.hall.h - (lv ? +lv.elev : 0); })()) : h;
+    const c = L.color || (L.role === 'reference' ? '#9aa6b2' : '#3b4754');
+    const segs = []; const push = (g, closed) => { for (let k = 1; k < g.length; k++) segs.push(g[k - 1], g[k]); if (closed && g.length > 2) segs.push(g[g.length - 1], g[0]); };
+    (L.polylines || []).forEach(g => push(g, false)); (L.polygons || []).forEach(g => push(g, true));
+    const arr = new Float32Array(segs.length * 3); segs.forEach((p, i) => { arr[i * 3] = p[0]; arr[i * 3 + 1] = L.role === 'reference' ? 0.02 : lvH + 0.01; arr[i * 3 + 2] = p[1]; });
+    const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.BufferAttribute(arr, 3)); UG(L.level).add(new THREE.LineSegments(lg, mat(c, 'line')));
+    if (L.role === 'reference') continue;
+    // solid walls: one box per segment (polygon edges of walls too)
+    const th = L.thickness || 0.2, wallSegs = L.role === 'wall' ? segs : []; if (L.role === 'obstacle') (L.polylines || []).forEach(g => { for (let k = 1; k < g.length; k++) wallSegs.push(g[k - 1], g[k]); });
+    if (wallSegs.length) {
+      const im = new THREE.InstancedMesh(G.box, mat(c), wallSegs.length / 2); im.frustumCulled = false; const mx = new THREE.Matrix4(), q4 = new THREE.Quaternion(), v = new THREE.Vector3(), sc = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+      for (let i = 0; i < wallSegs.length; i += 2) { const A = wallSegs[i], B = wallSegs[i + 1], dx = B[0] - A[0], dz = B[1] - A[1], len = Math.hypot(dx, dz); q4.setFromAxisAngle(up, -Math.atan2(dz, dx)); mx.compose(v.set((A[0] + B[0]) / 2, lvH / 2, (A[1] + B[1]) / 2), q4, sc.set(len + th, lvH, th)); im.setMatrixAt(i / 2, mx); }
+      UG(L.level).add(im);
+    }
+    if (L.role === 'obstacle' && (L.polygons || []).length) {
+      const shapes = L.polygons.map(g => new THREE.Shape(g.map(p => new THREE.Vector2(p[0], p[1]))));
+      const eg = new THREE.ExtrudeGeometry(shapes, { depth: lvH, bevelEnabled: false }).rotateX(Math.PI / 2).translate(0, lvH, 0);
+      const m = mat(c); m.side = THREE.DoubleSide; UG(L.level).add(new THREE.Mesh(eg, m));
+    }
+  }
+}
+function underDone() { applyLevelVis(); }
+function underExtent(U) {
+  if (U.extent) return U.extent; let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+  for (const L of U.layers || []) for (const g of (L.polylines || []).concat(L.polygons || [])) for (const p of g) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); }
+  return { x0, z0, x1, z1 };
+}
+function importUnderlay(txt, name) {
+  let u; try { u = JSON.parse(txt); } catch (e) { throw new Error('not valid JSON'); }
+  const v = S.validateUnderlay(u);
+  pushUndo(); scn.underlay = u; commit('layout', { noUndo: true });
+  const e = underExtent(u);
+  toast(`${u.name || name}: ${u.layers.length} layers, ${v.points.toLocaleString()} points, ${r1(e.x1 - e.x0)} × ${r1(e.z1 - e.z0)} m.${v.warnings.length ? ' ' + v.warnings[0] : ' Use "Fit hall to underlay" if the hall size differs.'}`, 6500);
+}
+function fitHallToUnderlay() {
+  const U = scn.underlay; if (!U) return toast('Import an underlay first');
+  const e = underExtent(U); let w = U.hall && U.hall.w || e.x1, d = U.hall && U.hall.d || e.z1;
+  if (!(w > 5 && d > 5 && w < 3000 && d < 3000)) return toast(`Underlay is ${r1(w)} × ${r1(d)} m, which looks wrong. Check the converter's units.`);
+  pushUndo(); scn.hall.w = +(+w).toFixed(1); scn.hall.d = +(+d).toFixed(1); if (U.hall && U.hall.h) scn.hall.h = U.hall.h;
+  commit('layout', { noUndo: true }); fitPlan(); toast(`Hall set to ${scn.hall.w} × ${scn.hall.d} m`);
+}
+
+// ---------------------------------------------------------------- main loop
+let last = performance.now(), lastHud = 0, lastRes = 0, lastHeat = 0;
+function frame(now) {
+  const dtR = Math.min(0.1, (now - last) / 1000); last = now;
+  doScrub();
+  if (playing && sim) {
+    sim.runUntil(sim.t + dtR * speed, 30);
+    if (sim.finished()) { playing = false; updatePlayBtn(); toast('Day finished · see Results'); renderResults(true); }
+  }
+  if (view === 'walk') { walkStep(dtR); updateWalkCam(); } else if (view === 'orbit') updateOrbitCam();
+  updateDynamic();
+  renderer.render(scene, view === 'plan' ? camPlan : camPersp);
+  if (now - lastHud > 200) { hud(); lastHud = now; }
+  if (now - lastRes > 1500) { lastRes = now; if (!$('p-results').hidden) renderResults(); if (sel && sel.type === 'queue' && playing) { const c = $('selCard'); if (c && !c.contains(document.activeElement)) renderSelCard(); } }
+  if (heatMode !== 'off' && now - lastHeat > 1000) { lastHeat = now; updateHeat(); }
+  requestAnimationFrame(frame);
+}
+
+// ---------------------------------------------------------------- init
+new ResizeObserver(resize).observe($('stage'));
+resize(); fitPlan();
+buildStatic(); resetSim();
+renderLayout(); renderFlights(false); renderPax(); legend(); syncLvSel();
+requestAnimationFrame(frame);
+window.__app = { setLv(l) { activeLv = l; syncLvSel(); renderLayout(); }, get sim() { return sim; }, get scn() { return scn; }, updatePlanCam, sizeLabels, setSel, setView, togglePlay, fitPlan, plan, orbit, walk, runDayFast, renderResults, showTab };
