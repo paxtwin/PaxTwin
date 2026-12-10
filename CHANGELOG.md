@@ -1,5 +1,15 @@
 # Changelog
 
+## v3.4.0 — 2026-12-10
+- People: jointed figures (legs with knees, arms, head, hair) that walk, stand, sit on benches and push trolleys; children are smaller; natural winter clothing, skin and hair colours.
+- "Natural look" colouring (switched on automatically in Walk, previous colouring comes back when you leave Walk).
+- Luggage: wheeled suitcases with handles, cabin bags, backpacks, real baggage trolleys.
+- Check-in and border staff are real figures in uniform.
+- Materials: chrome queue posts and woven belts, stone counter tops with wood fronts, stainless conveyors, backlit counter number signs, kiosk screens, FIDS showing the scenario's departures, posters, plaster walls, ceiling tiles, asphalt outside, physically based sky, AgX tone mapping.
+- Graphics: fast / realistic / cinematic. Cinematic adds ambient occlusion (contact shadows), 8K sun shadows and multisampled edges; labels and glass are left out of the occlusion.
+- Labels on/off switch for clean presentation shots.
+- New file gfx.js holds the look (people, luggage, textures), separate from the editor.
+
 ## v3.3.0 — 2026-12-10
 - Follow a passenger: click "Follow a passenger" then click someone, or press F for a random one. Plan and 3D views track them; in Walk you ride along through their eyes or from behind. A card shows who they are, their flight and gate, what they are doing now, every step of their journey with waiting times, and time to departure. Esc stops.
 

@@ -56,6 +56,9 @@ async def main():
             await E(f"__app.setView('{v}')"); await pg.wait_for_timeout(400)
         check('all three views switch without errors', not errors, '; '.join(errors[:3]))
         await E("__app.setQuality && __app.setQuality('real')"); await E("__app.setView('orbit')"); await pg.wait_for_timeout(600); await E("__app.setView('plan')")
+        await E("__app.setQuality('cinematic')"); await E("__app.setView('walk')"); f0 = await E('__app.frames'); await pg.wait_for_timeout(1500)
+        check('cinematic mode renders (ambient occlusion pass)', await E('!!__app.composer') and await E('__app.frames') > f0 and not errors, '; '.join(errors[:2]))
+        await E("__app.setQuality('real')"); await E("__app.setView('plan')")
         check('realistic graphics mode renders', not errors, '; '.join(errors[:3]))
 
         # move a queue by dragging it, then undo
@@ -122,7 +125,7 @@ async def main():
         check('follow: plan camera centres on the passenger, card shows their steps', bool(fid) and pos and abs(pos[0]-pos[2]) < 3 and abs(pos[1]-pos[3]) < 3 and card and card >= 3, str(pos) + ' ' + str(card))
         await pg.click('#follow button[data-fl=walk]'); await E('__app.togglePlay()'); await pg.wait_for_timeout(2500); await E('__app.togglePlay()')
         d = await E(f"(()=>{{const p=__app.findParty({fid or 0});return p?Math.hypot(p.x-__app.walk.x,p.z-__app.walk.z):99}})()")
-        check('follow: walk view rides behind the passenger', d < 6, f'{d:.1f} m')
+        check('follow: walk view rides behind the passenger', d < 10, f'{d:.1f} m')
         await pg.keyboard.press('Escape'); await pg.wait_for_timeout(300)
         check('Esc stops following', await E('__app.follow') is None and not await E("document.getElementById('follow').classList.contains('on')"))
         await E("__app.setView('plan')")

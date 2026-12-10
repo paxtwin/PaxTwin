@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-export const APP_VERSION = '3.3.0';
+import { Sky } from 'three/addons/objects/Sky.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import * as GFX from './gfx.js';
+export const APP_VERSION = '3.4.0';
 
 const S = window.CheckinSim;
 const $ = id => document.getElementById(id);
@@ -49,21 +55,43 @@ sun.shadow.mapSize.set(4096, 4096); sun.shadow.bias = -0.0004; sun.shadow.normal
 const pmrem = new THREE.PMREMGenerator(renderer);
 const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 const skyTex = (() => { const c = document.createElement('canvas'); c.width = 4; c.height = 256; const g = c.getContext('2d'); const gr = g.createLinearGradient(0, 0, 0, 256); gr.addColorStop(0, '#9ec5e8'); gr.addColorStop(0.55, '#dfe9f2'); gr.addColorStop(1, '#f4f1ea'); g.fillStyle = gr; g.fillRect(0, 0, 4, 256); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
-const ground = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x6f747a, roughness: 1 })); ground.position.y = -0.05; ground.receiveShadow = true; scene.add(ground);
-const isReal = () => quality === 'real' && view !== 'plan';
+const TX = GFX.textures(S.mulberry32);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x9a9da1, roughness: 0.95, map: TX.asphalt })); TX.asphalt.repeat.set(600, 600); ground.position.y = -0.05; ground.receiveShadow = true; scene.add(ground);
+// physically based sky (winter afternoon sun, low in the south-west)
+const sky = new Sky(); sky.scale.setScalar(1800); sky.visible = false; scene.add(sky);
+{ const u = sky.material.uniforms; u.turbidity.value = 5; u.rayleigh.value = 1.4; u.mieCoefficient.value = 0.004; u.mieDirectionalG.value = 0.82; u.sunPosition.value.setFromSphericalCoords(1, THREE.MathUtils.degToRad(68), THREE.MathUtils.degToRad(215)); }
+if (quality !== 'fast' && quality !== 'real' && quality !== 'cinematic') quality = 'real';
+const isReal = () => quality !== 'fast' && view !== 'plan';
+const isCine = () => quality === 'cinematic' && view !== 'plan';
+// cinematic: ambient occlusion (soft contact shadows where things meet), sharper shadows, multisampled edges
+let composer = null, gtao = null;
+function makeComposer() {
+  const r = canvas.getBoundingClientRect(), W = Math.max(50, r.width), H = Math.max(50, r.height);
+  const rt = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: 4 });
+  composer = new EffectComposer(renderer, rt); composer.setPixelRatio(renderer.getPixelRatio()); composer.setSize(W, H);
+  composer.addPass(new RenderPass(scene, camPersp));
+  gtao = new GTAOPass(scene, aoCam, W, H); gtao.updateGtaoMaterial({ radius: 0.9, distanceExponent: 1.2, thickness: 1.5, scale: 1.25, samples: 16 }); gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 16 }); gtao.blendIntensity = 1.0;
+  composer.addPass(gtao);
+  composer.addPass(new OutputPass());
+}
 function applyQuality() {
   const real = isReal();
   renderer.shadowMap.enabled = real; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  renderer.toneMapping = real ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping; renderer.toneMappingExposure = 1.05;
-  scene.environment = real ? envTex : null; scene.background = real ? skyTex : new THREE.Color(view === 'plan' ? '#e9ebee' : '#e9ebee');
-  ground.visible = real; hemi.intensity = real ? 0.55 : 1.6; sun.intensity = real ? 2.2 : 1.5; sun.color.set(real ? 0xfff4e2 : 0xffffff); sun.castShadow = real;
+  renderer.toneMapping = real ? THREE.AgXToneMapping : THREE.NoToneMapping; renderer.toneMappingExposure = real ? 1.15 : 1;
+  scene.environment = real ? envTex : null; scene.background = real ? null : new THREE.Color('#e9ebee'); sky.visible = real; if (!real) scene.background = new THREE.Color('#e9ebee');
+  scene.environmentIntensity = 0.85;
+  ground.visible = real; hemi.intensity = real ? 0.7 : 1.6; hemi.color.set(real ? 0xdfe8f2 : 0xffffff); hemi.groundColor.set(real ? 0x8a8378 : 0x8d939b); sun.intensity = real ? 2.6 : 1.5; sun.color.set(real ? 0xffe9cf : 0xffffff); sun.castShadow = real;
+  sun.shadow.radius = 3; sun.shadow.mapSize.set(isCine() ? 8192 : 4096, isCine() ? 8192 : 4096); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+  if (isCine() && !composer) makeComposer();
   const H = scn.hall, R = Math.max(H.w, H.d) * 0.62; sun.position.set(H.w / 2 + 60, 110, H.d / 2 + 45); sun.target.position.set(H.w / 2, 0, H.d / 2);
   Object.assign(sun.shadow.camera, { left: -R, right: R, top: R, bottom: -R, near: 1, far: 400 }); sun.shadow.camera.updateProjectionMatrix();
-  for (const k in D) D[k].castShadow = real;
+  for (const k in D) D[k].castShadow = real; for (const k in HUM) HUM[k].mesh.castShadow = real;
   scene.traverse(o => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { m.needsUpdate = true; }); });
 }
 const camPlan = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 2000); camPlan.up.set(0, 0, -1);
-const camPersp = new THREE.PerspectiveCamera(50, 1, 0.1, 2000); camPersp.rotation.order = 'YXZ';
+const camPersp = new THREE.PerspectiveCamera(50, 1, 0.1, 2000); camPersp.rotation.order = 'YXZ'; camPersp.layers.enable(1);
+const aoCam = new THREE.PerspectiveCamera(); // same view, but without labels and glass, so they don't cast ambient occlusion
+camPlan.layers.enable(1);
 const plan = { cx: 50, cz: 37.5, zoom: 8 };
 const orbit = { yaw: 0.35, pitch: 0.72, dist: 95, tx: 50, tz: 37.5 };
 const walk = { x: 50, z: 70, yaw: 0, pitch: -0.05, keys: {}, lv: 'L0', y: 0, ride: null };
@@ -102,9 +130,9 @@ function gridTexture() {
 const gridTex = gridTexture();
 const terrazzo = (() => {
   const c = document.createElement('canvas'); c.width = c.height = 1024; const g = c.getContext('2d');
-  g.fillStyle = '#e9e5dd'; g.fillRect(0, 0, 1024, 1024);
-  const r = S.mulberry32(5); const cols = ['#cfc8bb', '#b9b2a6', '#f7f4ee', '#a8a196', '#d9d3c7', '#8f8a82'];
-  for (let i = 0; i < 9000; i++) { g.fillStyle = cols[(r() * cols.length) | 0]; const x = r() * 1024, y = r() * 1024, s2 = 1 + r() * r() * 7; g.beginPath(); g.ellipse(x, y, s2, s2 * (0.5 + r() * 0.6), r() * 3, 0, 7); g.fill(); }
+  g.fillStyle = '#e7e3db'; g.fillRect(0, 0, 1024, 1024);
+  const r = S.mulberry32(5); const cols = ['#d8d2c6', '#cbc4b7', '#f3f0ea', '#c2bbaf', '#ddd7cc', '#b3ada3'];
+  for (let i = 0; i < 6000; i++) { g.fillStyle = cols[(r() * cols.length) | 0]; const x = r() * 1024, y = r() * 1024, s2 = 1 + r() * r() * 7; g.beginPath(); g.ellipse(x, y, s2, s2 * (0.5 + r() * 0.6), r() * 3, 0, 7); g.fill(); }
   g.strokeStyle = 'rgba(120,112,100,.35)'; g.lineWidth = 2; for (let i = 0; i <= 2; i++) { g.beginPath(); g.moveTo(i * 512, 0); g.lineTo(i * 512, 1024); g.moveTo(0, i * 512); g.lineTo(1024, i * 512); g.stroke(); }
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
 })();
@@ -138,14 +166,15 @@ function makeLabel(text, opt) {
   g.fillStyle = opt.fg || '#101418'; g.textBaseline = 'middle'; g.fillText(text, pad, h / 2 + 2);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.minFilter = THREE.LinearFilter;
   const m = new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true });
-  const s = new THREE.Sprite(m); s.renderOrder = 10; s.userData.aspect = w / h; s.userData.base = opt.size || 0.8;
+  const s = new THREE.Sprite(m); s.renderOrder = 10; s.layers.set(1); s.userData.aspect = w / h; s.userData.base = opt.size || 0.8;
   disposables.push(t, m);
   labels.push(s);
   return s;
 }
+let showLabels = (() => { try { return localStorage.getItem('checkin-sim-labels') !== 'off'; } catch (e) { return true; } })();
 function sizeLabels() {
   const k = view === 'plan' ? Math.max(1, 20 / plan.zoom) : view === 'walk' ? 0.3 : 1;
-  for (const s of labels) { const hh = s.userData.base * k; s.scale.set(hh * s.userData.aspect, hh, 1); s.material.depthTest = view === 'walk'; }
+  for (const s of labels) { s.visible = showLabels || view === 'plan'; const hh = s.userData.base * k; s.scale.set(hh * s.userData.aspect, hh, 1); s.material.depthTest = view === 'walk'; }
 }
 function boxAt(parent, mat, cx, cz, rot, lx, lz, w, d, h, y0) {
   const m = new THREE.Mesh(G.box, mat); const p = S.tf({ x: cx, z: cz, rot }, lx, lz);
@@ -170,7 +199,55 @@ function wallPiece(parent, A, B, kind, th, h, mat) {
 }
 
 // ---------------------------------------------------------------- static scene
+const staff = [];
+const signTexture = (t, bg, fg) => GFX.signTexture(t, bg, fg);
+function buildStaff() { // check-in agents and border police, as real figures in uniform
+  const byLv = {}; for (const st of staff) (byLv[st[0]] || (byLv[st[0]] = [])).push(st);
+  for (const lv in byLv) {
+    const list = byLv[lv], out = {};
+    for (const [k, geo] of Object.entries(HG)) { const cap = list.length * (k === 'thigh' || k === 'shin' || k === 'arm' ? 2 : 1); const m = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ roughness: 0.8, vertexColors: true }), cap); m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3); m.castShadow = isReal(); m.frustumCulled = false; m.userData.ownGeo = false; out[k] = { mesh: m, a: m.instanceMatrix.array, c: m.instanceColor.array, cap, n: 0 }; LG(lv).add(m); disposables.push(m.material); }
+    const uni = new THREE.Color('#1b2a44'), shirt = new THREE.Color('#d9dde2');
+    list.forEach(([, x, z, rot, seed], i) => {
+      const a = rot * Math.PI / 180, n0 = {}; for (const k in out) n0[k] = out[k].n;
+      GFX.poseHuman(out, x, 0, z, -Math.sin(a), Math.cos(a), 0.97 + 0.06 * GFX.hash(i, 3), 'stand', 0, 0);
+      const set = (k, c) => { for (let j = n0[k]; j < out[k].n; j++) { out[k].c[j * 3] = c.r; out[k].c[j * 3 + 1] = c.g; out[k].c[j * 3 + 2] = c.b; } };
+      set('torso', GFX.hash(i, 5) < 0.5 ? uni : shirt); set('arm', uni); set('thigh', uni); set('shin', uni); set('head', GFX.pick(GFX.PALETTE.skin, i, 2)); set('hair', GFX.pick(GFX.PALETTE.hair, i, 4));
+    });
+    for (const k in out) { out[k].mesh.count = out[k].n; out[k].mesh.instanceMatrix.needsUpdate = true; out[k].mesh.instanceColor.needsUpdate = true; }
+  }
+  staff.length = 0;
+}
+// realistic materials are swapped in for the 3D views; the plan keeps flat, readable colours
+const MAT0 = new Map();
+const KIOSK_TX = GFX.kioskTexture();
+M.signBox = new THREE.MeshStandardMaterial({ color: 0x2a2e33, metalness: 0.6, roughness: 0.35 });
+M.steel = new THREE.MeshStandardMaterial({ color: 0xffffff, map: TX.brushed, metalness: 0.9, roughness: 0.32 });
+M.kioskScreen = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffffff, emissiveMap: KIOSK_TX, emissiveIntensity: 0.85, roughness: 0.2 });
+function styleMaterials() {
+  const real = isReal();
+  const set = (m, props) => { if (!MAT0.has(m)) MAT0.set(m, { color: m.color.getHex(), map: m.map, roughness: m.roughness, metalness: m.metalness }); const o = MAT0.get(m); if (real) { Object.assign(m, props.other || {}); if (props.color != null) m.color.setHex(props.color); m.map = props.map || null; if (props.roughness != null) m.roughness = props.roughness; if (props.metalness != null) m.metalness = props.metalness; } else { m.color.setHex(o.color); m.map = o.map; m.roughness = o.roughness; m.metalness = o.metalness; } m.needsUpdate = true; };
+  set(M.post, { color: 0xf2f4f6, metalness: 1, roughness: 0.16 });
+  set(M.belt, { color: 0xffffff, map: TX.webbing, roughness: 0.75 });
+  set(M.desk, { color: 0xffffff, map: TX.stone, roughness: 0.45 });
+  set(M.manual, { color: 0xffffff, map: TX.wood, roughness: 0.55 });
+  set(M.sbd, { color: 0x0f6f86, roughness: 0.28, metalness: 0.15 });
+  set(M.conveyor, { color: 0xffffff, map: TX.rubber, roughness: 0.85 });
+  set(M.kiosk, { color: 0xf4f5f6, roughness: 0.2, metalness: 0.05 });
+  set(M.wall, { color: 0xffffff, map: TX.plaster, roughness: 0.92 });
+  set(WM.panel, { color: 0xffffff, map: TX.plaster, roughness: 0.92 });
+  set(WM.frame, { color: 0x50575f, metalness: 0.85, roughness: 0.3 });
+  set(VM.wall, { color: 0xffffff, map: TX.plaster, roughness: 0.9 });
+  set(CM.ceil, { color: 0xffffff, map: TX.ceiling, roughness: 0.95 });
+  set(OM.bench, { color: 0xffffff, map: TX.wood, roughness: 0.5 });
+  set(OM.benchLeg, { color: 0xc8ccd0, metalness: 0.9, roughness: 0.25 });
+  set(SM.arch, { color: 0xcfd3d7, metalness: 0.8, roughness: 0.3 });
+  set(SM.frame, { color: 0x9aa1a8, metalness: 0.85, roughness: 0.3 });
+  set(VM.esc, { color: 0xd5d9dd, metalness: 0.9, roughness: 0.22 });
+  set(OM.planter, { color: 0x6d6a66, roughness: 0.7 });
+  TX.ceiling.repeat.set(scn.hall.w / 2.4, scn.hall.d / 2.4);
+}
 function buildStatic() {
+  staff.length = 0; styleMaterials();
   for (const d of disposables) d.dispose(); disposables.length = 0; labels = [];
   staticGroup.traverse(o => { if (o.isInstancedMesh || o.userData.ownGeo) o.geometry.dispose(); });
   staticGroup.clear();
@@ -213,9 +290,15 @@ function buildStatic() {
     TG = LG(c); const w = c.width || 2.4, front = c.mode === 'sbd' ? M.sbd : c.mode === 'closed' ? M.closed : M.manual;
     boxAt(TG, M.desk, c.x, c.z, c.rot, -0.35, 0, w - 0.75, 0.75, 1.05);
     boxAt(TG, front, c.x, c.z, c.rot, -0.35, 0.39, w - 0.75, 0.04, 1.0);
-    boxAt(TG, M.conveyor, c.x, c.z, c.rot, w / 2 - 0.36, 0.05, 0.68, 0.9, 0.38);
+    if (isReal()) { boxAt(TG, M.steel, c.x, c.z, c.rot, w / 2 - 0.36, 0.05, 0.68, 0.9, 0.34); boxAt(TG, M.conveyor, c.x, c.z, c.rot, w / 2 - 0.36, 0.05, 0.56, 0.86, 0.03, 0.34); boxAt(TG, M.signBox, c.x, c.z, c.rot, w / 2 - 0.36, 0.42, 0.5, 0.06, 0.09, 0.2); }
+    else boxAt(TG, M.conveyor, c.x, c.z, c.rot, w / 2 - 0.36, 0.05, 0.68, 0.9, 0.38);
     if (c.mode === 'sbd') boxAt(TG, M.sbd, c.x, c.z, c.rot, w / 2 - 0.85, 0.2, 0.32, 0.3, 1.55);
-    if (c.mode === 'manual') { const n = Math.max(1, c.positions | 0); for (let i = 0; i < n; i++) { const a = new THREE.Mesh(G.agent, M.agent); const p = S.tf(c, n === 1 ? -0.35 : (i - (n - 1) / 2) * (w / n), -0.75); a.position.set(p[0], 0, p[1]); TG.add(a); } }
+    if (c.mode === 'manual') { const n = Math.max(1, c.positions | 0); for (let i = 0; i < n; i++) { const p = S.tf(c, n === 1 ? -0.35 : (i - (n - 1) / 2) * (w / n), -0.75); staff.push([lvOfO(c), p[0], p[1], c.rot, c.id + i]); } }
+    if (view !== 'plan' && c.mode !== 'closed') { // backlit header sign above the counter
+      const tx = signTexture(`${c.name || c.id}${c.mode === 'sbd' ? '  Bag drop' : ''}`, c.mode === 'sbd' ? '#0e5f74' : '#14213d', '#ffffff');
+      const sm = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffffff, emissiveMap: tx, emissiveIntensity: 0.9, roughness: 0.4 }); disposables.push(tx, sm);
+      boxAt(TG, M.signBox, c.x, c.z, c.rot, -0.1, -0.55, Math.min(1.6, w - 0.4), 0.12, 0.4, 2.35); const f = boxAt(TG, sm, c.x, c.z, c.rot, -0.1, -0.488, Math.min(1.5, w - 0.5), 0.005, 0.32, 2.39); f.castShadow = false;
+    }
     const codes = (c.airlines || ['*']).includes('*') ? 'all' : c.airlines.join('+');
     const l = makeLabel(`${c.name || c.id} · ${c.mode === 'sbd' ? 'SBD' : c.mode === 'closed' ? 'closed' : codes}`, { size: 0.55, bg: c.mode === 'sbd' ? '#0e7490' : c.mode === 'closed' ? '#a3abb4' : '#ffffff', fg: c.mode === 'manual' ? '#101418' : '#ffffff' });
     const p = S.tf(c, 0, -0.2); l.position.set(p[0], 2.1, p[1]); TG.add(l);
@@ -223,7 +306,8 @@ function buildStatic() {
   // kiosks
   for (const k of scn.kiosks) {
     TG = LG(k); boxAt(TG, k.active === false ? M.closed : M.kiosk, k.x, k.z, k.rot, 0, 0, 0.62, 0.45, 1.55);
-    boxAt(TG, M.screen, k.x, k.z, k.rot, 0, 0.23, 0.46, 0.02, 0.34, 1.05);
+    boxAt(TG, isReal() ? M.kioskScreen : M.screen, k.x, k.z, k.rot, 0, 0.23, 0.46, 0.02, 0.34, 1.05);
+    if (isReal()) { boxAt(TG, M.signBox, k.x, k.z, k.rot, 0, 0.18, 0.5, 0.12, 0.05, 0.85); boxAt(TG, M.post, k.x, k.z, k.rot, 0.2, 0.24, 0.08, 0.02, 0.03, 0.9); }
     const l = makeLabel(k.name || k.id, { size: 0.5, bg: k.active === false ? '#a3abb4' : '#a15c00', fg: '#fff' });
     const p = S.tf(k, 0, 0); l.position.set(p[0], 2.0, p[1]); TG.add(l);
   }
@@ -269,8 +353,9 @@ function buildStatic() {
   // spatial warnings tint
   const bad = new Set(); for (const w of ana.warnings) if (w.level === 'error') w.ids.forEach(i => bad.add(i));
   for (const q of scn.queues) if (bad.has(q.id)) { TG = LG(q); const m = new THREE.Mesh(G.plane, M.warnFill); m.position.set(q.x, 0.02, q.z); m.rotation.y = -q.rot * Math.PI / 180; m.scale.set(q.L, 1, q.lanes * q.w); TG.add(m); }
-  buildWalls(); buildCeilings();
+  buildWalls(); buildCeilings(); buildStaff();
   buildObjects(); buildVenues(); buildConnectors(); buildUnderlay(); buildSelection(); sizeLabels(); buildHeatPlane(); applyLevelVis();
+  staticGroup.traverse(o => { if (o.material && !Array.isArray(o.material) && o.material.transparent) o.layers.set(1); });
 }
 function floorHeight(lv) { // room height on a floor: up to the next floor where it mostly covers this one, else the roof
   const L = scn.levels.find(l => l.id === lv) || scn.levels[0], H = scn.hall, B = L.bounds || { x0: 0, z0: 0, x1: H.w, z1: H.d };
@@ -286,7 +371,7 @@ function buildWalls() {
     if (view === 'plan') { const g = new THREE.BufferGeometry().setFromPoints(w.points.map(p => new THREE.Vector3(p[0], 0.45, p[1]))); const ln = new THREE.Line(g, w.kind === 'wall' ? M.beltLine : WM.frame); ln.userData.ownGeo = true; TG.add(ln); }
   }
 }
-const CM = { ceil: new THREE.MeshStandardMaterial({ color: 0xf4f3f0, roughness: 0.9, side: THREE.DoubleSide }), light: new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff6e8, emissiveIntensity: 1.2 }) };
+const CM = { ceil: new THREE.MeshStandardMaterial({ color: 0xf4f3f0, roughness: 0.9, side: THREE.DoubleSide }), light: new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff3e0, emissiveIntensity: 2.2 }) };
 function buildCeilings() {
   if (view !== 'walk') return;
   for (const L of scn.levels) {
@@ -328,7 +413,7 @@ function buildStations() {
       boxAt(TG, M.desk, o.x, o.z, r, -o.w / 2 + 0.6, -o.d / 2 - 0.4, 1.2, 0.8, 0.8);
     } else if (k === 'passport' || k === 'passport-eu') {
       boxAt(TG, off ? SM.off : SM.booth, o.x, o.z, r, 0, 0, o.w, o.d - 1.2, 1.1); boxAt(TG, SM.glass, o.x, o.z, r, 0, 0, o.w, o.d - 1.2, 0.9, 1.1);
-      if (!off) { const a = new THREE.Mesh(G.agent, M.agent); const p = S.tf(o, 0, 0); a.position.set(p[0], 0, p[1]); TG.add(a); }
+      if (!off) { const p = S.tf(o, 0, -0.1); staff.push([lvOfO(o), p[0], p[1], (o.rot || 0) + 180, o.id]); }
     } else if (k === 'gate') {
       boxAt(TG, M.desk, o.x, o.z, r, 0, 0, o.w, o.d, 1.05); boxAt(TG, off ? SM.off : SM.gate, o.x, o.z, r, 0, o.d / 2 + 0.01, o.w, 0.03, 1.0);
       boxAt(TG, SM.frame, o.x, o.z, r, o.w / 2 + 0.3, 0, 0.12, 0.12, 2.4); boxAt(TG, SM.gate, o.x, o.z, r, o.w / 2 + 0.3, 0.07, 0.9, 0.04, 0.5, 2.0);
@@ -348,6 +433,12 @@ const OM = {
 };
 function buildObjects() {
   const H = scn.hall;
+  let fidsMat = OM.screenFace, adN = 0;
+  if (isReal() && scn.objects.some(o => o.type === 'fids' || o.type === 'fidsHang')) {
+    const fl = scn.flights.slice().sort((a, b) => S.hm(a.std) - S.hm(b.std)).map(f => Object.assign({}, f, { gateName: sim && sim.gateOf[f.id] ? (findObj('station', sim.gateOf[f.id]) || {}).name || '' : '' }));
+    const t = GFX.fidsTexture(fl, 'Departures'); fidsMat = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.8, roughness: 0.25 }); disposables.push(t, fidsMat);
+  }
+  const adMat = () => { if (!isReal()) return OM.adFace; const t = GFX.posterTexture(adN++); const m = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.75, roughness: 0.3 }); disposables.push(t, m); return m; };
   for (const o of scn.objects) {
     TG = LG(o); const r = o.rot || 0;
     if (o.type === 'bench') { boxAt(TG, OM.bench, o.x, o.z, r, 0, 0, o.w, o.d, 0.08, 0.38); boxAt(TG, OM.benchLeg, o.x, o.z, r, -o.w / 2 + 0.15, 0, 0.08, o.d * 0.8, 0.38); boxAt(TG, OM.benchLeg, o.x, o.z, r, o.w / 2 - 0.15, 0, 0.08, o.d * 0.8, 0.38); }
@@ -357,9 +448,9 @@ function buildObjects() {
     else if (o.type === 'sign') { boxAt(TG, OM.sign, o.x, o.z, r, 0, 0, o.w, o.d, 2.2); boxAt(TG, OM.signFace, o.x, o.z, r, 0, o.d / 2 + 0.01, o.w * 0.9, 0.02, 0.5, 1.6); }
     else if (o.type === 'barrier') boxAt(TG, OM.glass, o.x, o.z, r, 0, 0, o.w, o.d, 1.1);
     else if (o.type === 'desk') { boxAt(TG, M.desk, o.x, o.z, r, 0, 0, o.w, o.d, 1.05); boxAt(TG, M.manual, o.x, o.z, r, 0, o.d / 2 + 0.01, o.w, 0.03, 1.0); }
-    else if (o.type === 'fids') { boxAt(TG, OM.post, o.x, o.z, r, 0, 0, 0.15, 0.15, 1.2); boxAt(TG, OM.screenBank, o.x, o.z, r, 0, 0, o.w, Math.max(0.1, o.d * 0.4), 1.1, 1.2); boxAt(TG, OM.screenFace, o.x, o.z, r, 0, o.d * 0.2 + 0.01, o.w * 0.94, 0.02, 1.0, 1.25); }
-    else if (o.type === 'fidsHang') { boxAt(TG, OM.screenBank, o.x, o.z, r, 0, 0, o.w, Math.max(0.1, o.d), 0.8, 2.6); boxAt(TG, OM.screenFace, o.x, o.z, r, 0, o.d / 2 + 0.01, o.w * 0.94, 0.02, 0.7, 2.65); boxAt(TG, OM.screenFace, o.x, o.z, r, 0, -o.d / 2 - 0.01, o.w * 0.94, 0.02, 0.7, 2.65); boxAt(TG, OM.post, o.x, o.z, r, 0, 0, 0.05, 0.05, 1.5, 3.4); }
-    else if (o.type === 'ad') { boxAt(TG, OM.adFrame, o.x, o.z, r, 0, 0, o.w, o.d, 2.2); boxAt(TG, OM.adFace, o.x, o.z, r, 0, o.d / 2 + 0.01, o.w * 0.88, 0.02, 1.9, 0.15); boxAt(TG, OM.adFace, o.x, o.z, r, 0, -o.d / 2 - 0.01, o.w * 0.88, 0.02, 1.9, 0.15); }
+    else if (o.type === 'fids') { boxAt(TG, OM.post, o.x, o.z, r, 0, 0, 0.15, 0.15, 1.2); boxAt(TG, OM.screenBank, o.x, o.z, r, 0, 0, o.w, Math.max(0.1, o.d * 0.4), 1.1, 1.2); boxAt(TG, fidsMat, o.x, o.z, r, 0, o.d * 0.2 + 0.01, o.w * 0.94, 0.02, 1.0, 1.25); }
+    else if (o.type === 'fidsHang') { boxAt(TG, OM.screenBank, o.x, o.z, r, 0, 0, o.w, Math.max(0.1, o.d), 0.8, 2.6); boxAt(TG, fidsMat, o.x, o.z, r, 0, o.d / 2 + 0.01, o.w * 0.94, 0.02, 0.7, 2.65); boxAt(TG, fidsMat, o.x, o.z, r, 0, -o.d / 2 - 0.01, o.w * 0.94, 0.02, 0.7, 2.65); boxAt(TG, OM.post, o.x, o.z, r, 0, 0, 0.05, 0.05, 1.5, 3.4); }
+    else if (o.type === 'ad') { boxAt(TG, OM.adFrame, o.x, o.z, r, 0, 0, o.w, o.d, 2.2); const am = adMat(); boxAt(TG, am, o.x, o.z, r, 0, o.d / 2 + 0.01, o.w * 0.88, 0.02, 1.9, 0.15); boxAt(TG, am, o.x, o.z, r, 0, -o.d / 2 - 0.01, o.w * 0.88, 0.02, 1.9, 0.15); }
     else if (o.type === 'totem') { boxAt(TG, OM.sign, o.x, o.z, r, 0, 0, o.w, o.d, 2.4); boxAt(TG, OM.signFace, o.x, o.z, r, 0, 0, o.w + 0.02, o.d + 0.02, 0.5, 1.8); }
     else if (o.type === 'carpet') { const m = new THREE.Mesh(G.plane, OM.carpet); const c = S.tf(o, 0, 0); m.position.set(c[0], 0.006, c[1]); m.rotation.y = -r * Math.PI / 180; m.scale.set(o.w, 1, o.d); TG.add(m); }
     else if (o.type === 'guide') {
@@ -452,18 +543,37 @@ function buildSelection() {
 }
 
 // ---------------------------------------------------------------- dynamic instances (passengers & luggage)
-const CAP = { p: 8000, s: 8000, t: 2000, b: 6000, tb: 5000, h: 8000, cb: 6000, l: 8000 };
+const CAP = { s: 8000, t: 2000, b: 6000, tb: 5000, cb: 6000 };
 function inst(geo, mat, n, colors) { const m = new THREE.InstancedMesh(geo, mat, n); m.frustumCulled = false; m.count = 0; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); if (colors) { m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3); m.instanceColor.setUsage(THREE.DynamicDrawUsage); } scene.add(m); return m; }
+const LG_ = GFX.luggageGeometries();
 const D = {
-  p: inst(G.person, new THREE.MeshStandardMaterial({ roughness: 0.75 }), CAP.p, true),
-  s: inst(new THREE.BoxGeometry(0.4, 0.58, 0.24).translate(0, 0.33, 0), new THREE.MeshStandardMaterial({ roughness: 0.6 }), CAP.s, true),
-  t: inst(new THREE.BoxGeometry(0.58, 0.1, 1.0).translate(0, 0.3, 0), new THREE.MeshStandardMaterial({ color: 0x8d96a0, metalness: 0.5, roughness: 0.4 }), CAP.t),
-  b: inst(new THREE.BoxGeometry(0.3, 0.38, 0.17).translate(0, 1.12, 0), new THREE.MeshStandardMaterial({ color: 0x4a4f57, roughness: 0.8 }), CAP.b),
-  tb: inst(new THREE.BoxGeometry(0.44, 0.24, 0.6), new THREE.MeshStandardMaterial({ roughness: 0.6 }), CAP.tb, true),
-  h: inst(G.head, new THREE.MeshStandardMaterial({ roughness: 0.8 }), CAP.h, true),
-  cb: inst(new THREE.BoxGeometry(0.34, 0.5, 0.22).translate(0, 0.3, 0), new THREE.MeshStandardMaterial({ roughness: 0.6 }), CAP.cb, true),
-  l: inst(G.legs, new THREE.MeshStandardMaterial({ roughness: 0.8 }), CAP.l, true)
+  s: inst(LG_.suitcase, new THREE.MeshStandardMaterial({ roughness: 0.35, metalness: 0.05, vertexColors: true }), CAP.s, true),
+  t: inst(LG_.trolley, new THREE.MeshStandardMaterial({ color: 0xb5bac0, metalness: 0.85, roughness: 0.35, vertexColors: true }), CAP.t, true),
+  b: inst(LG_.pack, new THREE.MeshStandardMaterial({ roughness: 0.85, vertexColors: true }), CAP.b, true),
+  tb: inst(LG_.flat, new THREE.MeshStandardMaterial({ roughness: 0.45, vertexColors: true }), CAP.tb, true),
+  cb: inst(LG_.cabin, new THREE.MeshStandardMaterial({ roughness: 0.6, vertexColors: true }), CAP.cb, true)
 };
+// people: one instanced mesh per body part, posed every frame
+const HG = GFX.humanGeometries(), NP = 9000;
+const HUM = {};
+for (const [k, geo, rough, cap] of [['torso', HG.torso, 0.88, NP], ['head', HG.head, 0.55, NP], ['hair', HG.hair, 0.75, NP], ['thigh', HG.thigh, 0.85, NP * 2], ['shin', HG.shin, 0.85, NP * 2], ['arm', HG.arm, 0.88, NP * 2]]) {
+  const mesh = inst(geo, new THREE.MeshStandardMaterial({ roughness: rough, vertexColors: true }), cap, true);
+  HUM[k] = { mesh, a: mesh.instanceMatrix.array, c: mesh.instanceColor.array, cap, n: 0 };
+}
+const NATURAL = { coat: GFX.PALETTE.coat, trousers: GFX.PALETTE.trousers, hair: GFX.PALETTE.hair, skin: GFX.PALETTE.skin };
+function paint(part, i, c) { const a = HUM[part].c; a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
+// one person, coloured: coat (category colour or natural), trousers, skin, hair
+function drawPerson(x, y, z, sn, cs, scale, pose, phase, amp, coat, seedA, seedB) {
+  const n0 = { torso: HUM.torso.n, head: HUM.head.n, hair: HUM.hair.n, thigh: HUM.thigh.n, shin: HUM.shin.n, arm: HUM.arm.n };
+  GFX.poseHuman(HUM, x, y, z, sn, cs, scale, pose, phase, amp);
+  const tr = GFX.pick(NATURAL.trousers, seedA, seedB + 3), sk = GFX.pick(NATURAL.skin, seedA, seedB + 5), hr = GFX.pick(NATURAL.hair, seedA, seedB + 7);
+  for (let i = n0.torso; i < HUM.torso.n; i++) paint('torso', i, coat);
+  for (let i = n0.head; i < HUM.head.n; i++) paint('head', i, sk);
+  for (let i = n0.hair; i < HUM.hair.n; i++) paint('hair', i, hr);
+  for (let i = n0.thigh; i < HUM.thigh.n; i++) paint('thigh', i, tr);
+  for (let i = n0.shin; i < HUM.shin.n; i++) paint('shin', i, tr);
+  for (let i = n0.arm; i < HUM.arm.n; i++) paint('arm', i, coat);
+}
 const TROUSERS = ['#2b3442', '#1f2933', '#3d4a5c', '#4a3f35', '#6b7280', '#22303f', '#5b4636'].map(c => new THREE.Color(c));
 const SKIN = ['#f1c7a5', '#d9a47e', '#a8714e', '#6e4630', '#e8b996'].map(c => new THREE.Color(c));
 const CASE_COLS = ['#2f3338', '#5a2a2a', '#1f3b5c', '#3d4a36', '#6b6f75', '#7a4b1c'].map(c => new THREE.Color(c));
@@ -494,29 +604,37 @@ function partyColor(p) {
 }
 function updateDynamic() {
   if (!sim) return;
-  const cnt = { p: 0, s: 0, t: 0, b: 0, tb: 0, h: 0, cb: 0, l: 0 };
-  const arr = { p: D.p.instanceMatrix.array, s: D.s.instanceMatrix.array, t: D.t.instanceMatrix.array, b: D.b.instanceMatrix.array, tb: D.tb.instanceMatrix.array, h: D.h.instanceMatrix.array, cb: D.cb.instanceMatrix.array, l: D.l.instanceMatrix.array };
-  const pc = D.p.instanceColor.array, sc = D.s.instanceColor.array, tc = D.tb.instanceColor.array, hc = D.h.instanceColor.array, cc = D.cb.instanceColor.array, lc = D.l.instanceColor.array;
-  const key = ['p', 's', 't', 'b', 'tb', 'cb'], keys = key.concat('h', 'l');
-  const actE = elevOf(activeLv);
+  const cnt = { s: 0, t: 0, b: 0, tb: 0, cb: 0 };
+  for (const k in HUM) HUM[k].n = 0;
+  const arr = { s: D.s.instanceMatrix.array, t: D.t.instanceMatrix.array, b: D.b.instanceMatrix.array, tb: D.tb.instanceMatrix.array, cb: D.cb.instanceMatrix.array };
+  const col = { s: D.s.instanceColor.array, t: D.t.instanceColor.array, b: D.b.instanceColor.array, tb: D.tb.instanceColor.array, cb: D.cb.instanceColor.array };
+  const key = ['p', 's', 't', 'b', 'tb', 'cb'];
+  const actE = elevOf(activeLv), natural = colorBy === 'natural', T = sim.t, steel = new THREE.Color(1, 1, 1);
   for (const p of sim.active) {
     if (p.state === 'gone') continue;
     if (view === 'plan' ? (p.lv !== activeLv && !(p.ride && p.ride.toLv === activeLv)) : view === 'orbit' ? (p.elev || 0) > actE + 0.5 : false) continue;
-    const c = partyColor(p), pe = p.elev || 0;
-    let ci = p.id;
-    sim.partyItems(p, (t, x, z, hx, hz, it) => {
-      const k = key[t]; const i = cnt[k]; if (i >= CAP[k]) return; cnt[k]++;
-      const a = arr[k], o = i * 16, len = Math.hypot(hx, hz) || 1, sn = hx / len, cs = hz / len;
-      a[o] = cs; a[o + 1] = 0; a[o + 2] = -sn; a[o + 3] = 0; a[o + 4] = 0; a[o + 5] = 1; a[o + 6] = 0; a[o + 7] = 0; a[o + 8] = sn; a[o + 9] = 0; a[o + 10] = cs; a[o + 11] = 0; a[o + 12] = x; a[o + 13] = pe + (t === 4 ? it.h : (p.seated ? -0.4 : 0)); a[o + 14] = z; a[o + 15] = 1;
+    const cat = natural ? null : partyColor(p), pe = p.elev || 0;
+    const spd = p.state === 'queue' ? (p.moving ? Math.abs(p.v || 0) : 0) : (p.state === 'ride' || p.state === 'service' || p.state === 'dwell' || p.state === 'inside' || p.state === 'bye' || p.state === 'conn' || p.state === 'vqueue' || p.state === 'overflow') ? 0 : Math.hypot(p.vx || 0, p.vz || 0);
+    const moving = spd > 0.12, amp = moving ? Math.min(0.42, 0.12 + spd * 0.24) : 0, hz = 0.55 + 0.32 * spd;
+    let ci = p.id * 3;
+    sim.partyItems(p, (t, x, z, hx, hz2, it) => {
+      const len = Math.hypot(hx, hz2) || 1, sn = hx / len, cs = hz2 / len;
       if (t === 0) {
-        pc[i * 3] = c.r; pc[i * 3 + 1] = c.g; pc[i * 3 + 2] = c.b;
-        const j = cnt.h; if (j < CAP.h) { cnt.h++; const ha = arr.h, ho = j * 16; for (let q = 0; q < 16; q++) ha[ho + q] = a[o + q]; const sk = SKIN[(p.id * 7 + (it.m || 0) * 3) % SKIN.length]; hc[j * 3] = sk.r; hc[j * 3 + 1] = sk.g; hc[j * 3 + 2] = sk.b; }
-        const jl = cnt.l; if (jl < CAP.l) { cnt.l++; const la = arr.l, lo = jl * 16; for (let q = 0; q < 16; q++) la[lo + q] = a[o + q]; const tr = TROUSERS[(p.id * 5 + (it.m || 0) * 7) % TROUSERS.length]; lc[jl * 3] = tr.r; lc[jl * 3 + 1] = tr.g; lc[jl * 3 + 2] = tr.b; }
+        const m = it.m || 0, kid = p.size >= 3 && m >= 2 && GFX.hash(p.id, m) < 0.7;
+        const scale = kid ? 0.62 + 0.12 * GFX.hash(p.id, m + 9) : 0.93 + 0.12 * GFX.hash(p.id, m + 11);
+        const pose = p.seated ? 'sit' : p.trolley && m === 0 && !p.escort ? (moving ? 'push' : 'stand') : moving ? 'walk' : 'stand';
+        const phase = T * 2 * Math.PI * hz + p.id * 1.7 + m * 2.3;
+        drawPerson(x, pe, z, sn, cs, scale, pose === 'push' && moving ? 'push' : pose, phase, pose === 'push' ? amp * 0.8 : amp, cat || GFX.pick(NATURAL.coat, p.id, m), p.id, m);
+        return;
       }
-      else if (t === 1 || t === 4 || t === 5) { const k2 = CASE_COLS[(ci++) % CASE_COLS.length], ar = t === 1 ? sc : t === 4 ? tc : cc; ar[i * 3] = k2.r; ar[i * 3 + 1] = k2.g; ar[i * 3 + 2] = k2.b; }
+      const k = key[t]; const i = cnt[k]; if (i >= CAP[k]) return; cnt[k]++;
+      const a = arr[k], o = i * 16;
+      GFX.setM(a, o, x, pe + (t === 4 ? it.h : 0), z, sn, cs, 0, 1);
+      const c = t === 2 ? steel : GFX.pick(GFX.PALETTE.luggage, p.id, ci++), ca = col[k]; ca[i * 3] = c.r; ca[i * 3 + 1] = c.g; ca[i * 3 + 2] = c.b;
     });
   }
-  for (const k of keys) { D[k].count = cnt[k]; D[k].instanceMatrix.needsUpdate = true; if (D[k].instanceColor) D[k].instanceColor.needsUpdate = true; }
+  for (const k in D) { D[k].count = cnt[k]; D[k].instanceMatrix.needsUpdate = true; if (D[k].instanceColor) D[k].instanceColor.needsUpdate = true; }
+  for (const k in HUM) { const h = HUM[k]; h.mesh.count = h.n; h.mesh.instanceMatrix.needsUpdate = true; h.mesh.instanceColor.needsUpdate = true; }
 }
 
 // ---------------------------------------------------------------- heatmap
@@ -544,6 +662,7 @@ function updateHeat() {
 function resize() {
   const r = $('stage').getBoundingClientRect(); const W = Math.max(50, r.width), H = Math.max(50, r.height);
   renderer.setSize(W, H, false); camPersp.aspect = W / H; camPersp.updateProjectionMatrix(); updatePlanCam();
+  if (composer) { composer.setSize(W, H); if (gtao) gtao.setSize(W, H); }
 }
 function updatePlanCam() {
   const r = canvas.getBoundingClientRect(), W = r.width || 800, H = r.height || 600;
@@ -556,8 +675,11 @@ function updateOrbitCam() {
   camPersp.lookAt(orbit.tx, ty, orbit.tz);
 }
 function updateWalkCam() { camPersp.position.set(walk.x, walk.y + 1.65, walk.z); camPersp.rotation.set(walk.pitch, walk.yaw, 0, 'YXZ'); }
+let colorBeforeWalk = null;
 function setView(v) {
   if (document.pointerLockElement) document.exitPointerLock();
+  if (v === 'walk' && view !== 'walk' && colorBy !== 'natural') { colorBeforeWalk = colorBy; colorBy = 'natural'; $('colorBy').value = 'natural'; $('fSel').hidden = true; legend(); }
+  else if (v !== 'walk' && view === 'walk' && colorBeforeWalk && colorBy === 'natural') { colorBy = colorBeforeWalk; colorBeforeWalk = null; $('colorBy').value = colorBy; $('fSel').hidden = colorBy !== 'oneflight'; legend(); }
   view = v; ['Plan', 'Orbit', 'Walk'].forEach(n => $('v' + n).setAttribute('aria-pressed', String(v === n.toLowerCase())));
   if (v === 'orbit' && !follow) { orbit.tx = scn.hall.w / 2; orbit.tz = scn.hall.d / 2; orbit.ty = 0; }
   if (v === 'orbit' && follow) { orbit.dist = Math.min(orbit.dist, 16); orbit.pitch = Math.min(orbit.pitch, 0.6); }
@@ -916,9 +1038,12 @@ $('vPlan').onclick = () => { setView('plan'); fitPlan(); };
 $('vOrbit').onclick = () => setView('orbit');
 $('vWalk').onclick = () => setView('walk');
 $('bFollow').onclick = () => { if (follow) return stopFollow(); followPick = true; if (view === 'walk') return followRandom(); const h = $('help'); h.style.display = 'block'; h.textContent = 'Click a passenger to follow them · F picks a random one · Esc cancels'; canvas.style.cursor = 'crosshair'; };
-$('colorBy').onchange = e => { colorBy = e.target.value; $('fSel').hidden = colorBy !== 'oneflight'; lastLegend = ''; legend(); };
+$('colorBy').onchange = e => { colorBy = e.target.value; colorBeforeWalk = null; $('fSel').hidden = colorBy !== 'oneflight'; lastLegend = ''; legend(); };
 $('fSel').onchange = e => { oneFlight = e.target.value; legend(); };
 $('quality').value = quality;
+$('labelsSel').value = showLabels ? 'on' : 'off';
+$('colorBy').value = colorBy;
+$('labelsSel').onchange = e => { showLabels = e.target.value === 'on'; try { localStorage.setItem('checkin-sim-labels', e.target.value); } catch (er) { } sizeLabels(); };
 $('quality').onchange = e => setQuality(e.target.value);
 function setQuality(q) { quality = q; try { localStorage.setItem('checkin-sim-quality', q); } catch (e) { } applyQuality(); buildStatic(); }
 $('heat').onchange = e => { heatMode = e.target.value; buildHeatPlane(); };
@@ -931,8 +1056,9 @@ function legend() {
   else if (colorBy === 'route') items = [[ROUTE_COL.manual, 'Manual check-in'], [ROUTE_COL.kiosk, 'Bag tag kiosk → SBD'], [ROUTE_COL.etag, 'E-tag → SBD'], [ROUTE_COL.none, 'Hand luggage only'], [ROUTE_COL.fallback, 'Sent to manual']];
   else if (colorBy === 'area') items = [[AREA_COL.landside, 'Landside'], [AREA_COL.checks, 'APV, security, passport'], [AREA_COL.airside, 'Waiting airside'], [AREA_COL.venue, 'Shops, food, toilets, lounge'], [AREA_COL.board, 'Boarding']];
   else if (colorBy === 'comfort') items = [['#18794e', 'Comfortable'], ['#f2a600', 'Close'], ['#d32f2f', `Inside ${scn.params.bubble} m bubble`]];
+  else if (colorBy === 'natural') items = [];
   else items = [[STATE_COL.walk, 'Walking'], [STATE_COL.queue, 'In queue'], [STATE_COL.overflow, 'Spill-over'], [STATE_COL.service, 'Being served'], [STATE_COL.dwell, 'Waiting / seated']];
-  items.push([ESC_COL, 'Well-wishers']);
+  if (colorBy !== 'natural') items.push([ESC_COL, 'Well-wishers']);
   $('legend').innerHTML = items.map(i => `<span><i style="background:${esc(i[0])}"></i>${esc(i[1])}</span>`).join('');
 }
 
@@ -1887,7 +2013,7 @@ function frame(now) {
   if (follow) followStep(dtR);
   if (view === 'walk') { if (!follow) walkStep(dtR); updateWalkCam(); } else if (view === 'orbit') updateOrbitCam();
   updateDynamic();
-  renderer.render(scene, view === 'plan' ? camPlan : camPersp); frames++;
+  if (isCine() && composer) { aoCam.copy(camPersp); aoCam.layers.set(0); composer.render(); } else renderer.render(scene, view === 'plan' ? camPlan : camPersp); frames++;
   if (now - lastHud > 200) { hud(); lastHud = now; if (follow) renderFollow(); }
   if (now - lastRes > 1500) { lastRes = now; if (!$('p-results').hidden) renderResults(); if (sel && sel.type === 'queue' && playing) { const c = $('selCard'); if (c && !c.contains(document.activeElement)) renderSelCard(); } }
   if (heatMode !== 'off' && now - lastHeat > 1000) { lastHeat = now; updateHeat(); }
@@ -1901,4 +2027,4 @@ buildStatic(); resetSim();
 applyQuality(); buildStatic(); computeFlightColors();
 renderLayout(); renderFlights(false); renderPax(); legend(); syncLvSel();
 requestAnimationFrame(frame);
-window.__app = { get frames() { return frames; }, get follow() { return follow; }, startFollow, followRandom, stopFollow, findParty, setQuality, drawQueue(points) { startDraw('queue'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, get flightCol() { return flightCol; }, get ana() { return ana; }, select(type, id) { setSel({ type, id }); }, drawWall(points, kind) { pushUndo(); const w = { id: newId('W', scn.walls), kind: kind || 'wall', level: activeLv, points, thickness: 0.2 }; scn.walls.push(w); commit('layout', { noUndo: true }); return w.id; }, version: APP_VERSION, setLv(l) { activeLv = l; syncLvSel(); renderLayout(); }, get sim() { return sim; }, get scn() { return scn; }, updatePlanCam, sizeLabels, setSel, setView, togglePlay, fitPlan, plan, orbit, walk, runDayFast, renderResults, showTab };
+window.__app = { get frames() { return frames; }, get composer() { return composer; }, get follow() { return follow; }, startFollow, followRandom, stopFollow, findParty, setQuality, drawQueue(points) { startDraw('queue'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, get flightCol() { return flightCol; }, get ana() { return ana; }, select(type, id) { setSel({ type, id }); }, drawWall(points, kind) { pushUndo(); const w = { id: newId('W', scn.walls), kind: kind || 'wall', level: activeLv, points, thickness: 0.2 }; scn.walls.push(w); commit('layout', { noUndo: true }); return w.id; }, version: APP_VERSION, setLv(l) { activeLv = l; syncLvSel(); renderLayout(); }, get sim() { return sim; }, get scn() { return scn; }, updatePlanCam, sizeLabels, setSel, setView, togglePlay, fitPlan, plan, orbit, walk, runDayFast, renderResults, showTab };
