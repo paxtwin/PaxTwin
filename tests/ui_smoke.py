@@ -81,6 +81,39 @@ async def main():
             check('freeform wall drawn and blocks walking', await E('__app.scn.walls.length') == w0 + 1 and await E("__app.sim.G('L0').isBlocked(118,56)"))
             await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(500)
 
+        # draw a queue by hand, then make a prebuilt one editable
+        qn = await E('__app.scn.queues.length')
+        qid = await E("__app.drawQueue([[150,40],[160,40],[160,41.2],[150,41.2],[150,42.4],[162,42.4]])"); await pg.wait_for_timeout(600)
+        q = await E(f"__app.scn.queues.find(q=>q.id==='{qid}')")
+        check('queue drawn by hand', await E('__app.scn.queues.length') == qn + 1 and q and len(q['path']) == 6 and await E(f"__app.ana.caps['{qid}'].pax") > 20 and await E("__app.sim.G('L0').isBlocked(155,41.2)"), str(q and q.get('path')))
+        await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(500)
+        await E("__app.select('queue', __app.scn.queues[0].id)"); await pg.wait_for_timeout(300)
+        cap0 = await E("__app.ana.caps[__app.scn.queues[0].id].pax")
+        await pg.click('button[data-act=shape]'); await pg.wait_for_timeout(600)
+        cap1 = await E("__app.ana.caps[__app.scn.queues[0].id].pax")
+        check('prebuilt queue becomes freely editable', await E("Array.isArray(__app.scn.queues[0].path)") and abs(cap1 - cap0) <= cap0 * 0.15 and await E("!!document.querySelector('button[data-act=unshape]')"), f'{cap0} -> {cap1}')
+        await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(500)
+
+        # flight settings: override one flight, leave the others on airline values
+        await E("__app.showTab('flights')"); await pg.wait_for_timeout(300)
+        f0 = await E('__app.scn.flights[0].id')
+        await pg.click(f'button[data-ovf="{f0}"]'); await pg.wait_for_timeout(300)
+        await pg.select_option('select[data-ov="0.boardModel"]', 'free'); await pg.wait_for_timeout(600)
+        await pg.fill('input[data-ov="0.ciOpen"]', '180'); await pg.press('input[data-ov="0.ciOpen"]', 'Tab'); await pg.wait_for_timeout(600)
+        check('flight overrides airline settings', await E(f"__app.sim.ft['{f0}'].model") == 'free' and await E("__app.scn.flights[0].over.ciOpen") == 180 and await E("__app.scn.flights[1].over.boardModel") is None)
+        await E("(()=>{const i=document.querySelector('input[data-k=\"flights.0.pax\"]'); i.value=''; i.dispatchEvent(new Event('change',{bubbles:true}));})()"); await pg.wait_for_timeout(600)
+        check('blank pax uses seats x load factor', await E("__app.scn.flights[0].pax") == '' and await E("__app.sim.flightStats[__app.scn.flights[0].id].pax") == round(180 * await E("__app.scn.airlines.find(a=>a.code===__app.scn.flights[0].airline).loadFactor")))
+        for _ in range(3): await pg.keyboard.press('Control+z')
+        await pg.wait_for_timeout(500)
+
+        # colour by flight
+        await E('__app.sim.runUntil(__app.sim.t0 + 5400)'); await pg.select_option('#colorBy', 'flight'); await pg.wait_for_timeout(1200)
+        cols = await E("Object.values(__app.flightCol)")
+        check('colour by flight: legend lists flights now in the terminal', await E("document.querySelectorAll('#legend span').length") >= 3 and len(set(cols)) >= 4)
+        await pg.select_option('#colorBy', 'oneflight'); await pg.wait_for_timeout(300)
+        check('one-flight highlight offers a flight picker', await E("!document.getElementById('fSel').hidden && document.getElementById('fSel').options.length") == await E('__app.scn.flights.length'))
+        await pg.select_option('#colorBy', 'area'); await E("__app.showTab('layout')")
+
         # underlay import: good and bad
         good = os.path.join(tmp, 'u.underlay.json'); bad = os.path.join(tmp, 'bad.json')
         json.dump({'schema': 'checkin-sim-underlay/1', 'units': 'm', 'layers': [{'name': 'W', 'role': 'wall', 'level': 'L0', 'polylines': [[[60, 40], [70, 40]]]}]}, open(good, 'w'))
@@ -93,8 +126,18 @@ async def main():
 
         # schedule CSV with departures and arrivals
         csv = os.path.join(tmp, 's.csv'); open(csv, 'w').write('type;flight;airline;time;pax;gate;schengen;from_to\nD;XA1;A;06:05;170;A2;Y;FRA\nD;XD2;D;06:40;150;B1;N;LHR\nA;XA3;A;05:30;160;;Y;FRA\n')
-        await E("__app.showTab('flights')"); await pg.click('#impF'); await pg.set_input_files('#fileIn', csv); await pg.wait_for_timeout(1000)
+        await E("__app.showTab('flights')"); await pg.click('#impF'); await pg.set_input_files('#fileIn', csv); await pg.wait_for_timeout(800)
+        await pg.click('#mapOk'); await pg.wait_for_timeout(800)
         check('CSV import: departures, arrivals, gates', await E("__app.scn.flights.length") == 2 and await E("__app.scn.arrivals.length") == 1 and await E("__app.scn.flights[1].schengen") is False and await E("__app.scn.flights[0].gate") == 'G2')
+        await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(600)
+
+        # an AODB-style export: other column names, two days, ICAO airports, no pax for some rows
+        aodb = os.path.join(tmp, 'aodb.csv'); open(aodb, 'w').write('Flight No,ADI,Sched Date,SOBT,A/C Type,Pax Booked,Dest\nJU 410,D,10.12.2026,06:20,A319,,EDDF\nLH 1453,D,10.12.2026,07:05,320,151,EDDM\nBA 721,D,10.12.2026,08:15,A20N,170,EGLL\nJU 411,A,10.12.2026,09:40,A319,120,EDDF\nJU 410,D,11.12.2026,06:20,A319,99,EDDF\n')
+        await pg.click('#impF'); await pg.set_input_files('#fileIn', aodb); await pg.wait_for_timeout(800)
+        note = await E("document.getElementById('mapCount').textContent")
+        await pg.click('#mapOk'); await pg.wait_for_timeout(800)
+        fl = await E('__app.scn.flights')
+        check('AODB export: columns mapped, one day, airline from flight no., Schengen from ICAO', len(fl) == 3 and fl[0]['airline'] == 'JU' and fl[0]['pax'] == '' and fl[0].get('acType') == 'A319' and fl[2]['schengen'] is False and fl[1]['schengen'] is True and await E('__app.scn.arrivals.length') == 1 and 'other days' in note, note + ' ' + json.dumps(fl)[:300])
         await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(600)
 
         # scenario export and re-import round trip

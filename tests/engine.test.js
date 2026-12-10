@@ -96,6 +96,60 @@ test('same seed gives the same day', () => {
   assert.deepEqual(a.results(), b.results());
 });
 
+// ---------------------------------------------------------------- drawn queues
+test('drawn queue: geometry, capacity and an editable copy of a prebuilt serpentine', () => {
+  const L = { id: 'QL', x: 20, z: 20, rot: 0, L: 1, lanes: 1, w: 1.2, path: [[-5, 0], [3, 0], [3, 6]] }; // an L shape, 14 m
+  const g = S.queueGeometry(L);
+  near(g.len, 14, 1e-6, 'path length follows the drawn line');
+  assert.ok(g.custom && g.belts.length >= 4, 'belts on both sides');
+  assert.ok(S.queueDist(L, 20, 20) === 0 && S.queueDist(L, 23, 25) === 0, 'points on the line are inside');
+  assert.ok(S.queueDist(L, 17, 25) > 2, 'the empty corner of the L is outside');
+  // prebuilt → editable: same footprint, near-same length, shared belts not doubled
+  const q = { id: 'Q', x: 10, z: 10, rot: 30, L: 8, lanes: 4, w: 1.2, flip: false };
+  const c = Object.assign({}, q, { path: S.queueToPath(q) }), g0 = S.queueGeometry(q), g1 = S.queueGeometry(c);
+  near(g1.len, g0.len, 4 * 1.0, 'length of editable copy');
+  near(g1.entry[0], g0.entry[0], 0.05, 'same entry x'); near(g1.entry[1], g0.entry[1], 0.05, 'same entry z');
+  near(g1.exit[0], g0.exit[0], 0.05, 'same exit x'); near(g1.exit[1], g0.exit[1], 0.05, 'same exit z');
+  const keys = new Set(g1.belts.map(b => b.map(v => Math.round(v * 10)).join(',')));
+  assert.equal(keys.size, g1.belts.length, 'no belt drawn twice');
+  const r0 = S.queueRect(q), r1 = S.queueRect(c); near(r1.x0, r0.x0, 0.01, 'rect'); near(r1.z1, r0.z1, 0.01, 'rect');
+});
+
+test('a terminal where every queue is drawn by hand runs cleanly', () => {
+  const s = sample(); s.params.demandScale = 0.5; s.flights = s.flights.slice(0, 8);
+  for (const q of s.queues) q.path = S.queueToPath(q);
+  const A = S.analyze(s); assert.deepEqual(A.warnings.filter(w => w.level === 'error').map(w => w.msg), []);
+  const sim = S.create(s, { batch: true }); let worst = 0, checks = 0;
+  while (sim.t < sim.t1) {
+    sim.runUntil(sim.t + 600, 1e9);
+    for (const q of sim.queues) for (const p of q.list) if (p.state === 'queue' && !p.walking) { worst = Math.max(worst, S.queueDist(q.o, p.x, p.z)); checks++; }
+  }
+  sim.runToEnd(); const r = sim.results();
+  assert.ok(checks > 50, 'people were queuing: ' + checks);
+  assert.ok(worst < 0.8, 'queuing people stay inside the drawn lanes, worst ' + worst.toFixed(2) + ' m outside');
+  assert.equal(r.stillInHall, 0); assert.ok(r.boarded > 0.97 * r.passengers, `boarded ${r.boarded} of ${r.passengers}`);
+});
+
+// ---------------------------------------------------------------- airline → flight settings
+test('flights inherit airline settings and can override them', () => {
+  const s = sample(), A = s.airlines[0], f = s.flights.find(x => x.airline === A.code);
+  assert.equal(S.flightParams(s, f).boardModel, A.boardModel, 'inherits');
+  f.over = { boardModel: 'free', ciOpen: 180 };
+  const fp = S.flightParams(s, f); assert.equal(fp.boardModel, 'free'); assert.equal(fp.ciOpen, 180); assert.equal(fp.groups, A.groups, 'others still inherited');
+  assert.equal(S.flightParams(s, s.flights.find(x => x.airline === A.code && x !== f)).boardModel, A.boardModel, 'sibling flight unaffected');
+  assert.equal(S.flightParams(s, f).showMean, s.params.showMean, 'blank on airline falls back to scenario value');
+  // pax: given number wins, blank → seats × load factor
+  const g = { id: 'X1', airline: A.code, std: '10:00', acType: '738', pax: '', over: { loadFactor: 0.5 } };
+  assert.equal(S.flightPax(s, g), Math.round(189 * 0.5)); g.seats = 100; assert.equal(S.flightPax(s, g), 50); g.pax = 77; assert.equal(S.flightPax(s, g), 77);
+  // the simulation uses the flight's values
+  const s2 = sample(); s2.params.demandScale = 0.3; s2.flights = s2.flights.slice(0, 4); const f2 = s2.flights[3]; f2.over = { boardModel: 'free', showMean: 150, showSd: 5, ciOpen: 180 };
+  const sim = S.create(s2, { batch: true });
+  assert.equal(sim.ft[f2.id].model, 'free');
+  const arr = sim.arrivals.filter(a => a.f === f2.id).map(a => (S.hm(f2.std) - a.t) / 60);
+  assert.ok(Math.min(...arr) > 130, 'passengers of that flight come ~150 min early: earliest ' + Math.min(...arr).toFixed(0));
+  sim.runToEnd(); assert.equal(sim.results().stillInHall, 0);
+});
+
 // ---------------------------------------------------------------- the whole sample day, with invariants
 test('full sample day: everyone accounted for, nobody inside walls or lanes, capacities respected', () => {
   const sim = S.create(sample(), { batch: true });

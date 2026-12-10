@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-export const APP_VERSION = '3.1.0';
+export const APP_VERSION = '3.2.0';
 
 const S = window.CheckinSim;
 const $ = id => document.getElementById(id);
@@ -243,7 +243,10 @@ function buildStatic() {
   for (const q of QS) {
     const g = ana.geo[q.id]; if (!g) continue;
     const tint = new THREE.Mesh(G.plane, M.qTint[q.kind] || M.qTint.manual); const pc = S.tf(q, 0, 0);
-    tint.position.set(pc[0], 0.012, pc[1]); tint.rotation.y = -q.rot * Math.PI / 180; tint.scale.set(q.L, 1, q.lanes * q.w); TG.add(tint);
+    if (S.isCustomQ(q)) { // one tinted strip per straight piece, plus a square at each corner
+      const ww = Math.max(0.6, q.w);
+      for (let k = 1; k < g.path.length; k++) { const a = g.path[k - 1], b = g.path[k], len = Math.hypot(b[0] - a[0], b[1] - a[1]); if (len < 0.05) continue; const m = new THREE.Mesh(G.plane, tint.material); m.position.set((a[0] + b[0]) / 2, 0.012, (a[1] + b[1]) / 2); m.rotation.y = -Math.atan2(b[1] - a[1], b[0] - a[0]); m.scale.set(len + (k > 1 && k < g.path.length - 1 ? ww : k === 1 && g.path.length > 2 ? ww / 2 : 0), 1, ww); TG.add(m); }
+    } else { tint.position.set(pc[0], 0.012, pc[1]); tint.rotation.y = -q.rot * Math.PI / 180; tint.scale.set(q.L, 1, q.lanes * q.w); TG.add(tint); }
     for (const p of g.posts) { mx.makeScale(1, 0.98, 1).setPosition(p[0], 0, p[1]); posts.setMatrixAt(pi, mx); mx.makeTranslation(p[0], 0, p[1]); bases.setMatrixAt(pi, mx); pi++; }
     for (const b of g.belts) {
       const dx = b[2] - b[0], dz = b[3] - b[1], len = Math.hypot(dx, dz);
@@ -434,6 +437,12 @@ function buildSelection() {
     for (const p of o.points) { const d = new THREE.Mesh(G.box, M.selFill); d.position.set(p[0], 0.05, p[1]); d.scale.set(0.7, 0.1, 0.7); selGroup.add(d); }
     return;
   }
+  if (sel.type === 'queue' && S.isCustomQ(o)) {
+    const pts = o.path.map(p => S.tf(o, p[0], p[1]));
+    const g = new THREE.BufferGeometry().setFromPoints(pts.map(p => new THREE.Vector3(p[0], 1.25, p[1]))); const ln = new THREE.Line(g, M.selLine); ln.userData.ownGeo = true; selGroup.add(ln);
+    pts.forEach((p, i) => { const d = new THREE.Mesh(G.box, M.selFill); d.position.set(p[0], 0.05, p[1]); const sz = i === 0 ? 0.9 : 0.6; d.scale.set(sz, 0.1, sz); selGroup.add(d); });
+    return;
+  }
   const r = objRect(sel.type, o), pad = 0.15;
   const cs = S.rectCorners(o, { x0: r.x0 - pad, x1: r.x1 + pad, z0: r.z0 - pad, z1: r.z1 + pad });
   const g = new THREE.BufferGeometry().setFromPoints(cs.concat([cs[0]]).map(c => new THREE.Vector3(c[0], 1.25, c[1])));
@@ -464,8 +473,19 @@ const ROUTE_COL = { manual: '#257de0', kiosk: '#f47230', etag: '#00b894', none: 
 const AREA_COL = { landside: '#257de0', checks: '#f47230', airside: '#00b894', venue: '#f2a600', board: '#6a4ce2' };
 const STATE_COL = { walk: '#8a939d', queue: '#257de0', overflow: '#ec4647', toServer: '#00b894', service: '#00b894', through: '#00b894', recompose: '#00b894', dwell: '#6a4ce2', exit: '#8a939d' };
 const ESC_COL = '#b4bac1';
+// colours for flights: flights whose passengers are in the terminal at the same time never share a colour
+const FPAL = ['#257de0', '#f47230', '#00b894', '#6a4ce2', '#f2a600', '#ee7fac', '#008a17', '#8a5a2b', '#00a3c4', '#b5179e', '#5c6b7a', '#c2a200'];
+let flightCol = {}, oneFlight = '';
+function computeFlightColors() {
+  const fl = scn.flights.map(f => { const fp = S.flightParams(scn, f), std = S.hm(f.std); return { id: f.id, a: std - ((+fp.ciOpen || 120) + 20) * 60, b: std }; }).sort((x, y) => x.a - y.a);
+  const used = []; flightCol = {};
+  for (const f of fl) { const busy = new Set(used.filter(u => u.b > f.a && u.a < f.b).map(u => u.c)); let c = 0; while (busy.has(c) && c < FPAL.length - 1) c++; f.c = c; used.push(f); flightCol[f.id] = FPAL[c]; }
+  const fs = $('fSel'); if (fs) { if (!scn.flights.some(f => f.id === oneFlight)) oneFlight = scn.flights[0] ? scn.flights[0].id : ''; fs.innerHTML = scn.flights.map(f => `<option value="${esc(f.id)}" ${f.id === oneFlight ? 'selected' : ''}>${esc(f.id)} ${esc(f.std)}</option>`).join(''); }
+}
 function partyColor(p) {
   if (p.escort) return col(ESC_COL);
+  if (colorBy === 'flight') return col(flightCol[p.f] || '#888');
+  if (colorBy === 'oneflight') { if (p.f !== oneFlight) return col('#d3d7dc'); const k = p.cur ? p.cur.kind : p.route[p.stage]; return col(k === 'board' ? AREA_COL.board : AREA_COL[sim.area(p)] || '#888'); }
   if (colorBy === 'airline') { const a = sim.airline[p.al]; return col(a ? a.color : '#888'); }
   if (colorBy === 'route') { if (p.fallback || p.failed) return col(ROUTE_COL.fallback); if (!p.route.length) return col(ROUTE_COL.none); if (p.route[0] === 'kiosk') return col(ROUTE_COL.kiosk); if (p.route[0] === 'sbd') return col(ROUTE_COL.etag); return col(ROUTE_COL.manual); }
   if (colorBy === 'area') { const k = p.cur ? p.cur.kind : p.route[p.stage]; if (k === 'board') return col(AREA_COL.board); return col(AREA_COL[sim.area(p)] || '#888'); }
@@ -561,6 +581,7 @@ function pick(w) {
   for (const [type, list] of order) for (const o of list) {
     if (!onLv(type, o)) continue;
     const r = objRect(type, o), l = S.toLocal(o, w[0], w[1]), pad = type === 'kiosk' || type === 'object' ? 0.3 : 0.15;
+    if (type === 'queue' && S.isCustomQ(o)) { if (S.queueDist(o, w[0], w[1]) < 0.3) { let len = 0; for (let k = 1; k < o.path.length; k++) len += Math.hypot(o.path[k][0] - o.path[k - 1][0], o.path[k][1] - o.path[k - 1][1]); const a = len * o.w; if (a < ba) { ba = a; best = { type, id: o.id }; } } continue; }
     if (l[0] >= r.x0 - pad && l[0] <= r.x1 + pad && l[1] >= r.z0 - pad && l[1] <= r.z1 + pad) { const a = (r.x1 - r.x0) * (r.z1 - r.z0); if (a < ba) { ba = a; best = { type, id: o.id }; } }
   }
   for (const wl of scn.walls) { // freeform walls: within half a metre of a segment
@@ -593,6 +614,17 @@ canvas.addEventListener('pointerdown', ev => {
       const vi = o.points.findIndex(p => Math.hypot(p[0] - w[0], p[1] - w[1]) < 0.7);
       drag = { mode: 'wall', o, vi, start: w, orig: clone(o.points), moved: 0 }; return;
     }
+    if (hit && hit.type === 'queue' && S.isCustomQ(findObj('queue', hit.id))) {
+      const o = findObj('queue', hit.id); setSel(hit); pushUndo();
+      const wp = o.path.map(p => S.tf(o, p[0], p[1])), vi = wp.findIndex(p => Math.hypot(p[0] - w[0], p[1] - w[1]) < 0.6);
+      if (ev.detail >= 2) { // double-click: on a corner removes it, on a lane adds one
+        if (vi >= 0) { if (o.path.length > 2) o.path.splice(vi, 1); else { undoStack.pop(); return toast('A queue needs at least two points'); } }
+        else { const l = S.toLocal(o, w[0], w[1]); let bi = 1, bd = Infinity; for (let k = 1; k < o.path.length; k++) { const a = o.path[k - 1], b = o.path[k], dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz || 1; let t = ((l[0] - a[0]) * dx + (l[1] - a[1]) * dz) / l2; t = Math.max(0, Math.min(1, t)); const d = Math.hypot(l[0] - a[0] - t * dx, l[1] - a[1] - t * dz); if (d < bd) { bd = d; bi = k; } } o.path.splice(bi, 0, [+l[0].toFixed(2), +l[1].toFixed(2)]); }
+        commit('layout', { noUndo: true }); return;
+      }
+      if (vi >= 0) { drag = { mode: 'qvert', o, vi, moved: 0 }; return; }
+      drag = { mode: 'move', o, dx: w[0] - o.x, dz: w[1] - o.z, moved: 0 }; return;
+    }
     if (hit) { setSel(hit); const o = findObj(hit.type, hit.id); pushUndo(); drag = { mode: 'move', o, dx: w[0] - o.x, dz: w[1] - o.z, moved: 0 }; return; }
     drag = { mode: 'pan', x: ev.clientX, y: ev.clientY, moved: 0, click: true };
   } else drag = { mode: 'pan', x: ev.clientX, y: ev.clientY, moved: 0 };
@@ -605,6 +637,12 @@ canvas.addEventListener('pointermove', ev => {
     if (drag.vi >= 0) o.points[drag.vi] = [+sn(w[0]).toFixed(2), +sn(w[1]).toFixed(2)];
     else { const ddx = sn(w[0] - drag.start[0]), ddz = sn(w[1] - drag.start[1]); o.points = drag.orig.map(p => [+(p[0] + ddx).toFixed(2), +(p[1] + ddz).toFixed(2)]); }
     drag.moved++; liveLayout(); return;
+  }
+  if (drag.mode === 'qvert') {
+    const w = screenToWorld(ev), sn = v => snap ? Math.round(v / snap) * snap : v, o = drag.o;
+    let p = [sn(w[0]), sn(w[1])]; const nb = o.path[drag.vi - 1] || o.path[drag.vi + 1];
+    if (ev.shiftKey && nb) { const a = S.tf(o, nb[0], nb[1]), dx = p[0] - a[0], dz = p[1] - a[1], ang = Math.round(Math.atan2(dz, dx) / (Math.PI / 4)) * Math.PI / 4, l = Math.hypot(dx, dz); p = [a[0] + Math.cos(ang) * l, a[1] + Math.sin(ang) * l]; }
+    const l = S.toLocal(o, p[0], p[1]); o.path[drag.vi] = [+l[0].toFixed(2), +l[1].toFixed(2)]; drag.moved++; liveLayout(); return;
   }
   if (drag.mode === 'pan') { plan.cx -= dx / plan.zoom; plan.cz -= dy / plan.zoom; drag.x = ev.clientX; drag.y = ev.clientY; drag.moved += Math.abs(dx) + Math.abs(dy); updatePlanCam(); }
   else if (drag.mode === 'move') {
@@ -622,9 +660,16 @@ function drawRefresh(hover) {
   drawGroup.traverse(o => { if (o.geometry && o.geometry !== G.box) o.geometry.dispose(); }); drawGroup.clear(); if (!drawMode) return;
   drawGroup.position.y = elevOf(activeLv);
   const pts = drawMode.points.concat(hover ? [hover] : []);
-  if (pts.length >= 2) { const g = new THREE.BufferGeometry().setFromPoints(pts.map(p => new THREE.Vector3(p[0], 0.5, p[1]))); drawGroup.add(new THREE.Line(g, M.selLine)); }
+  if (pts.length >= 2) {
+    const lines = drawMode.kind === 'queue' ? [S.offsetLine(pts, drawMode.w / 2), S.offsetLine(pts, -drawMode.w / 2), pts] : [pts];
+    for (const L of lines) { const g = new THREE.BufferGeometry().setFromPoints(L.map(p => new THREE.Vector3(p[0], 0.5, p[1]))); drawGroup.add(new THREE.Line(g, M.selLine)); }
+  }
   for (const p of drawMode.points) { const d = new THREE.Mesh(G.box, M.selFill); d.position.set(p[0], 0.05, p[1]); d.scale.set(0.6, 0.1, 0.6); drawGroup.add(d); }
-  if (hover && drawMode.points.length) { const a = drawMode.points[drawMode.points.length - 1]; $('help').textContent = `${drawMode.kind === 'wall' ? 'Wall' : drawMode.kind === 'glass' ? 'Glass wall' : 'Window wall'}: segment ${r1(Math.hypot(hover[0] - a[0], hover[1] - a[1]))} m · click to add a corner · double-click or Enter to finish · Esc cancels`; }
+  if (hover && drawMode.points.length) {
+    const a = drawMode.points[drawMode.points.length - 1]; let tot = 0; for (let k = 1; k < pts.length; k++) tot += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
+    const what = { wall: 'Wall', glass: 'Glass wall', window: 'Window wall', queue: 'Queue lane' }[drawMode.kind];
+    $('help').textContent = `${what}: this piece ${r1(Math.hypot(hover[0] - a[0], hover[1] - a[1]))} m, total ${r1(tot)} m · click to add a corner · double-click or Enter to finish · Backspace removes the last corner · Esc cancels`;
+  }
 }
 function snapPt(w, prev, shift) {
   const sn = v => snap ? Math.round(v / snap) * snap : v; let p = [sn(w[0]), sn(w[1])];
@@ -633,8 +678,8 @@ function snapPt(w, prev, shift) {
 }
 function startDraw(kind) {
   if (view !== 'plan') { setView('plan'); fitPlan(); }
-  drawMode = { kind, points: [] }; setSel(null);
-  const h = $('help'); h.style.display = 'block'; h.textContent = 'Click to place the first corner · Shift keeps 45° angles · Esc cancels';
+  drawMode = { kind, points: [], w: kind === 'queue' ? ((QTEMPLATES[$('qTpl').value] || {}).w || 1.2) : 0 }; setSel(null);
+  const h = $('help'); h.style.display = 'block'; h.textContent = kind === 'queue' ? 'Click where people join the queue, then click each corner along the lane, ending at the counters · Shift keeps 45° angles · Esc cancels' : 'Click to place the first corner · Shift keeps 45° angles · Esc cancels';
 }
 function drawClick(w, dbl) {
   const p = snapPt(w, drawMode.points[drawMode.points.length - 1], drawMode.shift);
@@ -645,7 +690,17 @@ function drawClick(w, dbl) {
 }
 function finishDraw() {
   if (!drawMode) return; const d = drawMode; drawMode = null; drawRefresh(); $('help').style.display = 'none';
-  if (d.points.length < 2) return toast('A wall needs at least two corners');
+  if (d.points.length < 2) return toast(d.kind === 'queue' ? 'A queue needs a start and an end' : 'A wall needs at least two corners');
+  if (d.kind === 'queue') {
+    pushUndo(); let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (const p of d.points) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); }
+    const cx = +((x0 + x1) / 2).toFixed(2), cz = +((z0 + z1) / 2).toFixed(2);
+    const q = { id: newId('Q', scn.queues), name: 'Queue ' + (scn.queues.length + 1), kind: 'manual', level: activeLv, x: cx, z: cz, rot: 0, L: +(x1 - x0).toFixed(2) || 1, lanes: 1, w: d.w, flip: false, airlines: ['*'], targets: [], capOverride: 0, path: d.points.map(p => [+(p[0] - cx).toFixed(2), +(p[1] - cz).toFixed(2)]) };
+    // feed the counters or kiosks nearest to where the queue ends
+    const end = d.points[d.points.length - 1], near = scn.counters.filter(c => lvOfO(c) === activeLv && c.mode !== 'closed').map(c => [c, Math.hypot(c.x - end[0], c.z - end[1])]).sort((a, b) => a[1] - b[1]);
+    if (near.length && near[0][1] < 12) { q.kind = near[0][0].mode === 'sbd' ? 'sbd' : 'manual'; q.targets = near.filter(n => n[1] < near[0][1] + 6 && (n[0].mode === 'sbd') === (q.kind === 'sbd')).slice(0, 4).map(n => n[0].id); }
+    scn.queues.push(q); sel = { type: 'queue', id: q.id }; commit('layout', { noUndo: true });
+    return toast(q.targets.length ? `Queue drawn, feeding ${q.targets.length} counter${q.targets.length > 1 ? 's' : ''} · drag corners to adjust, double-click a lane to add a corner` : 'Queue drawn · choose what it feeds in the card on the left');
+  }
   pushUndo(); const w = { id: newId('W', scn.walls), kind: d.kind, level: activeLv, points: d.points, thickness: d.kind === 'wall' ? 0.25 : 0.15 };
   scn.walls.push(w); sel = { type: 'wall', id: w.id }; commit('layout', { noUndo: true }); toast('Wall added · drag a corner to reshape it, or the wall to move it');
 }
@@ -653,7 +708,7 @@ function cancelDraw() { drawMode = null; drawRefresh(); $('help').style.display 
 canvas.addEventListener('mousemove', ev => { if (drawMode) { drawMode.shift = ev.shiftKey; drawRefresh(snapPt(screenToWorld(ev), drawMode.points[drawMode.points.length - 1], ev.shiftKey)); } });
 canvas.addEventListener('pointerup', ev => {
   if (!drag) return;
-  if (drag.mode === 'move' || drag.mode === 'wall') { if (drag.moved) commit('layout', { noUndo: true }); else undoStack.pop(); }
+  if (drag.mode === 'move' || drag.mode === 'wall' || drag.mode === 'qvert') { if (drag.moved) commit('layout', { noUndo: true }); else undoStack.pop(); }
   else if (drag.mode === 'pan' && drag.click && drag.moved < 4) setSel(null);
   else if (drag.mode === 'orbit' && drag.moved < 4) setSel(pick(drag.w));
   drag = null;
@@ -745,7 +800,8 @@ $('lvSel').onchange = e => { activeLv = e.target.value; if (sel) { const o = fin
 $('vPlan').onclick = () => { setView('plan'); fitPlan(); };
 $('vOrbit').onclick = () => setView('orbit');
 $('vWalk').onclick = () => setView('walk');
-$('colorBy').onchange = e => { colorBy = e.target.value; legend(); };
+$('colorBy').onchange = e => { colorBy = e.target.value; $('fSel').hidden = colorBy !== 'oneflight'; lastLegend = ''; legend(); };
+$('fSel').onchange = e => { oneFlight = e.target.value; legend(); };
 $('quality').value = quality;
 $('quality').onchange = e => setQuality(e.target.value);
 function setQuality(q) { quality = q; try { localStorage.setItem('checkin-sim-quality', q); } catch (e) { } applyQuality(); buildStatic(); }
@@ -754,6 +810,8 @@ $('heat').onchange = e => { heatMode = e.target.value; buildHeatPlane(); };
 function legend() {
   let items = [];
   if (colorBy === 'airline') items = scn.airlines.map(a => [a.color, a.name]);
+  else if (colorBy === 'flight') { items = flightLegend(); if (!items.length) items = [['#888', 'Flights appear here while their passengers are in the terminal']]; }
+  else if (colorBy === 'oneflight') items = [[AREA_COL.landside, oneFlight + ' landside'], [AREA_COL.checks, 'at checks'], [AREA_COL.airside, 'airside'], [AREA_COL.venue, 'shops, lounge'], [AREA_COL.board, 'boarding'], ['#d3d7dc', 'Other flights']];
   else if (colorBy === 'route') items = [[ROUTE_COL.manual, 'Manual check-in'], [ROUTE_COL.kiosk, 'Bag tag kiosk → SBD'], [ROUTE_COL.etag, 'E-tag → SBD'], [ROUTE_COL.none, 'Hand luggage only'], [ROUTE_COL.fallback, 'Sent to manual']];
   else if (colorBy === 'area') items = [[AREA_COL.landside, 'Landside'], [AREA_COL.checks, 'APV, security, passport'], [AREA_COL.airside, 'Waiting airside'], [AREA_COL.venue, 'Shops, food, toilets, lounge'], [AREA_COL.board, 'Boarding']];
   else if (colorBy === 'comfort') items = [['#18794e', 'Comfortable'], ['#f2a600', 'Close'], ['#d32f2f', `Inside ${scn.params.bubble} m bubble`]];
@@ -762,8 +820,14 @@ function legend() {
   $('legend').innerHTML = items.map(i => `<span><i style="background:${esc(i[0])}"></i>${esc(i[1])}</span>`).join('');
 }
 
+function flightLegend() {
+  if (!sim) return []; const n = {}; for (const p of sim.active) if (!p.escort) n[p.f] = (n[p.f] || 0) + p.size;
+  return scn.flights.filter(f => n[f.id]).map(f => [flightCol[f.id] || '#888', `${f.id} ${f.std} · ${n[f.id]}`]);
+}
+let lastLegend = '';
 function hud() {
   if (!sim) return;
+  if (colorBy === 'flight') { const k = flightLegend().map(i => i[1]).join('|'); if (k !== lastLegend) { lastLegend = k; legend(); } }
   let land = 0, chk = 0, air = 0, ven = 0, spill = 0, maxW = 0, escN = 0;
   for (const p of sim.active) {
     if (p.escort) { escN += p.size; continue; }
@@ -780,7 +844,7 @@ function hud() {
 // ---------------------------------------------------------------- commit changes
 function commit(kind, opt) {
   opt = opt || {};
-  ana = S.analyze(scn); saveLocal();
+  ana = S.analyze(scn); saveLocal(); computeFlightColors();
   const t = sim ? sim.t : 0;
   buildStatic();
   resetSim(t);
@@ -832,7 +896,7 @@ function renderLayout() {
   <div class="row" style="margin-top:6px"><select class="sel" id="vTpl" style="height:32px;flex:1">${Object.entries(S.VENUE_TYPES).map(([k, t]) => `<option value="${k}">${esc(t.name)}</option>`).join('')}</select><button class="btn sm" data-add="venue">Add venue</button></div>
   <div class="row" style="margin-top:6px"><select class="sel" id="cTpl" style="height:32px;flex:1"><option value="escalator:up">Escalator, up</option><option value="escalator:down">Escalator, down</option><option value="stairs">Stairs</option><option value="lift">Lift</option></select><button class="btn sm" data-add="connector">Add link between floors</button></div>
   <div class="row" style="margin-top:6px"><select class="sel" id="oTpl" style="height:32px;flex:1">${Object.entries(S.OBJ_TYPES).map(([k, t]) => `<option value="${k}">${esc(t.name)} ${t.w} × ${t.d} m</option>`).join('')}</select><button class="btn sm" data-add="object">Add object</button></div>
-  <div class="row" style="margin-top:6px"><select class="sel" id="qTpl" style="height:32px;flex:1">${Object.entries(QTEMPLATES).map(([k, t]) => `<option value="${k}">${esc(t.name)}</option>`).join('')}</select><button class="btn sm" data-add="queue">Add queue</button></div>
+  <div class="row" style="margin-top:6px"><select class="sel" id="qTpl" style="height:32px;flex:1">${Object.entries(QTEMPLATES).map(([k, t]) => `<option value="${k}">${esc(t.name)}</option>`).join('')}</select><button class="btn sm" data-add="queue">Add queue</button><button class="btn sm" id="bDrawQ">Draw queue</button></div>
   <p class="note">Click to select · drag to move · <b>R</b> rotates 15° · arrows nudge · <b>Delete</b> removes · <b>Ctrl+D</b> duplicates · <b>Ctrl+Z</b> undoes.</p>
   <div id="selCard"></div>
   <h3>Spatial check</h3><div id="warnList"></div>
@@ -897,11 +961,12 @@ function renderSelCard() {
     const units = o.kind === 'kiosk' ? scn.kiosks : (o.kind === 'manual' || o.kind === 'sbd') ? scn.counters.filter(c => c.mode === o.kind || o.targets.includes(c.id)) : scn.stations.filter(x => (x.kind === 'gate' ? 'board' : x.kind) === o.kind || o.targets.includes(x.id));
     body = `<h3 style="margin-top:0">Queue ${esc(o.name)}</h3><div class="grid2">${fld('Name', 'name', o.name, 'str')}
       <label class="fld">Feeds<select data-p="kind" data-t="str">${S.QUEUE_KINDS.map(k => `<option value="${k}">${esc(S.KIND_NAMES[k])}</option>`).join('')}</select></label>
-      ${fld('Lanes', 'lanes', o.lanes, 'int', 'min="1" max="20"')}${fld('Lane length (m)', 'L', o.L, 'num', 'step="0.5"')}
+      ${S.isCustomQ(o) ? '' : fld('Lanes', 'lanes', o.lanes, 'int', 'min="1" max="20"') + fld('Lane length (m)', 'L', o.L, 'num', 'step="0.5"')}
       ${fld('Lane width (m)', 'w', o.w, 'num', 'step="0.1"')}${fld('Capacity override (pax, 0 = auto)', 'capOverride', o.capOverride || 0, 'int')}
-      <label class="fld">Entry side<select data-p="flip" data-t="bool"><option value="false">Left (normal)</option><option value="true">Right (mirrored)</option></select></label></div>
+      ${S.isCustomQ(o) ? '' : '<label class="fld">Entry side<select data-p="flip" data-t="bool"><option value="false">Left (normal)</option><option value="true">Right (mirrored)</option></select></label>'}</div>
+    ${S.isCustomQ(o) ? `<p class="note">Drawn queue with ${o.path.length} points. Drag a point to move it (Shift keeps 45°), double-click a lane to add a point, double-click a point to remove it. The large point is where people join.</p>` : ''}
     <div class="card" style="margin:10px 0 0;padding:9px 11px;font-size:12.5px">
-      <b>${o.capOverride || cap.pax} passengers</b> fit ${o.capOverride ? '(set by hand)' : '(from geometry)'} · walk path ${r1(cap.pathLen)} m · ${cap.perRow === 2 ? 'pairs side by side' : 'single file'} · footprint ${r1(o.L)} × ${r1(o.lanes * o.w)} m${rq ? ` · now <b>${rq.paxNow || 0}</b> in lanes, ${rq.overNow || 0} spilling` : ''}
+      <b>${o.capOverride || cap.pax} passengers</b> fit ${o.capOverride ? '(set by hand)' : '(from geometry)'} · walk path ${r1(cap.pathLen)} m · ${cap.perRow === 2 ? 'pairs side by side' : 'single file'} · footprint ${(() => { const r = S.queueRect(o); return r1(r.x1 - r.x0) + ' × ' + r1(r.z1 - r.z0); })()} m${rq ? ` · now <b>${rq.paxNow || 0}</b> in lanes, ${rq.overNow || 0} spilling` : ''}
     </div>
     <h3>${o.kind === 'kiosk' ? 'Kiosks' : o.kind === 'manual' || o.kind === 'sbd' ? 'Counters' : 'Units'} it feeds</h3>
     <div class="chips" data-chips="targets">${units.map(u => `<span class="chip ${o.targets.includes(u.id) ? 'on' : ''}" data-v="${esc(u.id)}">${esc(u.name || u.id)}</span>`).join('') || '<span class="note">None of that type in the hall yet.</span>'}</div>
@@ -955,10 +1020,12 @@ function renderSelCard() {
   } else {
     body = `<h3 style="margin-top:0">${sel.type === 'entrance' ? 'Entrance' : 'Exit to gates'}</h3><div class="grid2">${fld('Name', 'name', o.name, 'str')}${fld('Width (m)', 'width', o.width, 'num', 'step="0.5"')}</div>`;
   }
-  el.innerHTML = `<div class="card">${body}${sel.type === 'wall' ? '' : pos}${acts}${sel.type === 'queue' ? '<div class="row" style="margin-top:6px"><button class="btn sm" data-act="flip">Mirror entry</button><button class="btn sm" data-act="split">Split into individual queues</button></div>' : ''}</div>`;
+  el.innerHTML = `<div class="card">${body}${sel.type === 'wall' ? '' : pos}${acts}${sel.type === 'queue' ? (S.isCustomQ(o) ? '<div class="row" style="margin-top:6px"><button class="btn sm" data-act="reverse">Reverse direction</button><button class="btn sm" data-act="unshape">Back to standard serpentine</button></div>' : '<div class="row" style="margin-top:6px"><button class="btn sm" data-act="shape">Edit shape freely</button><button class="btn sm" data-act="flip">Mirror entry</button><button class="btn sm" data-act="split">Split into individual queues</button></div>') : ''}</div>`;
   el.querySelectorAll('select[data-p]').forEach(s => { s.value = s.dataset.p === 'active' ? String(o.active !== false) : s.dataset.p === 'level' ? lvOfO(o) : String(o[s.dataset.p]); });
 }
-function convert(v, t) { if (t === 'num') return parseFloat(v) || 0; if (t === 'int') return parseInt(v, 10) || 0; if (t === 'pct') return (parseFloat(v) || 0) / 100; if (t === 'bool') return v === true || v === 'true'; return String(v); }
+function convert(v, t) {
+  if (t === 'intb') return v === '' ? '' : (parseInt(v, 10) || 0); if (t === 'numb') return v === '' ? null : (parseFloat(v) || 0); if (t === 'pctb') return v === '' ? null : (parseFloat(v) || 0) / 100;
+  if (t === 'num') return parseFloat(v) || 0; if (t === 'int') return parseInt(v, 10) || 0; if (t === 'pct') return (parseFloat(v) || 0) / 100; if (t === 'bool') return v === true || v === 'true'; return String(v); }
 
 $('p-layout').addEventListener('change', ev => {
   const t = ev.target;
@@ -997,10 +1064,14 @@ $('p-layout').addEventListener('click', ev => {
     if (act === 'dup') duplicateSel(); if (act === 'del') deleteSel();
     if (act === 'flip') { pushUndo(); o.flip = !o.flip; commit('layout', { noUndo: true }); }
     if (act === 'split') splitQueue(o);
+    if (act === 'shape') { pushUndo(); o.path = S.queueToPath(o); commit('layout', { noUndo: true }); toast('Drag the points to reshape the queue · double-click a lane to add a point'); }
+    if (act === 'unshape') { pushUndo(); const r = S.queueRect(o), c = S.tf(o, (r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2); delete o.path; o.x = +c[0].toFixed(2); o.z = +c[1].toFixed(2); o.L = Math.max(2, +(r.x1 - r.x0).toFixed(1)); o.lanes = Math.max(1, Math.round((r.z1 - r.z0) / o.w)); commit('layout', { noUndo: true }); }
+    if (act === 'reverse') { pushUndo(); o.path.reverse(); commit('layout', { noUndo: true }); }
     return;
   }
   if (t.id === 'bUnd') pickFile('.json,application/json', importUnderlay, 'text');
   if (t.id === 'bDraw') startDraw($('wTpl').value);
+  if (t.id === 'bDrawQ') startDraw('queue');
   if (t.id === 'addLv') { pushUndo(); const top = scn.levels[scn.levels.length - 1]; let n = scn.levels.length; while (scn.levels.some(l => l.id === 'L' + n)) n++; scn.levels.push({ id: 'L' + n, name: 'Floor ' + n, elev: (+top.elev || 0) + 6 }); activeLv = 'L' + n; commit('layout', { noUndo: true }); toast('Floor added · it is now the floor you edit'); }
   if (t.dataset.dellv != null) {
     const L = scn.levels[+t.dataset.dellv]; const used = ['counters', 'kiosks', 'stations', 'queues', 'zones', 'objects', 'venues', 'entrances', 'exits'].some(k => scn[k].some(o => lvOfO(o) === L.id)) || scn.connectors.some(c => c.from === L.id || c.to === L.id);
@@ -1054,7 +1125,7 @@ function addObject(kind) {
   if (type === 'queue') toast('Queue added · pick the counters it feeds in the panel');
 }
 function splitQueue(q) {
-  const n = q.targets.length; if (n < 2) return toast('A queue needs at least two counters to split');
+  if (S.isCustomQ(q)) return toast('Draw separate queues instead'); const n = q.targets.length; if (n < 2) return toast('A queue needs at least two counters to split');
   pushUndo(); const i0 = scn.queues.indexOf(q); scn.queues.splice(i0, 1);
   const Li = Math.max(2, q.L / n - 0.6), made = [];
   // order targets left-to-right in the queue's frame
@@ -1092,13 +1163,18 @@ function renderFlights(withChart) {
       ${ap('groups', 'Groups / zones', a.groups, 'int')}${ap('priorityShare', 'Priority %', Math.round(a.priorityShare * 100), 'pct')}${ap('callInterval', 'Call gap (min)', a.callInterval, 'num', '0.5')}
       ${ap('boardStart', 'Boarding from (min)', a.boardStart, 'num')}${ap('boardClose', 'Gate closes (min)', a.boardClose, 'num')}
       <label class="fld">Early at gate<select data-k="airlines.${i}.strict" data-t="bool"><option value="false" ${!a.strict ? 'selected' : ''}>Boarded anyway</option><option value="true" ${a.strict ? 'selected' : ''}>Sent back</option></select></label>
-      ${ap('ignoreShare', 'Ignore call %', Math.round(a.ignoreShare * 100), 'pct')}${ap('loungeShare', 'Lounge access %', Math.round((a.loungeShare || 0) * 100), 'pct')}</div></div>`; }).join('')}
-  <p class="note">SBD % = passengers with bags who use self bag drop, when the airline has it. E-tag % = of those, who skip the bag tag kiosk. No bags % = already checked in online; of those, BP at counter % still queue at a counter for a printed boarding pass. Ignore their call % = passengers who go to the gate early; a strict airline sends them back to wait.</p>
+      ${ap('ignoreShare', 'Ignore call %', Math.round(a.ignoreShare * 100), 'pct')}${ap('loungeShare', 'Lounge access %', Math.round((a.loungeShare || 0) * 100), 'pct')}</div>
+    <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:6px;align-items:end">
+      ${ap('loadFactor', 'Load factor %', Math.round((a.loadFactor != null ? a.loadFactor : 0.8) * 100), 'pct')}
+      ${[['ciOpen', 'Check-in opens (min)'], ['ciClose', 'Check-in closes (min)'], ['showMean', 'Arrive before dep. (min)'], ['showSd', 'Arrival spread (± min)']].map(([k, l]) => `<label class="fld">${l}<input type="number" data-k="airlines.${i}.${k}" data-t="numb" value="${a[k] == null ? '' : a[k]}" placeholder="${P[k]}"></label>`).join('')}</div></div>`; }).join('')}
+  <p class="note">Every flight of an airline uses its settings unless the flight overrides them (⚙ in the departures table). Load factor turns seats into passengers when a flight has no pax figure. Check-in and arrival times left blank use the scenario values above. SBD % = passengers with bags who use self bag drop, when the airline has it. E-tag % = of those, who skip the bag tag kiosk. No bags % = already checked in online; of those, BP at counter % still queue at a counter for a printed boarding pass. Ignore their call % = passengers who go to the gate early; a strict airline sends them back to wait.</p>
   <div class="row" style="margin-top:6px"><button class="btn sm" id="addA">Add airline</button></div>
-  <h3>Departures (${scn.flights.length} flights, ${scn.flights.reduce((s, f) => s + (+f.pax || 0), 0)} pax)</h3>
+  <h3>Departures (${scn.flights.length} flights, ${scn.flights.reduce((s, f) => s + S.flightPax(scn, f), 0)} pax)</h3>
+  <datalist id="acList">${Object.entries(S.AC_TYPES).map(([k, a]) => `<option value="${k}">${esc(a.name)} · ${a.seats} seats</option>`).join('')}</datalist>
+  ${(() => { const i = scn.flights.findIndex(f => f.id === openFlight); return i >= 0 ? flightPanel(scn.flights[i], i) : ''; })()}
   <div class="row" style="margin-bottom:8px"><button class="btn sm" id="addF">Add departure</button><button class="btn sm" id="sortF">Sort by time</button><button class="btn sm" id="impF">Import CSV…</button><button class="btn sm" id="expF">Export CSV</button></div>
-  <div class="scroll"><table><thead><tr><th>Flight</th><th>Airline</th><th>Departs</th><th class="n">Pax</th><th>Gate</th><th title="Schengen">Sch.</th><th></th></tr></thead><tbody>
-  ${scn.flights.map((f, i) => { const auto = sim && sim.gateOf[f.id] ? (findObj('station', sim.gateOf[f.id]) || {}).name : ''; return `<tr><td><input data-k="flights.${i}.id" data-t="str" value="${esc(f.id)}"></td><td><select data-k="flights.${i}.airline" data-t="str">${aOpts(f.airline)}</select></td><td><input type="time" data-k="flights.${i}.std" data-t="str" value="${esc(f.std)}"></td><td style="width:62px"><input type="number" data-k="flights.${i}.pax" data-t="int" value="${f.pax}"></td><td style="width:78px"><select data-k="flights.${i}.gate" data-t="str"><option value="">auto${auto ? ' · ' + esc(auto) : ''}</option>${gates.map(g => `<option value="${esc(g.id)}" ${f.gate === g.id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></td><td><input type="checkbox" data-k="flights.${i}.schengen" data-t="chk" ${f.schengen !== false ? 'checked' : ''} style="width:18px"></td><td><button class="del" data-delF="${i}" title="Remove flight">×</button></td></tr>`; }).join('')}
+  <div class="scroll"><table style="min-width:470px"><thead><tr><th>Flight</th><th>Airline</th><th>Departs</th><th>Aircraft</th><th class="n" title="Blank = seats × load factor">Pax</th><th>Gate</th><th title="Schengen">Sch.</th><th></th><th></th></tr></thead><tbody>
+  ${scn.flights.map((f, i) => { const auto = sim && sim.gateOf[f.id] ? (findObj('station', sim.gateOf[f.id]) || {}).name : ''; const nOv = Object.keys(f.over || {}).filter(k => f.over[k] != null && f.over[k] !== '').length; const fpx = S.flightPax(scn, Object.assign({}, f, { pax: '' })); return `<tr${colorBy === 'flight' ? ` style="box-shadow:inset 3px 0 ${flightCol[f.id] || 'transparent'}"` : ''}><td><input data-k="flights.${i}.id" data-t="str" value="${esc(f.id)}"></td><td><select data-k="flights.${i}.airline" data-t="str">${aOpts(f.airline)}</select></td><td><input type="time" data-k="flights.${i}.std" data-t="str" value="${esc(f.std)}"></td><td style="width:62px"><input list="acList" data-k="flights.${i}.acType" data-t="str" value="${esc(f.acType || '')}" placeholder="type"></td><td style="width:58px"><input type="number" data-k="flights.${i}.pax" data-t="intb" value="${f.pax === '' || f.pax == null ? '' : f.pax}" placeholder="${fpx || ''}" title="${fpx ? 'Blank = ' + fpx + ' (seats × load factor)' : 'Set an aircraft type or seats to work it out'}"></td><td style="width:78px"><select data-k="flights.${i}.gate" data-t="str"><option value="">auto${auto ? ' · ' + esc(auto) : ''}</option>${gates.map(g => `<option value="${esc(g.id)}" ${f.gate === g.id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></td><td><input type="checkbox" data-k="flights.${i}.schengen" data-t="chk" ${f.schengen !== false ? 'checked' : ''} style="width:18px"></td><td><button class="del" data-ovf="${esc(f.id)}" title="Flight settings${nOv ? ' (' + nOv + ' overridden)' : ''}" style="${nOv ? 'color:var(--acc);font-weight:700' : ''}">⚙${nOv || ''}</button></td><td><button class="del" data-delF="${i}" title="Remove flight">×</button></td></tr>`; }).join('')}
   </tbody></table></div>
   <h3>Arrivals (${scn.arrivals.length} flights)</h3>
   <p class="note" style="margin-top:0">Kept with the scenario for the arrivals and baggage claim stage; they don't move people in the departures simulation yet.</p>
@@ -1107,6 +1183,31 @@ function renderFlights(withChart) {
   ${scn.arrivals.map((f, i) => `<tr><td><input data-k="arrivals.${i}.id" data-t="str" value="${esc(f.id)}"></td><td><select data-k="arrivals.${i}.airline" data-t="str">${aOpts(f.airline)}</select></td><td><input type="time" data-k="arrivals.${i}.sta" data-t="str" value="${esc(f.sta)}"></td><td style="width:62px"><input type="number" data-k="arrivals.${i}.pax" data-t="int" value="${f.pax}"></td><td style="width:70px"><input data-k="arrivals.${i}.from" data-t="str" value="${esc(f.from || '')}"></td><td><input type="checkbox" data-k="arrivals.${i}.schengen" data-t="chk" ${f.schengen !== false ? 'checked' : ''} style="width:18px"></td><td><button class="del" data-delR="${i}" title="Remove arrival">×</button></td></tr>`).join('')}
   </tbody></table></div>`;
   drawArrivals();
+}
+// per-flight settings: blank = inherited from the airline (shown greyed as placeholder)
+let openFlight = '';
+const FLIGHT_FIELDS = [
+  ['Passengers', [['seats', 'Seats', 'intb'], ['loadFactor', 'Load factor %', 'pct'], ['to', 'Destination', 'str']]],
+  ['Arrival at the terminal and check-in', [['showMean', 'Arrive before dep. (min)', 'num'], ['showSd', 'Spread (± min)', 'num'], ['ciOpen', 'Check-in opens (min)', 'num'], ['ciClose', 'Check-in closes (min)', 'num']]],
+  ['Bags and documents', [['sbd', 'Self bag drop', 'yn'], ['sbdShare', 'SBD %', 'pct'], ['etagShare', 'E-tag %', 'pct'], ['bagless', 'No bags %', 'pct'], ['bagsPerPax', 'Bags/pax', 'num'], ['bpShare', 'BP at counter %', 'pct'], ['euShare', 'EU passport %', 'pct'], ['loungeShare', 'Lounge %', 'pct']]],
+  ['Boarding', [['boardModel', 'Model', 'model'], ['groups', 'Groups / zones', 'int'], ['priorityShare', 'Priority %', 'pct'], ['callInterval', 'Call gap (min)', 'num'], ['boardStart', 'Boarding from (min)', 'num'], ['boardClose', 'Gate closes (min)', 'num'], ['strict', 'Early at gate', 'strict'], ['ignoreShare', 'Ignore call %', 'pct']]]
+];
+function flightPanel(f, i) {
+  const base = S.flightParams(scn, Object.assign({}, f, { over: {} })), ov = f.over || {}, ac = S.acInfo(f.acType);
+  const show = (v, t) => v == null || v === '' ? '' : t === 'pct' ? Math.round(v * 100) : v;
+  const sel = (k, opts) => `<select data-ov="${i}.${k}" data-t="${k === 'boardModel' ? 'str' : 'bool'}"><option value="">${esc(opts.find(o => String(o[0]) === String(base[k]))?.[1] || '')} ·airline</option>${opts.map(([v, l]) => `<option value="${v}" ${ov[k] !== undefined && ov[k] !== null && String(ov[k]) === String(v) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  const inp = ([k, l, t]) => {
+    if (k === 'seats') return `<label class="fld">${l}<input type="number" data-k="flights.${i}.seats" data-t="intb" value="${f.seats == null ? '' : f.seats}" placeholder="${ac ? ac.seats + ' (' + esc(ac.name) + ')' : 'from type'}"></label>`;
+    if (k === 'to') return `<label class="fld">${l}<input data-k="flights.${i}.to" data-t="str" value="${esc(f.to || '')}" placeholder="airport"></label>`;
+    if (t === 'yn') return `<label class="fld">${l}${sel(k, [['true', 'Yes'], ['false', 'No']])}</label>`;
+    if (t === 'strict') return `<label class="fld">${l}${sel(k, [['false', 'Boarded anyway'], ['true', 'Sent back']])}</label>`;
+    if (t === 'model') return `<label class="fld">${l}${sel(k, [['free', 'Free for all'], ['groups', 'Groups'], ['zones', 'Back to front']])}</label>`;
+    return `<label class="fld">${l}<input type="number" step="any" data-ov="${i}.${k}" data-t="${t}" value="${show(ov[k], t)}" placeholder="${show(base[k], t)}"${ov[k] != null && ov[k] !== '' ? ' style="border-color:var(--acc)"' : ''}></label>`;
+  };
+  return `<div class="card" id="ovCard" style="padding:9px 10px;margin:0 0 8px;border-color:var(--acc)">
+    <b>Flight ${esc(f.id)} · ${esc(f.std)}</b><p class="note" style="margin:2px 0 0">Grey values come from airline ${esc(f.airline)}. Type a value to change it for this flight only; clear it to go back to the airline's.</p>
+    ${FLIGHT_FIELDS.map(([h, fs]) => `<div class="note" style="margin:8px 0 2px;font-weight:600">${h}</div><div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;align-items:end">${fs.map(inp).join('')}</div>`).join('')}
+    <div class="row" style="margin-top:8px"><button class="btn sm" data-ovclear="${i}">Clear overrides</button><button class="btn sm" data-ovf="${esc(f.id)}">Close</button></div></div>`;
 }
 function drawArrivals() {
   const fig = $('arrFig'); if (!fig || !sim) return;
@@ -1126,19 +1227,23 @@ function drawArrivals() {
   svg.onmouseleave = () => { tip.style.display = 'none'; };
 }
 $('p-flights').addEventListener('change', ev => {
-  const t = ev.target; if (!t.dataset.k) return; pushUndo();
+  const t = ev.target;
+  if (t.dataset.ov) { const [i, k] = t.dataset.ov.split('.'), f = scn.flights[+i]; pushUndo(); f.over = f.over || {}; if (t.value === '') delete f.over[k]; else f.over[k] = convert(t.value, t.dataset.t); commit('data', { noUndo: true }); return; }
+  if (!t.dataset.k) return; pushUndo();
   if (/^airlines\.\d+\.code$/.test(t.dataset.k)) { const i = +t.dataset.k.split('.')[1], old = scn.airlines[i].code, nw = t.value.trim().toUpperCase() || old; renameAirline(old, nw); }
   else setPath(scn, t.dataset.k, t.dataset.t === 'chk' ? t.checked : convert(t.value, t.dataset.t));
   commit('data', { noUndo: true });
 });
 $('p-flights').addEventListener('click', ev => {
   const t = ev.target.closest('button'); if (!t) return;
+  if (t.dataset.ovf != null) { openFlight = openFlight === t.dataset.ovf ? '' : t.dataset.ovf; renderFlights(false); const c = $('ovCard'); if (c) c.scrollIntoView({ block: 'nearest' }); return; }
+  if (t.dataset.ovclear != null) { pushUndo(); scn.flights[+t.dataset.ovclear].over = {}; commit('data', { noUndo: true }); return; }
   if (t.dataset.dela != null) { if (scn.airlines.length <= 1) return toast('Keep at least one airline'); pushUndo(); const code = scn.airlines[+t.dataset.dela].code; scn.airlines.splice(+t.dataset.dela, 1); scn.flights = scn.flights.filter(f => f.airline !== code); commit('data', { noUndo: true }); }
   else if (t.dataset.delf != null) { pushUndo(); scn.flights.splice(+t.dataset.delf, 1); commit('data', { noUndo: true }); }
   else if (t.dataset.delr != null) { pushUndo(); scn.arrivals.splice(+t.dataset.delr, 1); commit('data', { noUndo: true }); }
   else if (t.id === 'addR') { pushUndo(); const last = scn.arrivals[scn.arrivals.length - 1]; scn.arrivals.push({ id: 'ARR' + (scn.arrivals.length + 1), airline: scn.airlines[0].code, sta: last ? last.sta : '10:00', pax: 150, from: '', schengen: true }); commit('data', { noUndo: true }); }
   else if (t.id === 'addA') { pushUndo(); let code = 'E'; while (scn.airlines.some(a => a.code === code)) code = String.fromCharCode(code.charCodeAt(0) + 1); scn.airlines.push(Object.assign({}, S.AIRLINE_DEFAULTS, { code, name: 'Airline ' + code, color: PAL[scn.airlines.length % PAL.length] })); commit('data', { noUndo: true }); }
-  else if (t.id === 'addF') { pushUndo(); const last = scn.flights[scn.flights.length - 1]; scn.flights.push({ id: 'NEW' + (scn.flights.length + 1), airline: scn.airlines[0].code, std: last ? last.std : '10:00', pax: 150, gate: '', schengen: true }); commit('data', { noUndo: true }); }
+  else if (t.id === 'addF') { pushUndo(); const last = scn.flights[scn.flights.length - 1]; scn.flights.push({ id: 'NEW' + (scn.flights.length + 1), airline: last ? last.airline : scn.airlines[0].code, std: last ? last.std : '10:00', acType: last ? last.acType || 'A320' : 'A320', pax: '', gate: '', schengen: true, over: {} }); commit('data', { noUndo: true }); }
   else if (t.id === 'sortF') { pushUndo(); scn.flights.sort((a, b) => S.hm(a.std) - S.hm(b.std)); commit('data', { noUndo: true }); }
   else if (t.id === 'impF') pickFile('.csv,text/csv', importCsv, 'text');
   else if (t.id === 'expF') exportCsv();
@@ -1293,7 +1398,7 @@ function runDayFast() {
 // ---------------------------------------------------------------- optimizer
 const opt = { knobs: null, weights: { staff: 10, wait: 30, spill: 0.5, comfort: 5, late: 20 }, results: [], running: false };
 function defaultKnobs() {
-  return scn.queues.map(q => ({ qid: q.id, openOn: q.kind === 'manual', openMin: 1, openMax: q.targets.length, lanesOn: false, lanes: [Math.max(1, q.lanes - 1), q.lanes, q.lanes + 1].join(', ') }));
+  return scn.queues.map(q => ({ qid: q.id, openOn: q.kind === 'manual', openMin: 1, openMax: q.targets.length, lanesOn: false, custom: S.isCustomQ(q), lanes: [Math.max(1, q.lanes - 1), q.lanes, q.lanes + 1].join(', ') }));
 }
 function renderOpt() {
   if (!opt.knobs || opt.knobs.length !== scn.queues.length || opt.knobs.some((k, i) => k.qid !== scn.queues[i].id)) opt.knobs = defaultKnobs();
@@ -1303,7 +1408,7 @@ function renderOpt() {
   ${scn.queues.map((q, i) => { const k = opt.knobs[i]; return `<div class="card" style="padding:10px">
     <b>${esc(q.name || q.id)}</b> <span class="note">· ${q.targets.length} ${q.kind === 'kiosk' ? 'kiosks' : 'counters'}</span>
     <label class="row" style="margin-top:6px;font-size:13px"><input type="checkbox" data-o="${i}.openOn" ${k.openOn ? 'checked' : ''}> Open units from <input type="number" data-o="${i}.openMin" value="${k.openMin}" style="width:52px;height:28px"> to <input type="number" data-o="${i}.openMax" value="${k.openMax}" style="width:52px;height:28px"></label>
-    <label class="row" style="margin-top:6px;font-size:13px"><input type="checkbox" data-o="${i}.lanesOn" ${k.lanesOn ? 'checked' : ''}> Lanes: <input data-o="${i}.lanes" value="${esc(k.lanes)}" style="width:110px;height:28px"></label></div>`; }).join('')}
+    ${S.isCustomQ(q) ? '<p class="note" style="margin:6px 0 0">Drawn queue: lane count is set by its shape.</p>' : `<label class="row" style="margin-top:6px;font-size:13px"><input type="checkbox" data-o="${i}.lanesOn" ${k.lanesOn ? 'checked' : ''}> Lanes: <input data-o="${i}.lanes" value="${esc(k.lanes)}" style="width:110px;height:28px"></label>`}</div>`; }).join('')}
   <h3>Scoring (lower is better)</h3>
   <div class="grid2">
     <label class="fld">Cost per staffed counter-hour<input type="number" data-w="staff" value="${W.staff}"></label>
@@ -1333,7 +1438,7 @@ function variants() {
       for (const c of combos) for (let v = lo; v <= hi; v++) nx.push({ desc: c.desc.concat(`${q.name || q.id}: ${v} open`), ops: c.ops.concat({ t: 'open', qid: q.id, v }) });
       combos = nx;
     }
-    if (k.lanesOn) {
+    if (k.lanesOn && !S.isCustomQ(scn.queues.find(q => q.id === k.qid) || {})) {
       const vals = String(k.lanes).split(/[ ,;]+/).map(Number).filter(v => v >= 1 && v <= 30); const nx = [];
       for (const c of combos) for (const v of vals) nx.push({ desc: c.desc.concat(`${q.name || q.id}: ${v} lanes`), ops: c.ops.concat({ t: 'lanes', qid: q.id, v }) });
       if (vals.length) combos = nx;
@@ -1349,7 +1454,7 @@ function applyOps(base, ops) {
       const g = S.queueGeometry(q); const units = q.targets.map(id => s.counters.find(c => c.id === id) || s.kiosks.find(k => k.id === id) || s.stations.find(k => k.id === id)).filter(Boolean);
       units.sort((a, b) => Math.hypot(a.x - g.exit[0], a.z - g.exit[1]) - Math.hypot(b.x - g.exit[0], b.z - g.exit[1]));
       units.forEach((u, i) => { if (u.mode === undefined) u.active = i < op.v; else if (i >= op.v) u.mode = 'closed'; else if (u.mode === 'closed') u.mode = q.kind; });
-    } else if (op.t === 'lanes') {
+    } else if (op.t === 'lanes' && !S.isCustomQ(q)) {
       const dz = (op.v - q.lanes) * q.w / 2; const p = S.tf(q, 0, dz); q.lanes = op.v; q.x = +p[0].toFixed(2); q.z = +p[1].toFixed(2);
     }
   }
@@ -1429,34 +1534,106 @@ function importQueues(txt) {
   ok.forEach(q => { if (!q.id || scn.queues.some(x => x.id === q.id) && !ok.includes(q)) q.id = newId('Q', scn.queues); q.targets = (q.targets || []).filter(t => findObj('counter', t) || findObj('kiosk', t)); });
   scn.queues = ok; sel = null; commit('layout', { noUndo: true }); toast(`${ok.length} queues imported (replacing the old ones) · Ctrl+Z to undo`, 4000);
 }
-function importCsv(txt) {
-  const lines = txt.split(/\r?\n/).filter(l => l.trim()); if (!lines.length) throw new Error('empty file');
-  const sep = (lines[0].match(/;/g) || []).length > (lines[0].match(/,/g) || []).length ? ';' : ',';
-  const head = lines[0].toLowerCase().split(sep).map(s => s.trim().replace(/"/g, ''));
-  const idx = names => head.findIndex(h => names.some(n => h === n || h.includes(n)));
-  const iType = idx(['type', 'direction', 'arr/dep', 'adi']), iF = idx(['flight', 'id']), iA = idx(['airline', 'carrier']), iT = idx(['time', 'std', 'sta', 'dep', 'arr', 'sched']), iP = idx(['pax', 'passeng']), iG = idx(['gate']), iS = idx(['schengen', 'sch']), iO = idx(['from', 'to', 'origin', 'dest', 'airport']);
-  if (iA < 0 || iT < 0 || iP < 0) throw new Error('need columns: airline, time, pax (and optionally type, flight, gate, schengen, from_to)');
-  const dep = [], arr = [], gates = scn.stations.filter(o => o.kind === 'gate');
-  for (const l of lines.slice(1)) {
-    const c = l.split(sep).map(s => s.trim().replace(/^"|"$/g, '')); const al = (c[iA] || '').toUpperCase(); if (!al) continue;
-    const m = /(\d{1,2})[:.](\d{2})/.exec(c[iT] || ''); if (!m) continue;
-    const time = m[1].padStart(2, '0') + ':' + m[2], type = iType >= 0 ? (c[iType] || '').toLowerCase() : 'd';
-    const sch = iS < 0 ? true : !/^(n|no|0|false|non)/i.test(c[iS] || 'y');
-    const id = iF >= 0 && c[iF] ? c[iF] : al + (dep.length + arr.length + 1);
-    if (type.startsWith('a')) arr.push({ id, airline: al, sta: time, pax: parseInt(c[iP], 10) || 0, from: iO >= 0 ? c[iO] || '' : '', schengen: sch });
-    else { const gn = iG >= 0 ? (c[iG] || '') : ''; const g = gates.find(x => x.id === gn || x.name === gn); dep.push({ id, airline: al, std: time, pax: parseInt(c[iP], 10) || 0, gate: g ? g.id : '', schengen: sch, to: iO >= 0 ? c[iO] || '' : '' }); }
+// ---- schedule import: any CSV (our own format, or an AODB export) with a column-mapping step
+const CSV_FIELDS = [
+  ['type', 'Arrival / departure', ['type', 'adi', 'a/d', 'arr/dep', 'direction', 'movement', 'flight type', 'leg']],
+  ['flight', 'Flight number', ['flight', 'flight no', 'flightno', 'flight number', 'flt', 'callsign', 'id']],
+  ['airline', 'Airline', ['airline', 'carrier', 'operator', 'al', 'iata airline', 'icao airline']],
+  ['date', 'Date', ['date', 'day', 'sdate', 'flight date', 'op date', 'schedule date']],
+  ['time', 'Scheduled time', ['time', 'std', 'sta', 'sobt', 'sibt', 'scheduled', 'sched', 'stod', 'stoa', 'dep', 'arr']],
+  ['pax', 'Passengers', ['pax', 'passengers', 'pax total', 'booked', 'total pax', 'pax booked', 'pax actual', 'load']],
+  ['seats', 'Seats', ['seats', 'capacity', 'config', 'seat capacity']],
+  ['acType', 'Aircraft type', ['ac type', 'a/c type', 'a/c', 'actype', 'aircraft type', 'aircraft', 'ac', 'equipment', 'eqp', 'type ac', 'act']],
+  ['gate', 'Gate', ['gate', 'gate1', 'departure gate']],
+  ['schengen', 'Schengen flag', ['schengen', 'sch', 'sector', 'region', 'flight category', 'border']],
+  ['airport', 'Destination / origin', ['from_to', 'destination', 'dest', 'origin', 'orig', 'airport', 'route', 'ades', 'adep', 'to', 'from', 'routing']]
+];
+// ICAO country prefixes inside Schengen (2025: incl. Bulgaria and Romania); other 4-letter codes count as non-Schengen
+const SCHENGEN_ICAO = ['EB', 'ED', 'ET', 'EE', 'EF', 'EH', 'EK', 'EL', 'EN', 'EP', 'ES', 'EV', 'EY', 'LB', 'LD', 'LE', 'LF', 'LG', 'LH', 'LI', 'LJ', 'LK', 'LM', 'LO', 'LP', 'LR', 'LS', 'LZ', 'BI', 'GC'];
+function schengenOf(code) { const c = String(code || '').trim().toUpperCase(); if (!/^[A-Z]{4}$/.test(c)) return null; return SCHENGEN_ICAO.includes(c.slice(0, 2)); }
+function parseCsv(txt) {
+  const first = txt.split(/\r?\n/, 1)[0], cnt = ch => (first.match(new RegExp('\\' + ch, 'g')) || []).length;
+  const sep = cnt('\t') > Math.max(cnt(';'), cnt(',')) ? '\t' : cnt(';') > cnt(',') ? ';' : ',';
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < txt.length; i++) {
+    const ch = txt[i];
+    if (q) { if (ch === '"') { if (txt[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += ch; continue; }
+    if (ch === '"') q = true; else if (ch === sep) { row.push(cell.trim()); cell = ''; } else if (ch === '\n' || ch === '\r') { if (ch === '\r' && txt[i + 1] === '\n') i++; row.push(cell.trim()); cell = ''; if (row.some(c => c)) rows.push(row); row = []; } else cell += ch;
   }
-  if (!dep.length && !arr.length) throw new Error('no rows with airline, time and pax');
-  pushUndo();
-  for (const f of dep.concat(arr)) if (!scn.airlines.some(a => a.code === f.airline)) scn.airlines.push(Object.assign({}, S.AIRLINE_DEFAULTS, { code: f.airline, name: 'Airline ' + f.airline, color: PAL[scn.airlines.length % PAL.length] }));
-  if (dep.length) scn.flights = dep; if (arr.length) scn.arrivals = arr;
-  commit('data', { noUndo: true }); renderFlights(true); toast(`${dep.length} departures and ${arr.length} arrivals imported · Ctrl+Z to undo`, 4000);
+  row.push(cell.trim()); if (row.some(c => c)) rows.push(row);
+  return rows;
+}
+function guessMap(head) {
+  const h = head.map(x => x.toLowerCase().replace(/[_\-.]+/g, ' ').trim()), used = new Set(), map = {};
+  for (const [k, , al] of CSV_FIELDS) { // exact names first, then "contains"
+    let i = h.findIndex((x, j) => !used.has(j) && al.includes(x));
+    if (i < 0) i = h.findIndex((x, j) => !used.has(j) && al.some(a => a.length > 2 && x.includes(a)));
+    if (i >= 0) { map[k] = i; used.add(i); }
+  }
+  return map;
+}
+const dateOf = v => { const s = String(v || ''); let m = /(\d{4})-(\d{2})-(\d{2})/.exec(s); if (m) return `${m[1]}-${m[2]}-${m[3]}`; m = /(\d{1,2})[./](\d{1,2})[./](\d{4})/.exec(s); if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; return ''; };
+const timeOf = v => { const s = String(v || ''); let m = /(?:^|[^\d])(\d{1,2})[:.h](\d{2})(?!\d)/.exec(' ' + s); if (m && +m[1] < 24) return m[1].padStart(2, '0') + ':' + m[2]; m = /^(\d{2})(\d{2})$/.exec(s.trim()); if (m && +m[1] < 24) return m[1] + ':' + m[2]; return ''; };
+function csvRows(rows, map, opt) {
+  const c = (r, k) => map[k] != null && map[k] >= 0 ? (r[map[k]] || '').trim() : '';
+  const dep = [], arr = [], skipped = { date: 0, bad: 0 };
+  for (const r of rows) {
+    const time = timeOf(c(r, 'time')); if (!time) { skipped.bad++; continue; }
+    const date = dateOf(c(r, 'date')) || dateOf(c(r, 'time')); if (opt.date && date && date !== opt.date) { skipped.date++; continue; }
+    const fno = c(r, 'flight').toUpperCase().replace(/\s+/g, ''); let al = c(r, 'airline').toUpperCase();
+    if (!al) { const m = /^([A-Z0-9]{2}[A-Z]?)\d/.exec(fno); al = m ? m[1] : ''; }
+    if (!al) { skipped.bad++; continue; }
+    const tv = c(r, 'type').toLowerCase(), isArr = map.type != null && map.type >= 0 ? /^(a|arr|i|in)/.test(tv) : opt.allArr;
+    const ap = c(r, 'airport'); let sch;
+    const sv = c(r, 'schengen'); if (sv) sch = !/^(n|no|0|false|non|i|int|x)/i.test(sv) || /^(s|schengen|y|yes|1|true)/i.test(sv) && !/non/i.test(sv);
+    if (sch === undefined) { const g = schengenOf(ap); sch = g == null ? opt.schDefault : g; }
+    const paxS = c(r, 'pax'), seatsS = c(r, 'seats'), ac = c(r, 'acType');
+    const f = { id: fno || al + (dep.length + arr.length + 1), airline: al, pax: paxS === '' || isNaN(parseInt(paxS, 10)) ? '' : parseInt(paxS, 10), schengen: sch };
+    if (seatsS && parseInt(seatsS, 10) > 0) f.seats = parseInt(seatsS, 10); if (ac) f.acType = (S.acInfo(ac) || { code: ac.toUpperCase() }).code;
+    if (isArr) arr.push(Object.assign(f, { sta: time, from: ap }));
+    else { const gn = c(r, 'gate'), gt = scn.stations.find(x => x.kind === 'gate' && (x.id === gn || x.name === gn || x.name === 'Gate ' + gn)); dep.push(Object.assign(f, { std: time, to: ap, gate: gt ? gt.id : '', over: {} })); }
+  }
+  // the same flight number twice on one day (e.g. two rotations): keep both, make ids unique
+  const seen = {}; for (const f of dep.concat(arr)) { if (seen[f.id]) f.id = f.id + '/' + (++seen[f.id]); else seen[f.id] = 1; }
+  return { dep, arr, skipped };
+}
+function importCsv(txt) {
+  const rows = parseCsv(txt); if (rows.length < 2) throw new Error('the file has no data rows');
+  const head = rows[0], body = rows.slice(1), sig = head.join('|').toLowerCase();
+  let saved = {}; try { saved = JSON.parse(localStorage.getItem('checkin-sim-csvmap') || '{}'); } catch (e) { }
+  const map = Object.assign(guessMap(head), saved[sig] || {});
+  const opt = { date: '', schDefault: true, allArr: false };
+  const dates = () => { const n = {}; for (const r of body) { const d = dateOf(map.date >= 0 ? r[map.date] : '') || dateOf(map.time >= 0 ? r[map.time] : ''); if (d) n[d] = (n[d] || 0) + 1; } return Object.entries(n).sort(); };
+  const render = () => {
+    const ds = dates(); if (ds.length && !ds.some(d => d[0] === opt.date)) opt.date = ds.slice().sort((a, b) => b[1] - a[1])[0][0]; if (!ds.length) opt.date = '';
+    const colOpts = k => `<option value="-1">— not in file —</option>` + head.map((h, i) => `<option value="${i}" ${map[k] === i ? 'selected' : ''}>${esc(h || 'column ' + (i + 1))} · e.g. ${esc((body.find(r => r[i]) || [])[i] || '')}</option>`).join('');
+    const r = csvRows(body, map, opt);
+    $('mapBody').innerHTML = `<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px">${CSV_FIELDS.map(([k, l]) => `<label class="fld">${l}<select data-map="${k}">${colOpts(k)}</select></label>`).join('')}
+      ${ds.length > 1 ? `<label class="fld">Day to simulate<select id="mapDate">${ds.map(([d, n]) => `<option value="${d}" ${d === opt.date ? 'selected' : ''}>${d} · ${n} rows</option>`).join('')}</select></label>` : ''}
+      <label class="fld">Schengen when the file doesn't say<select id="mapSch"><option value="true" ${opt.schDefault ? 'selected' : ''}>Schengen</option><option value="false" ${!opt.schDefault ? 'selected' : ''}>Non-Schengen</option></select></label>
+      ${map.type == null || map.type < 0 ? `<label class="fld">Rows are<select id="mapDir"><option value="d" ${!opt.allArr ? 'selected' : ''}>Departures</option><option value="a" ${opt.allArr ? 'selected' : ''}>Arrivals</option></select></label>` : ''}</div>
+      <table style="margin-top:10px"><thead><tr><th>Flight</th><th>Airline</th><th>Time</th><th>Aircraft</th><th class="n">Pax</th><th>Gate</th><th>Sch.</th></tr></thead><tbody>${r.dep.slice(0, 6).map(f => `<tr><td>${esc(f.id)}</td><td>${esc(f.airline)}</td><td>${f.std}</td><td>${esc(f.acType || '')}</td><td class="n">${f.pax === '' ? '<span class="note">' + (S.flightPax(scn, f) || '?') + '</span>' : f.pax}</td><td>${esc(f.gate || '')}</td><td>${f.schengen ? 'Y' : 'N'}</td></tr>`).join('')}</tbody></table>`;
+    $('mapCount').textContent = `${r.dep.length} departures, ${r.arr.length} arrivals${r.skipped.date ? ` · ${r.skipped.date} rows on other days left out` : ''}${r.skipped.bad ? ` · ${r.skipped.bad} rows without a time or airline skipped` : ''}`;
+    $('mapNote').textContent = 'Check which column holds what. Grey pax = worked out from seats × load factor. Destinations given as 4-letter ICAO codes set Schengen automatically. The mapping is remembered for files with the same columns.';
+  };
+  $('mapBody').onchange = e => { const t = e.target; if (t.dataset.map) map[t.dataset.map] = +t.value; if (t.id === 'mapDate') opt.date = t.value; if (t.id === 'mapSch') opt.schDefault = t.value === 'true'; if (t.id === 'mapDir') opt.allArr = t.value === 'a'; render(); };
+  $('mapClose').onclick = () => $('mapModal').classList.remove('on');
+  $('mapOk').onclick = () => {
+    const r = csvRows(body, map, opt); if (!r.dep.length && !r.arr.length) return toast('Nothing to import with these columns');
+    saved[sig] = map; try { localStorage.setItem('checkin-sim-csvmap', JSON.stringify(saved)); } catch (e) { }
+    pushUndo();
+    for (const f of r.dep.concat(r.arr)) if (!scn.airlines.some(a => a.code === f.airline)) scn.airlines.push(Object.assign({}, S.AIRLINE_DEFAULTS, { code: f.airline, name: 'Airline ' + f.airline, color: PAL[scn.airlines.length % PAL.length] }));
+    if (r.dep.length) scn.flights = r.dep; if (r.arr.length) scn.arrivals = r.arr;
+    $('mapModal').classList.remove('on'); commit('data', { noUndo: true }); renderFlights(true);
+    toast(`${r.dep.length} departures and ${r.arr.length} arrivals imported${opt.date ? ' for ' + opt.date : ''} · Ctrl+Z to undo`, 4500);
+  };
+  render(); $('mapModal').classList.add('on');
 }
 function exportCsv() {
-  const g = id => (findObj('station', id) || {}).name || '';
-  const rows = scn.flights.map(f => ['D', f.id, f.airline, f.std, f.pax, g(f.gate), f.schengen !== false ? 'Y' : 'N', f.to || ''].join(','))
-    .concat(scn.arrivals.map(f => ['A', f.id, f.airline, f.sta, f.pax, '', f.schengen !== false ? 'Y' : 'N', f.from || ''].join(',')));
-  offerFile('flight-schedule.csv', 'type,flight,airline,time,pax,gate,schengen,from_to\n' + rows.join('\n') + '\n', 'Flight schedule');
+  const g = id => (findObj('station', id) || {}).name || '', q = v => /[,"]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : v;
+  const rows = scn.flights.map(f => ['D', f.id, f.airline, f.std, f.pax === '' || f.pax == null ? '' : f.pax, f.seats || '', f.acType || '', g(f.gate), f.schengen !== false ? 'Y' : 'N', f.to || ''].map(q).join(','))
+    .concat(scn.arrivals.map(f => ['A', f.id, f.airline, f.sta, f.pax, f.seats || '', f.acType || '', '', f.schengen !== false ? 'Y' : 'N', f.from || ''].map(q).join(',')));
+  offerFile('flight-schedule.csv', 'type,flight,airline,time,pax,seats,ac_type,gate,schengen,from_to\n' + rows.join('\n') + '\n', 'Flight schedule');
 }
 // whole-day run off the main thread (falls back to the page if workers are blocked)
 function runFullDay(opts) {
@@ -1604,7 +1781,7 @@ function frame(now) {
 new ResizeObserver(resize).observe($('stage'));
 resize(); fitPlan();
 buildStatic(); resetSim();
-applyQuality(); buildStatic();
+applyQuality(); buildStatic(); computeFlightColors();
 renderLayout(); renderFlights(false); renderPax(); legend(); syncLvSel();
 requestAnimationFrame(frame);
-window.__app = { get frames() { return frames; }, setQuality, drawWall(points, kind) { pushUndo(); const w = { id: newId('W', scn.walls), kind: kind || 'wall', level: activeLv, points, thickness: 0.2 }; scn.walls.push(w); commit('layout', { noUndo: true }); return w.id; }, version: APP_VERSION, setLv(l) { activeLv = l; syncLvSel(); renderLayout(); }, get sim() { return sim; }, get scn() { return scn; }, updatePlanCam, sizeLabels, setSel, setView, togglePlay, fitPlan, plan, orbit, walk, runDayFast, renderResults, showTab };
+window.__app = { get frames() { return frames; }, setQuality, drawQueue(points) { startDraw('queue'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, get flightCol() { return flightCol; }, get ana() { return ana; }, select(type, id) { setSel({ type, id }); }, drawWall(points, kind) { pushUndo(); const w = { id: newId('W', scn.walls), kind: kind || 'wall', level: activeLv, points, thickness: 0.2 }; scn.walls.push(w); commit('layout', { noUndo: true }); return w.id; }, version: APP_VERSION, setLv(l) { activeLv = l; syncLvSel(); renderLayout(); }, get sim() { return sim; }, get scn() { return scn; }, updatePlanCam, sizeLabels, setSel, setView, togglePlay, fitPlan, plan, orbit, walk, runDayFast, renderResults, showTab };

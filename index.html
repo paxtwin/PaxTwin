@@ -46,7 +46,7 @@ select.sel{height:36px;border:1px solid var(--line);border-radius:10px;backgroun
 .menu>div button:hover{background:var(--panel)}.menu>div hr{border:0;border-top:1px solid var(--line);margin:4px 0}
 </style>
 <claude-header class="top" id="top">
-  <span class="brand">Terminal flow simulator <span id="ver" class="ver" title="App version">v3.1.0</span></span>
+  <span class="brand">Terminal flow simulator <span id="ver" class="ver" title="App version">v3.2.0</span></span>
   <div class="seg" role="group" aria-label="View">
     <button id="vPlan" aria-pressed="true">Plan</button><button id="vOrbit" aria-pressed="false">3D</button><button id="vWalk" aria-pressed="false">Walk</button>
   </div>
@@ -171,7 +171,8 @@ td input,td select{height:28px;border:1px solid var(--line);border-radius:6px;ba
   <div class="help" id="help"></div>
   <div class="lay">
     <div class="box">
-      <div class="row"><label>Colour <select id="colorBy"><option value="area">by journey stage</option><option value="airline">by airline</option><option value="route">by process</option><option value="comfort">by personal space</option><option value="state">by activity</option></select></label>
+      <div class="row"><label>Colour <select id="colorBy"><option value="area">by journey stage</option><option value="airline">by airline</option><option value="flight">by flight</option><option value="oneflight">one flight</option><option value="route">by process</option><option value="comfort">by personal space</option><option value="state">by activity</option></select></label>
+      <select id="fSel" hidden aria-label="Flight to highlight"></select>
       <label>Graphics <select id="quality"><option value="real">realistic</option><option value="fast">fast</option></select></label>
       <label>Heat <select id="heat"><option value="off">off</option><option value="over">crowding</option><option value="occ">footfall</option></select></label></div>
       <div class="legend" id="legend"></div>
@@ -187,6 +188,12 @@ td input,td select{height:28px;border:1px solid var(--line);border-radius:6px;ba
   <p class="note" id="mNote" style="margin:0"></p>
   <textarea id="mText" spellcheck="false"></textarea>
   <div class="row"><button class="btn pri sm" id="mCopy">Copy to clipboard</button><button class="btn sm" id="mSave" hidden>Save file</button></div>
+</div></div>
+<div class="modal" id="mapModal"><div>
+  <div class="row" style="justify-content:space-between"><strong>Import flight schedule</strong><button class="btn sm" id="mapClose">Cancel</button></div>
+  <p class="note" id="mapNote" style="margin:0"></p>
+  <div id="mapBody" style="overflow:auto;min-height:0"></div>
+  <div class="row"><button class="btn pri sm" id="mapOk">Import</button><span class="note" id="mapCount"></span></div>
 </div></div>
 <input type="file" id="fileIn" hidden>
 

@@ -5,7 +5,7 @@ Two suites. Run both before every release; a version is only tagged when both ar
 ## Engine tests (no browser needed)
     npm test            # or: node --test tests/*.test.js
 
-Ten tests. The big one simulates the full sample day (about 3,200 passengers) and checks every 10 simulated minutes that:
+Thirteen tests, including drawn queues and airline → flight overrides. The big one simulates the full sample day (about 3,200 passengers) and checks every 10 simulated minutes that:
 - nobody stands inside a wall, obstacle, counter or security lane
 - well-wishers never enter a queue
 - queues stay in order and each counter, kiosk or lane serves one party at a time
@@ -17,4 +17,4 @@ Ten tests. The big one simulates the full sample day (about 3,200 passengers) an
 ## Browser smoke test
     pip install playwright && python3 tests/ui_smoke.py [path/to/three.module.js]
 
-Opens the app in headless Chrome and clicks through it: loads without errors, all three views, realistic graphics, dragging and undo, adding a floor and a venue, drawing a freeform wall (and checking people can't walk through it), underlay import (good and bad file), CSV schedule import, save then reopen a scenario unchanged, results panel.
+Opens the app in headless Chrome and clicks through it: loads without errors, all three views, realistic graphics, dragging and undo, adding a floor and a venue, drawing a freeform wall (and checking people can't walk through it), drawing a queue by hand and turning a prebuilt one into an editable shape, overriding an airline setting on one flight, blank pax worked out from seats, colouring by flight, an AODB-style CSV (other column names, two days, ICAO airports), underlay import (good and bad file), CSV schedule import, save then reopen a scenario unchanged, results panel.

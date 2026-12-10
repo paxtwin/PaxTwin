@@ -1,5 +1,13 @@
 # Changelog
 
+## v3.2.0 — 2026-12-10
+- Queues of any shape: Layout → Draw queue (click from where people join to the counters), or "Edit shape freely" on a prebuilt serpentine. Drag points, double-click a lane to add one, double-click a point to remove it. Belts, capacity and walking follow the drawn line.
+- Airline → flight settings: every airline setting (load factor, check-in window, arrival profile, bags, SBD, documents, boarding model, strictness, …) can be overridden on a single flight (⚙ in the departures table).
+- Flights have aircraft type and seats; blank pax = seats × load factor. Built-in table of common types (ICAO and IATA codes).
+- Colour passengers by flight (flights in the terminal at the same time never share a colour), or highlight one flight by journey stage.
+- Schedule import for AODB exports: column-mapping dialog, picks one day from multi-day files, airline from flight number, Schengen from ICAO airport codes, remembers the mapping.
+- Results per flight include aircraft, seats, load factor and which settings were overridden.
+
 ## v3.1.0 — 2026-12-10
 - Freeform walls: draw any polyline as a solid wall, glass wall or window wall (Layout → Draw wall). Corners and whole walls can be dragged, rotated, duplicated. People route around them.
 - Outer walls: solid, glass façade or windows; can be switched off when you draw your own.

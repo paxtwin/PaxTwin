@@ -3,7 +3,7 @@
    Units: metres, seconds. World: x along entrance wall (0..hall.w), z depth (0 = counter wall .. hall.d = entrance wall). */
 (function (root) {
   'use strict';
-  const VERSION = '3.1';
+  const VERSION = '3.2';
   const DEG = Math.PI / 180;
 
   // ---------- small helpers ----------
@@ -70,7 +70,18 @@
   function rectDist(o, r, x, z) { const l = toLocal(o, x, z); const dx = Math.max(r.x0 - l[0], 0, l[0] - r.x1), dz = Math.max(r.z0 - l[1], 0, l[1] - r.z1); return Math.hypot(dx, dz); }
   function nearestZone(zones, x, z, kind) { let best = null, bd = 15; for (const zn of zones) { if (kind && zn.kind !== kind) continue; const d = rectDist(zn, zoneRect(zn), x, z); if (d < bd) { bd = d; best = zn; } } if (!best && kind) return nearestZone(zones, x, z); return best; }
   function inRect(o, r, x, z) { const l = toLocal(o, x, z); return l[0] >= r.x0 && l[0] <= r.x1 && l[1] >= r.z0 && l[1] <= r.z1; }
-  const AIRLINE_DEFAULTS = { loungeShare: 0.06, sbd: false, sbdShare: 0, etagShare: 0, bagless: 0.3, bagsPerPax: 1.1, euShare: 0.7, bpShare: 0.1, boardModel: 'groups', groups: 3, priorityShare: 0.1, callInterval: 4, boardStart: 35, boardClose: 15, strict: false, ignoreShare: 0.25 };
+  // aircraft types: typical seat counts (ICAO code, with common IATA codes as aliases); a flight's own seats value wins
+  const AC_TYPES = {
+    AT72: { name: 'ATR 72', seats: 70 }, AT76: { name: 'ATR 72-600', seats: 72 }, DH8D: { name: 'Dash 8-400', seats: 78 }, CRJ9: { name: 'CRJ900', seats: 90 }, E190: { name: 'Embraer 190', seats: 100 }, E195: { name: 'Embraer 195', seats: 120 }, E295: { name: 'Embraer 195-E2', seats: 136 },
+    BCS1: { name: 'A220-100', seats: 116 }, BCS3: { name: 'A220-300', seats: 145 }, A319: { name: 'A319', seats: 144 }, A320: { name: 'A320', seats: 180 }, A20N: { name: 'A320neo', seats: 186 }, A321: { name: 'A321', seats: 220 }, A21N: { name: 'A321neo', seats: 232 },
+    B737: { name: 'Boeing 737-700', seats: 149 }, B738: { name: 'Boeing 737-800', seats: 189 }, B38M: { name: 'Boeing 737 MAX 8', seats: 189 }, B739: { name: 'Boeing 737-900', seats: 215 }, B752: { name: 'Boeing 757-200', seats: 200 },
+    A332: { name: 'A330-200', seats: 250 }, A333: { name: 'A330-300', seats: 290 }, B763: { name: 'Boeing 767-300', seats: 250 }, B788: { name: 'Boeing 787-8', seats: 240 }, B789: { name: 'Boeing 787-9', seats: 290 }
+  };
+  const AC_ALIAS = { AT7: 'AT72', ATR: 'AT72', DH4: 'DH8D', CR9: 'CRJ9', E90: 'E190', E95: 'E195', 295: 'E295', 221: 'BCS1', 223: 'BCS3', 319: 'A319', 320: 'A320', '32N': 'A20N', 321: 'A321', '32Q': 'A21N', '73G': 'B737', '73W': 'B737', 738: 'B738', '73H': 'B738', '7M8': 'B38M', 739: 'B739', '73J': 'B739', 752: 'B752', 332: 'A332', 333: 'A333', 763: 'B763', 788: 'B788', 789: 'B789' };
+  function acInfo(t) { if (!t) return null; const k = String(t).trim().toUpperCase().replace(/[\s-]/g, ''); return AC_TYPES[k] ? Object.assign({ code: k }, AC_TYPES[k]) : AC_ALIAS[k] ? Object.assign({ code: AC_ALIAS[k] }, AC_TYPES[AC_ALIAS[k]]) : null; }
+  // settings an airline gives all its flights; any of them can be overridden on a single flight (flight.over)
+  const FLIGHT_KEYS = ['loadFactor', 'showMean', 'showSd', 'ciOpen', 'ciClose', 'sbd', 'sbdShare', 'etagShare', 'bagless', 'bagsPerPax', 'bpShare', 'euShare', 'loungeShare', 'boardModel', 'groups', 'priorityShare', 'callInterval', 'boardStart', 'boardClose', 'strict', 'ignoreShare'];
+  const AIRLINE_DEFAULTS = { loadFactor: 0.8, showMean: null, showSd: null, ciOpen: null, ciClose: null, loungeShare: 0.06, sbd: false, sbdShare: 0, etagShare: 0, bagless: 0.3, bagsPerPax: 1.1, euShare: 0.7, bpShare: 0.1, boardModel: 'groups', groups: 3, priorityShare: 0.1, callInterval: 4, boardStart: 35, boardClose: 15, strict: false, ignoreShare: 0.25 };
   function objectRect(o) { return { x0: -o.w / 2, x1: o.w / 2, z0: -o.d / 2, z1: o.d / 2 }; }
   function benchSeats(o) {
     const n = Math.max(1, Math.floor(o.w / 0.65)), pts = [];
@@ -101,7 +112,14 @@
   }
   function counterRect(c) { const w = c.width || COUNTER_W; return { x0: -w / 2, x1: w / 2, z0: -1.3, z1: 0.5 }; }
   function kioskRect() { return { x0: -0.4, x1: 0.4, z0: -0.35, z1: 0.35 }; }
-  function queueRect(q) { const hw = q.L / 2, hd = q.lanes * q.w / 2; return { x0: -hw, x1: hw, z0: -hd, z1: hd }; }
+  function queueRect(q) {
+    if (Array.isArray(q.path) && q.path.length >= 2) { // footprint of the two belt lines
+      const h = Math.max(0.6, q.w) / 2; let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+      for (const p of offsetLine(q.path, h).concat(offsetLine(q.path, -h))) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); }
+      return { x0, x1, z0, z1 };
+    }
+    const hw = q.L / 2, hd = q.lanes * q.w / 2; return { x0: -hw, x1: hw, z0: -hd, z1: hd };
+  }
   function counterServicePoints(c) {
     const n = Math.max(1, c.positions | 0), w = c.width || COUNTER_W, pts = [];
     for (let i = 0; i < n; i++) { const lx = n === 1 ? 0 : (i - (n - 1) / 2) * (w / n); pts.push(tf(c, lx, 1.35)); }
@@ -111,7 +129,75 @@
   function rectCorners(o, r) { return [tf(o, r.x0, r.z0), tf(o, r.x1, r.z0), tf(o, r.x1, r.z1), tf(o, r.x0, r.z1)]; }
 
   // ---------- queue geometry (serpentine) ----------
+  // effective settings of one flight: built-in defaults < airline < flight overrides < scenario-wide values where the airline left them blank
+  function flightParams(scn, f) {
+    const a = (scn.airlines || []).find(x => x.code === f.airline) || {}, P = scn.params || {};
+    const r = Object.assign({}, AIRLINE_DEFAULTS, a);
+    const o = f.over || {}; for (const k of FLIGHT_KEYS) if (o[k] !== undefined && o[k] !== null && o[k] !== '') r[k] = o[k];
+    for (const k of ['showMean', 'showSd', 'ciOpen', 'ciClose']) if (r[k] == null || r[k] === '') r[k] = P[k];
+    return r;
+  }
+  // passengers on a flight: the pax figure when given, otherwise seats × load factor
+  function flightSeats(f) { if (+f.seats > 0) return +f.seats; const a = acInfo(f.acType); return a ? a.seats : 0; }
+  function flightPax(scn, f) { if (f.pax !== '' && f.pax != null && isFinite(+f.pax) && +f.pax >= 0) return Math.round(+f.pax); return Math.round(flightSeats(f) * (+flightParams(scn, f).loadFactor || 0)); }
+
+  // a drawn queue: q.path is its centre line in the queue's own coordinates (around q.x, q.z, turned by q.rot)
+  function isCustomQ(q) { return Array.isArray(q.path) && q.path.length >= 2; }
+  function offsetLine(pts, d) { // polyline shifted sideways by d (left of travel when d > 0), mitred corners
+    const n = pts.length, out = [];
+    const nrm = (a, b) => { const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1; return [-dz / l, dx / l]; };
+    for (let i = 0; i < n; i++) {
+      if (i === 0 || i === n - 1) { const m = i === 0 ? nrm(pts[0], pts[1]) : nrm(pts[n - 2], pts[n - 1]); out.push([pts[i][0] + m[0] * d, pts[i][1] + m[1] * d]); continue; }
+      const m1 = nrm(pts[i - 1], pts[i]), m2 = nrm(pts[i], pts[i + 1]); let mx = m1[0] + m2[0], mz = m1[1] + m2[1]; const ml = Math.hypot(mx, mz);
+      if (ml < 1e-6) { out.push([pts[i][0] + m1[0] * d, pts[i][1] + m1[1] * d]); continue; }
+      mx /= ml; mz /= ml; const cos = mx * m1[0] + mz * m1[1], k = d / Math.max(0.35, cos);
+      out.push([pts[i][0] + mx * k, pts[i][1] + mz * k]);
+    }
+    return out;
+  }
+  function customGeometry(q) {
+    const w = Math.max(0.6, q.w), lp = q.path;
+    const path = lp.map(p => tf(q, p[0], p[1]));
+    const cum = [0]; for (let i = 1; i < path.length; i++) cum.push(cum[i - 1] + Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]));
+    const len = cum[cum.length - 1];
+    const u0 = (() => { const dx = lp[1][0] - lp[0][0], dz = lp[1][1] - lp[0][1], l = Math.hypot(dx, dz) || 1; return [dx / l, dz / l]; })();
+    const n = lp.length, u1 = (() => { const dx = lp[n - 1][0] - lp[n - 2][0], dz = lp[n - 1][1] - lp[n - 2][1], l = Math.hypot(dx, dz) || 1; return [dx / l, dz / l]; })();
+    const entry = tf(q, lp[0][0] - u0[0] * 0.7, lp[0][1] - u0[1] * 0.7), e2 = tf(q, lp[0][0] - u0[0] * 1.7, lp[0][1] - u0[1] * 1.7);
+    const exit = tf(q, lp[n - 1][0] + u1[0] * 0.5, lp[n - 1][1] + u1[1] * 0.5);
+    const belts = [], posts = [], seen = new Set(), bseen = new Set();
+    const addPost = (x, z) => { const key = Math.round(x * 20) + ',' + Math.round(z * 20); if (!seen.has(key)) { seen.add(key); posts.push([x, z]); } };
+    for (const side of [1, -1]) {
+      const off = offsetLine(lp, side * w / 2).map(p => tf(q, p[0], p[1]));
+      for (let i = 1; i < off.length; i++) {
+        const a = off[i - 1], b = off[i], sl = Math.hypot(b[0] - a[0], b[1] - a[1]); if (sl < 0.1) continue;
+        const m = Math.max(1, Math.ceil(sl / 2.4)); let prev = a; addPost(a[0], a[1]);
+        for (let j = 1; j <= m; j++) {
+          const p = [a[0] + (b[0] - a[0]) * j / m, a[1] + (b[1] - a[1]) * j / m];
+          const key = [Math.round(prev[0] * 10), Math.round(prev[1] * 10), Math.round(p[0] * 10), Math.round(p[1] * 10)], k1 = key.join(','), k2 = [key[2], key[3], key[0], key[1]].join(',');
+          if (!bseen.has(k1) && !bseen.has(k2)) { bseen.add(k1); belts.push([prev[0], prev[1], p[0], p[1]]); } // two lanes side by side share one belt
+          addPost(p[0], p[1]); prev = p;
+        }
+      }
+    }
+    return { path, cum, len, entry, entryOut: [e2[0] - entry[0], e2[1] - entry[1]], exit, belts, posts, perRow: w >= 1.5 ? 2 : 1, corners: rectCorners(q, queueRect(q)), custom: true };
+  }
+  // distance from a point to a queue's floor area (0 inside)
+  function queueDist(q, x, z) {
+    if (!isCustomQ(q)) return rectDist(q, queueRect(q), x, z);
+    const l = toLocal(q, x, z); let d = Infinity; for (let i = 1; i < q.path.length; i++) d = Math.min(d, segDist(l, q.path[i - 1], q.path[i]));
+    return Math.max(0, d - Math.max(0.6, q.w) / 2);
+  }
+  // a prebuilt serpentine as an editable centre line (corner points only)
+  function queueToPath(q) {
+    const L = Math.max(1, q.L), n = Math.max(1, q.lanes | 0), w = Math.max(0.6, q.w), flip = q.flip ? -1 : 1;
+    const laneZ = k => n * w / 2 - w / 2 - k * w, dirOf = k => (k % 2 === 0 ? 1 : -1) * flip;
+    const pts = [[-dirOf(0) * L / 2, laneZ(0)]];
+    for (let k = 0; k < n; k++) { const d = dirOf(k), x = k === n - 1 ? d * L / 2 : d * (L / 2 - w / 2); pts.push([x, laneZ(k)]); if (k < n - 1) pts.push([x, laneZ(k + 1)]); }
+    return pts.map(p => [+p[0].toFixed(3), +p[1].toFixed(3)]);
+  }
+
   function queueGeometry(q) {
+    if (isCustomQ(q)) return customGeometry(q);
     const L = Math.max(1, q.L), n = Math.max(1, q.lanes | 0), w = Math.max(0.6, q.w), r = w / 2;
     const flip = q.flip ? -1 : 1;
     const pts = [];
@@ -309,7 +395,7 @@
     const fl = [['A', '05:50', 180, 1], ['C', '06:00', 189, 1], ['B', '06:10', 174, 1], ['D', '06:15', 150, 0], ['C', '06:30', 160, 1], ['A', '06:45', 186, 1], ['D', '07:00', 140, 0], ['B', '07:30', 168, 1], ['C', '08:10', 189, 0], ['A', '08:30', 150, 1],
       ['D', '09:00', 120, 0], ['C', '09:20', 170, 1], ['B', '09:45', 160, 1], ['A', '10:30', 186, 1], ['C', '11:00', 150, 0], ['D', '11:20', 130, 0], ['B', '11:45', 140, 1], ['A', '12:15', 180, 1], ['C', '12:40', 165, 1], ['D', '13:00', 120, 0]];
     const num = { A: 101, B: 201, C: 301, D: 401 };
-    const flights = fl.map(([a, t, pax, sch]) => { const id = a + (num[a]); num[a] += 2; return { id, airline: a, std: t, pax, gate: '', schengen: !!sch }; });
+    const flights = fl.map(([a, t, pax, sch]) => { const id = a + (num[a]); num[a] += 2; return { id, airline: a, std: t, pax, gate: '', schengen: !!sch, acType: { A: 'A320', B: 'B738', C: 'B738', D: 'A320' }[a], over: {} }; });
     const arrivals = [['A', '05:10', 150], ['C', '05:20', 160], ['B', '05:35', 140], ['D', '05:40', 120], ['A', '07:55', 170], ['C', '08:40', 150], ['B', '09:05', 150], ['D', '10:35', 110], ['A', '11:40', 160], ['C', '12:05', 140]]
       .map(([a, t, pax], i) => ({ id: a + (900 + i * 2), airline: a, sta: t, pax, from: '', schengen: true }));
     return {
@@ -358,7 +444,8 @@
     if (s.underlay === undefined) s.underlay = null;
     s.airlines = s.airlines.map(a => Object.assign({}, AIRLINE_DEFAULTS, a));
     s.stations = s.stations.map(o => Object.assign({ active: true, hours: 'auto' }, clone(STATION_TYPES[o.kind] || STATION_TYPES.gate), o));
-    s.flights.forEach(f => { if (f.schengen === undefined) f.schengen = true; if (f.gate === undefined) f.gate = ''; });
+    s.flights.forEach(f => { if (f.schengen === undefined) f.schengen = true; if (f.gate === undefined) f.gate = ''; if (!f.over || typeof f.over !== 'object') f.over = {}; });
+    s.queues.forEach(q => { if (q.path !== undefined && !(Array.isArray(q.path) && q.path.length >= 2 && q.path.every(p => Array.isArray(p) && isFinite(p[0]) && isFinite(p[1])))) delete q.path; });
     s.counters.forEach(c => { if (c.tBP == null) c.tBP = 30; });
     return s;
   }
@@ -387,7 +474,7 @@
     const mark = (o, r, infl, both) => cells(o, r, infl, k => { blocked[k] = 1; if (both) hard[k] = 1; });
     for (const c of scn.counters) if (on(c)) mark(c, counterRect(c), 0.15, true);
     for (const k of scn.kiosks) if (on(k)) mark(k, kioskRect(k), 0.15, true);
-    for (const q of scn.queues) if (on(q)) mark(q, queueRect(q), 0.1, false);
+    for (const q of scn.queues) if (on(q)) { if (isCustomQ(q)) cells(q, queueRect(q), 0.1, k => { if (queueDist(q, (k % cols + 0.5) * CELL, (Math.floor(k / cols) + 0.5) * CELL) <= 0.1) blocked[k] = 1; }); else mark(q, queueRect(q), 0.1, false); }
     for (const o of scn.objects || []) if (on(o)) { const t = OBJ_TYPES[o.type] || {}; if (t.guide) cells(o, objectRect(o), 0.35, k => { cost[k] = Math.min(cost[k], scn.params.guideCost || 0.75); }); else if (!t.walkable) mark(o, objectRect(o), 0.15, true); }
     if (!opts.passStations) for (const o of scn.stations || []) if (on(o)) mark(o, stationRect(o), 0.1, true);
     for (const v of scn.venues || []) if (on(v)) mark(v, venueRect(v), 0.1, true);
@@ -634,7 +721,7 @@
     // time window
     const stds = scn.flights.map(f => hm(f.std));
     this.flightById = {}; scn.flights.forEach(f => { this.flightById[f.id] = f; });
-    this.t0 = stds.length ? Math.min(...stds) - P.ciOpen * 60 - 15 * 60 : 6 * 3600;
+    this.t0 = stds.length ? Math.min(...scn.flights.map(f => hm(f.std) - (+flightParams(scn, f).ciOpen || P.ciOpen) * 60)) - 15 * 60 : 6 * 3600;
     this.t1 = stds.length ? Math.max(...stds) + 5 * 60 : 12 * 3600;
     this.t = this.t0;
     // resources
@@ -660,12 +747,12 @@
       r.lv = lvOf(o); this.res[o.id] = r; if (o.active !== false) this.has[o.kind] = true;
     }
     // flights: boarding timeline and gate assignment
-    this.ft = {}; this.gateOf = {};
+    this.ft = {}; this.gateOf = {}; this.fp = {}; for (const f of scn.flights) this.fp[f.id] = flightParams(scn, f);
     const gates = scn.stations.filter(o => o.kind === 'gate' && o.active !== false);
     const zoneOf = (x, z, lv) => nearestZone(scn.zones.filter(zn => lvOf(zn) === lv), x, z);
     const gateUse = {}; gates.forEach(g => { gateUse[g.id] = []; });
     for (const f of scn.flights.slice().sort((a, b) => hm(a.std) - hm(b.std))) {
-      const al = Object.assign({}, AIRLINE_DEFAULTS, this.airline[f.airline] || {}), std = hm(f.std);
+      const al = this.fp[f.id], std = hm(f.std);
       const T = { std, start: std - al.boardStart * 60, close: std - al.boardClose * 60, model: al.boardModel, groups: Math.max(1, al.groups | 0), interval: Math.max(0.5, +al.callInterval || 4) * 60, strict: !!al.strict, schengen: f.schengen !== false };
       this.ft[f.id] = T;
       let g = gates.find(x => x.id === f.gate || (f.gate && x.name === f.gate));
@@ -682,7 +769,7 @@
     this.flightStats = {}; for (const f of scn.flights) this.flightStats[f.id] = { pax: 0, boarded: 0, missed: 0, rejected: 0, first: null, last: null };
     // auto opening windows per airline
     this.win = {};
-    for (const f of scn.flights) { const s = hm(f.std); const w = this.win[f.airline] || (this.win[f.airline] = []); w.push([s - P.ciOpen * 60, s - P.ciClose * 60]); }
+    for (const f of scn.flights) { const s = hm(f.std), fp = this.fp[f.id]; const w = this.win[f.airline] || (this.win[f.airline] = []); w.push([s - fp.ciOpen * 60, s - fp.ciClose * 60]); }
     // queues
     this.queues = scn.queues.map(q => {
       const g = A.geo[q.id];
@@ -759,16 +846,16 @@
   Sim.prototype.buildArrivals = function () {
     const scn = this.scn, P = this.P, rnd = this.rnd, out = [];
     for (const f of scn.flights) {
-      const al = this.airline[f.airline]; if (!al) continue;
-      const std = hm(f.std); let left = Math.round((f.pax || 0) * (P.demandScale || 1));
+      if (!this.airline[f.airline]) continue; const al = this.fp[f.id];
+      const std = hm(f.std); let left = Math.round(flightPax(scn, f) * (P.demandScale || 1));
       while (left > 0) {
         const bagless = rnd() < (al.bagless || 0);
         const shape = makePartyShape(rnd, P, al.bagsPerPax || 1, !bagless);
         if (shape.size > left) { shape.size = left; shape.mem = shape.mem.slice(0, left); shape.bags = shape.mem.reduce((a, m) => a + m.bags, 0); if (!bagless && shape.bags === 0) { shape.mem[0].bags = 1; shape.bags = 1; } }
         left -= shape.size;
-        let before = P.showMean + P.showSd * gauss(rnd);
+        let before = al.showMean + al.showSd * gauss(rnd);
         const needBP = bagless && rnd() < (al.bpShare || 0);
-        before = Math.max(bagless && !needBP ? al.boardClose + 20 : P.ciClose + 3, Math.min(P.ciOpen + 10, before));
+        before = Math.max(bagless && !needBP ? al.boardClose + 20 : al.ciClose + 3, Math.min(al.ciOpen + 10, before));
         let route;
         if (bagless) route = needBP ? ['bp'] : [];
         else if (al.sbd && rnd() < (al.sbdShare || 0)) route = rnd() < (al.etagShare || 0) ? ['sbd'] : ['kiosk', 'sbd'];
@@ -840,7 +927,7 @@
   Sim.prototype.clearOfQueues = function (x, z, lv, margin) {
     for (const q of this.queues) {
       if (q.lv !== lv) continue;
-      if (rectDist(q.o, queueRect(q.o), x, z) < margin) return false;
+      if (queueDist(q.o, x, z) < margin) return false;
       const e = q.g.entry, o = q.g.entryOut, ol = Math.hypot(o[0], o[1]) || 1, dx = x - e[0], dz = z - e[1], d = Math.hypot(dx, dz);
       if (d < 7 && (dx * o[0] + dz * o[1]) / ol > d * 0.5) return false;
     }
@@ -1411,7 +1498,7 @@
           const a = -Math.PI / 2 + Math.PI * i / n, c = Math.cos(a), sn = Math.sin(a);
           const x = e[0] + (ux * c - uz * sn) * r, z = e[1] + (uz * c + ux * sn) * r;
           if (g.isBlocked(x, z)) continue;
-          let inQ = false; for (const q2 of this.queues) if (q2 !== q && q2.lv === q.lv && rectDist(q2.o, queueRect(q2.o), x, z) < 0.4) { inQ = true; break; }
+          let inQ = false; for (const q2 of this.queues) if (q2 !== q && q2.lv === q.lv && queueDist(q2.o, x, z) < 0.4) { inQ = true; break; }
           if (!inQ) out.push([x, z, -ux, -uz, r]);
         }
       }
@@ -1511,7 +1598,7 @@
       pax += p.size;
       if (p.unserved) unserved += p.size;
       if (p.failed) failed += p.size;
-      const f = this.flightById[p.f]; const cutoff = f ? hm(f.std) - P.ciClose * 60 : Infinity;
+      const f = this.flightById[p.f]; const cutoff = f ? hm(f.std) - (this.fp[f.id] ? this.fp[f.id].ciClose : P.ciClose) * 60 : Infinity;
       const recs = p.rec;
       let qwait = 0;
       for (const r of recs) {
@@ -1548,7 +1635,7 @@
     for (const k in byAirline) { const a = byAirline[k]; airlines[k] = { pax: a.pax, meanTimeInHall: +mean(a.sys).toFixed(1), p95TimeInHall: +pct(a.sys, 95).toFixed(1), meanQueueWait: +mean(a.qwait).toFixed(1), p95QueueWait: +pct(a.qwait, 95).toFixed(1) }; }
     const flights = scn.flights.map(f => {
       const fs = this.flightStats[f.id] || {}, T = this.ft[f.id] || {}, g = this.res[this.gateOf[f.id]];
-      return { id: f.id, airline: f.airline, std: f.std, gate: g ? g.o.name : '', schengen: f.schengen !== false, model: T.model, pax: fs.pax || 0, boarded: fs.boarded || 0, missed: fs.missed || 0, rejectedAtGate: fs.rejected || 0,
+      return { id: f.id, airline: f.airline, std: f.std, acType: f.acType || '', seats: flightSeats(f) || null, loadFactor: flightSeats(f) ? +((fs.pax || 0) / flightSeats(f)).toFixed(2) : null, overrides: Object.keys(f.over || {}).filter(k => f.over[k] !== '' && f.over[k] != null), gate: g ? g.o.name : '', schengen: f.schengen !== false, model: T.model, pax: fs.pax || 0, boarded: fs.boarded || 0, missed: fs.missed || 0, rejectedAtGate: fs.rejected || 0,
         firstScan: fs.first != null ? fmtT(fs.first).slice(0, 5) : '', lastScan: fs.last != null ? fmtT(fs.last).slice(0, 5) : '', boardingMin: fs.first != null ? +((fs.last - fs.first) / 60).toFixed(1) : 0, lastScanBeforeStdMin: fs.last != null ? +((T.std - fs.last) / 60).toFixed(1) : null };
     });
     const journey = all.filter(p => p.boarded).map(p => (p.tExit - p.tArr) / 60);
@@ -1571,7 +1658,7 @@
     return out;
   };
 
-  const api = { VENUE_TYPES, CONNECTOR_TYPES, connectorPts, connectorRect, venueRect, venueDoor, lvOf, STATION_TYPES, KIND_NAMES, QUEUE_KINDS, AIRLINE_DEFAULTS, LANDSIDE, stationRect, stationPoints, zoneRect, OBJ_TYPES, objectRect, benchSeats, validateUnderlay, VERSION, create: (s, o) => new Sim(s, o), analyze, defaultScenario, normalize, queueGeometry, pathAt, counterRect, kioskRect, queueRect, counterServicePoints, kioskServicePoint, tf, toLocal, hm, fmtT, rectCorners, entrancePoint, exitPoint, mulberry32, formation };
+  const api = { AC_TYPES, acInfo, FLIGHT_KEYS, flightParams, flightPax, flightSeats, isCustomQ, queueDist, queueToPath, offsetLine, VENUE_TYPES, CONNECTOR_TYPES, connectorPts, connectorRect, venueRect, venueDoor, lvOf, STATION_TYPES, KIND_NAMES, QUEUE_KINDS, AIRLINE_DEFAULTS, LANDSIDE, stationRect, stationPoints, zoneRect, OBJ_TYPES, objectRect, benchSeats, validateUnderlay, VERSION, create: (s, o) => new Sim(s, o), analyze, defaultScenario, normalize, queueGeometry, pathAt, counterRect, kioskRect, queueRect, counterServicePoints, kioskServicePoint, tf, toLocal, hm, fmtT, rectCorners, entrancePoint, exitPoint, mulberry32, formation };
   root.CheckinSim = api;
   if (typeof module !== 'undefined') module.exports = api;
 })(typeof self !== 'undefined' ? self : this);
