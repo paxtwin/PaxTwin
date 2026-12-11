@@ -1,9 +1,14 @@
 # Tests
 
-Two suites. Run both before every release; a version is only tagged when both are green.
+Four suites. Run all before every release; a version is only tagged when all are green.
+
+    npm install
+    npm run test:engine     # engine (packages/engine/test)
+    npm run test:core       # kernel, modules, library, server, sync (tests/*.test.ts)
+    npm run test:ui         # browser smoke test of the built web app (needs Playwright)
+    npm run test:desktop    # starts the built desktop app headless and checks it
 
 ## Engine tests (no browser needed)
-    npm test            # or: node --test tests/*.test.js
 
 Sixteen engine tests, including drawn queues, airline → flight overrides, baggage timing, remote stands and shared-queue dispatch. The big one simulates the full sample day (about 3,200 passengers) and checks every 10 simulated minutes that:
 - nobody stands inside a wall, obstacle, counter or security lane
@@ -25,9 +30,19 @@ Five behaviour tests (tests/behaviour.test.js) run the first four hours with peo
 - fewer than 6 % of people walking or standing have a stranger closer than 0.45 m, and group members don't overlap
 - well-wishers wait closer to walls, columns and benches than a random free spot would be
 
-Eight operations tests (tests/operations.test.js): opening hours are parsed (auto, demand, closed, spans with positions, past midnight, bad text); a schedule opens a desk only in its hours and with the positions it names; shops take nobody in outside their hours; desks given to flights serve only their flight, are never double-booked, explicit desks are honoured and a shortfall is reported; lanes on demand keep at least one open and open more at the peak; broken machines get no new passengers and are repaired, and switching breakdowns off leaves the passengers unchanged; a dead bag drop bank sends people to a staffed desk; a day run in small steps equals one run straight through with every person.
+Five people tests (packages/engine/test/people.test.js): each person is a woman or a man at the share set, and the share changes nothing else; the ladies' and gents' sides never over-fill and ladies' queues are longer with equal places; with no ladies' places nobody goes in on the wrong side; parties leaving the desks walk along a drawn exit path (80 % of samples within 2 m of the line) and a path meant for another destination is not used; broken paths and dimensions are dropped when a scenario is loaded.
+
+Eight operations tests (packages/engine/test/operations.test.js): opening hours are parsed (auto, demand, closed, spans with positions, past midnight, bad text); a schedule opens a desk only in its hours and with the positions it names; shops take nobody in outside their hours; desks given to flights serve only their flight, are never double-booked, explicit desks are honoured and a shortfall is reported; lanes on demand keep at least one open and open more at the peak; broken machines get no new passengers and are repaired, and switching breakdowns off leaves the passengers unchanged; a dead bag drop bank sends people to a staffed desk; a day run in small steps equals one run straight through with every person.
+
+## Core tests (tests/core.test.ts)
+Event bus (order, a failing handler doesn't stop others); kernel (registration rules, dependencies first, planned modules not started, failures contained, module data in `scenario.modules`, data migrations, results sections in order, a failing section reported); cost and income (amounts equal hours × rates, income follows boarded passengers, placeholders flagged); the project library rules on the in-memory store and on SQLite (versions immutable, same scenario = same hash, lists without whole scenarios, reopen keeps everything); a real server with two desktops working offline and then syncing (nothing lost, names resolved by revision, nothing sent back twice, wrong or missing token refused, a version run on the server); sync with the server down (app carries on, state "offline").
+
+## Desktop smoke test
+`npm run test:desktop` builds the desktop app, starts Electron headless (Xvfb on Linux, software 3D) and checks: the interface loads from inside the app with no console errors, the desktop bridge and modules are present, 3D draws, a project and a version are saved to the library, a day runs in the separate process and its run is kept.
 
 ## Browser smoke test
-    pip install playwright && python3 tests/ui_smoke.py [path/to/three.module.js]
+    pip install playwright && npm run test:ui    # builds dist/web, then python3 apps/web/test/ui_smoke.py
 
 Opens the app in headless Chrome and clicks through it: opens in Design with palette and tools and no play controls, Simulate shows its own tabs, loads without errors, strangers keep apart in the browser too, dragging a café from the palette onto the plan lands where dropped, the inspector hides operations fields in Design, box select and align top, the measure tool, redo, the layout can't be dragged while simulating, the operations table closes a counter and switches off all kiosks, sets a kiosk's own hours, flags hours it can't read, switches breakdowns off and undoes all of it, results show desks and gates by flight, lanes on demand and breakdowns, a technical drawing at 1:100 with posts, a printable page with the bill of materials, a DXF and post coordinates, the experts' spreadsheet imports global, unit, target, airline and passenger-type values and one undo removes it, all three views, realistic graphics, dragging and undo, adding a floor and a venue, drawing a freeform wall (and checking people can't walk through it), drawing a queue by hand and turning a prebuilt one into an editable shape, overriding an airline setting on one flight, blank pax worked out from seats, colouring by flight, an AODB-style CSV (other column names, two days, ICAO airports), following a passenger in plan and walk view, linking a queue to a counter by dragging, the baggage belt card, live heat maps, arrivals in the results, welcomers and passenger kinds in the results, an HTML report compared with a baseline, a video recording, underlay import (good and bad file), CSV schedule import, save then reopen a scenario unchanged, results panel.
+
+v5.0 adds to the browser test: a dimension dragged with the mouse (12 m), an exit path picking up the desks along it and its "leads to" setting, both printed on the drawing and in the DXF layers, the toilet card's ladies' and gents' places (capacity follows), colouring by women and men, the cost-and-income section in the results, the Modules list, and module parameters kept in the scenario. 60 checks.

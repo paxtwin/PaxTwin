@@ -1,10 +1,43 @@
 {
   "name": "terminal-flow-simulator",
-  "version": "4.2.0",
+  "version": "5.0.0",
   "private": true,
-  "description": "Departure passenger-flow simulator for airport terminals",
+  "description": "Passenger-flow simulator for small airport terminals: web, desktop (Electron) and server",
+  "workspaces": [
+    "packages/core",
+    "packages/store",
+    "packages/engine",
+    "packages/modules/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22.5"
+  },
   "scripts": {
-    "test": "node --test --test-reporter=spec tests/*.test.js",
-    "test:ui": "python3 tests/ui_smoke.py"
+    "build": "node tools/build.mjs all",
+    "build:web": "node tools/build.mjs web",
+    "build:desktop": "node tools/build.mjs desktop",
+    "build:server": "node tools/build.mjs server",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run test:engine && npm run test:core",
+    "test:engine": "node --test --test-reporter=spec packages/engine/test/*.test.js",
+    "test:core": "node tools/build.mjs tests && node --test --test-reporter=spec build/tests/*.test.mjs",
+    "test:ui": "npm run build:web && python3 apps/web/test/ui_smoke.py",
+    "test:desktop": "npm run build:desktop && node tools/desktop-smoke.mjs",
+    "start:web": "npm run build:web && python3 -m http.server 8765 -d dist/web",
+    "start:desktop": "npm run build:desktop && electron dist/desktop",
+    "start:server": "npm run build:server && node dist/server/server.js",
+    "dist:win": "npm run build:desktop && electron-builder --projectDir dist/desktop --win nsis",
+    "dist:mac": "npm run build:desktop && electron-builder --projectDir dist/desktop --mac dmg",
+    "dist:linux": "npm run build:desktop && electron-builder --projectDir dist/desktop --linux AppImage"
+  },
+  "devDependencies": {
+    "@fontsource/manrope": "^5.3.2",
+    "@types/node": "^24.0.0",
+    "electron": "45.7.0",
+    "esbuild": "^0.28.2",
+    "three": "0.170.0",
+    "typescript": "^7.0.2",
+    "xlsx": "0.18.5"
   }
 }

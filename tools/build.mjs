@@ -1,0 +1,77 @@
+// Builds everything from source. No bundler config files: this script is the build.
+//   node tools/build.mjs web       → dist/web      (browser / Claude artifact)
+//   node tools/build.mjs desktop   → dist/desktop  (Electron app, works offline)
+//   node tools/build.mjs server    → dist/server   (central server)
+//   node tools/build.mjs tests     → build/tests   (TypeScript tests, compiled)
+//   node tools/build.mjs all
+import { build } from 'esbuild';
+import { cpSync, mkdirSync, readFileSync, writeFileSync, rmSync, readdirSync, existsSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const r = (...p) => join(ROOT, ...p);
+const pkg = JSON.parse(readFileSync(r('package.json'), 'utf8'));
+const alias = { '@tfs/core': r('packages/core/src/index.ts'), '@tfs/store': r('packages/store/src/index.ts') };
+for (const m of readdirSync(r('packages/modules'))) alias[`@tfs/module-${m}`] = r('packages/modules', m, 'src/index.ts');
+const WEB_FILES = ['index.html', 'app.js', 'gfx.js', 'report.js', 'drawing.js', 'worker.js'];
+
+async function web(out = r('dist/web')) {
+  rmSync(out, { recursive: true, force: true }); mkdirSync(out, { recursive: true });
+  for (const f of WEB_FILES) cpSync(r('apps/web', f), join(out, f));
+  cpSync(r('packages/engine/engine.js'), join(out, 'engine.js'));
+  await build({ entryPoints: [r('apps/web/src/kernel.ts')], outfile: join(out, 'modules.js'), bundle: true, format: 'esm', platform: 'browser', target: 'es2022', alias, legalComments: 'none', banner: { js: `// Terminal flow simulator ${pkg.version}: module system (built from packages/core and packages/modules)` } });
+  return out;
+}
+
+async function desktop() {
+  const out = r('dist/desktop'); rmSync(out, { recursive: true, force: true });
+  const ren = await web(join(out, 'renderer'));
+  // offline: three.js and SheetJS from the app itself instead of the CDN
+  const vend = join(ren, 'vendor'); mkdirSync(vend, { recursive: true });
+  cpSync(r('node_modules/three/build/three.module.js'), join(vend, 'three/build/three.module.js'));
+  if (existsSync(r('node_modules/three/build/three.core.js'))) cpSync(r('node_modules/three/build/three.core.js'), join(vend, 'three/build/three.core.js'));
+  cpSync(r('node_modules/three/examples/jsm'), join(vend, 'three/examples/jsm'), { recursive: true });
+  cpSync(r('node_modules/xlsx/xlsx.mjs'), join(vend, 'xlsx.mjs'));
+  // the interface font (Manrope, SIL OFL) with Latin Extended for č, š, ž
+  const fnt = r('node_modules/@fontsource/manrope'), W = [400, 500, 600, 700, 800];
+  for (const w of W) cpSync(join(fnt, `${w}.css`), join(vend, 'manrope', `${w}.css`));
+  for (const f of readdirSync(join(fnt, 'files'))) if (W.some(w => f.includes(`-${w}-normal`))) cpSync(join(fnt, 'files', f), join(vend, 'manrope/files', f));
+  let html = readFileSync(join(ren, 'index.html'), 'utf8');
+  html = html.replace(/<link rel="preconnect" href="https:\/\/fonts\.googleapis\.com">.*\n/, '').replace(/<link href="https:\/\/fonts\.googleapis\.com\/css2[^>]*>/, W.map(w => `<link rel="stylesheet" href="./vendor/manrope/${w}.css">`).join(''));
+  if (html.includes('fonts.googleapis.com')) throw new Error('font links not rewritten');
+  html = html.replace(/"three":"https:\/\/cdn\.jsdelivr\.net\/npm\/three@[\d.]+\/build\/three\.module\.js"/, '"three":"./vendor/three/build/three.module.js"')
+    .replace(/"three\/addons\/":"https:\/\/cdn\.jsdelivr\.net\/npm\/three@[\d.]+\/examples\/jsm\/"/, '"three/addons/":"./vendor/three/examples/jsm/"');
+  if (html.includes('cdn.jsdelivr.net/npm/three')) throw new Error('importmap not rewritten');
+  writeFileSync(join(ren, 'index.html'), html);
+  const common = { bundle: true, platform: 'node', target: 'node22', format: 'cjs', external: ['electron'], alias, legalComments: 'none' };
+  await build({ ...common, entryPoints: [r('apps/desktop/src/main.ts')], outfile: join(out, 'main.js') });
+  await build({ ...common, entryPoints: [r('apps/desktop/src/preload.ts')], outfile: join(out, 'preload.js') });
+  await build({ ...common, entryPoints: [r('apps/desktop/src/runner.ts')], outfile: join(out, 'runner.js') });
+  writeFileSync(join(out, 'package.json'), JSON.stringify({
+    name: 'terminal-flow-simulator', productName: 'Terminal flow simulator', version: pkg.version, main: 'main.js', description: pkg.description, author: 'Airport operations',
+    build: { appId: 'si.airport.terminal-flow-simulator', productName: 'Terminal flow simulator', directories: { output: '../installers' }, files: ['**/*'], win: { target: 'nsis' }, nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true }, mac: { category: 'public.app-category.business' }, linux: { target: 'AppImage' }, electronVersion: pkg.devDependencies.electron },
+  }, null, 2));
+  return out;
+}
+
+async function server() {
+  const out = r('dist/server'); rmSync(out, { recursive: true, force: true }); mkdirSync(out, { recursive: true });
+  await build({ entryPoints: [r('apps/server/src/server.ts')], outfile: join(out, 'server.js'), bundle: true, platform: 'node', target: 'node22', format: 'esm', alias, legalComments: 'none', banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" } });
+  cpSync(r('packages/engine/engine.js'), join(out, 'engine.cjs'));
+  cpSync(r('apps/server/openapi.yaml'), join(out, 'openapi.yaml'));
+  return out;
+}
+
+async function tests() {
+  const out = r('build/tests'); rmSync(out, { recursive: true, force: true }); mkdirSync(out, { recursive: true });
+  const dir = r('tests'); if (!existsSync(dir)) return out;
+  const entries = readdirSync(dir).filter(f => f.endsWith('.test.ts')).map(f => join(dir, f));
+  await build({ entryPoints: entries, outdir: out, outExtension: { '.js': '.mjs' }, bundle: true, platform: 'node', target: 'node22', format: 'esm', alias, packages: 'external', banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" } });
+  return out;
+}
+
+const what = process.argv[2] ?? 'all';
+const jobs = { web, desktop, server, tests };
+const list = what === 'all' ? ['web', 'desktop', 'server', 'tests'] : [what];
+for (const j of list) { if (!jobs[j]) throw new Error('unknown target ' + j); const t = Date.now(); const o = await jobs[j](); console.log(`${j.padEnd(8)} → ${o.replace(ROOT + '/', '')}  (${Date.now() - t} ms)`); }

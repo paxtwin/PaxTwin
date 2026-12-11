@@ -8,7 +8,8 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import * as GFX from './gfx.js';
 import { buildReport as buildHtmlReport, opsSection } from './report.js';
 import * as DRW from './drawing.js';
-export const APP_VERSION = '4.2.0';
+import { createKernel } from './modules.js';
+export const APP_VERSION = '5.0.0';
 
 const S = window.CheckinSim;
 const $ = id => document.getElementById(id);
@@ -22,6 +23,10 @@ let frames = 0, drawMode = null;
 
 // ---------------------------------------------------------------- state
 let scn = S.normalize(loadLocal() || S.defaultScenario());
+// modules (cost and income now; sortation, airside, staff planned): they read the scenario and add results sections
+const DESKTOP = window.desktop && window.desktop.kind === 'desktop' ? window.desktop : null;
+let kernel = null;
+createKernel(() => scn, () => saveLocal(), DESKTOP ? 'desktop' : 'web', APP_VERSION).then(k => { kernel = k; renderPax(); }).catch(e => console.warn('modules did not load', e));
 let ana = S.analyze(scn);
 let sim = null;
 let playing = false, speed = 30, view = 'plan';
@@ -1873,6 +1878,19 @@ function renameAirline(old, nw) {
 }
 
 // ---------------------------------------------------------------- passengers tab
+// parameters of the modules (e.g. Cost and income), kept in scn.modules[id]
+function moduleParamsHtml() {
+  if (!kernel) return '';
+  return kernel.list().filter(m => m.status !== 'planned' && m.params.length).map(m => {
+    const d = (scn.modules && scn.modules[m.id]) || {};
+    const groups = [...new Set(m.params.map(q => q.group || ''))];
+    return `<h3>${esc(m.name)}${m.status === 'preview' ? ' <span class="tag">preview</span>' : ''}</h3>` + groups.map(g => `${g ? `<p class="note" style="margin:6px 0 2px"><b>${esc(g)}</b></p>` : ''}<div class="grid2">${m.params.filter(q => (q.group || '') === g).map(q => {
+      const v = d[q.key] != null ? d[q.key] : q.default, shown = q.type === 'pct' ? Math.round(v * 1000) / 10 : v;
+      return `<label class="fld" title="${esc(q.help || '')}">${esc(q.label)}${q.unit ? ` (${esc(q.unit)})` : ''}<input type="number" step="any" data-mk="${esc(m.id)}.${esc(q.key)}" data-t="${q.type === 'pct' ? 'pct' : 'num'}" value="${shown}"></label>`;
+    }).join('')}</div>`).join('') + `<p class="note">${esc(m.summary)} Shown under Results after a run, and in the HTML report.</p>`;
+  }).join('');
+}
+function setModuleValue(id, key, v) { scn.modules = scn.modules || {}; scn.modules[id] = Object.assign({ v: 1 }, scn.modules[id], { [key]: v }); }
 function renderPax() {
   const P = scn.params, el = $('p-pax');
   const f = (l, k, v, t, st) => `<label class="fld">${l}<input type="number" ${st ? `step="${st}"` : ''} data-k="params.${k}" data-t="${t}" value="${v}"></label>`;
@@ -1911,12 +1929,13 @@ function renderPax() {
   <p class="note">Guide lines make walking along them feel shorter, so people follow them when the detour is small. Compare the footfall heatmap with and without them.</p>
   <h3>Service targets (max wait, minutes)</h3>
   <div class="grid2">${S.QUEUE_KINDS.concat('bp').map(k => f(esc(KIND_NAME[k] || k), 'targets.' + k, P.targets[k] != null ? P.targets[k] : 15, 'num')).join('')}</div>
+  ${moduleParamsHtml()}
   <h3>Simulation</h3>
   <div class="grid2">${f('Random seed', 'seed', P.seed, 'int')}${f('Time step (s)', 'dt', P.dt, 'num', '0.05')}
     <label class="fld">Detail<select data-k="params.detail" data-t="str"><option value="people" ${P.detail !== 'groups' ? 'selected' : ''}>Every person (accurate)</option><option value="groups" ${P.detail === 'groups' ? 'selected' : ''}>Groups only (about 3× faster)</option></select></label></div>
   <p class="note">Same seed and settings give the same day, so layouts compare fairly. Change the seed to test a different day. <b>Every person</b>: each passenger has their own body, pace and personal space, and a group can only move as fast as its members get through the crowd. The live view, the whole-day run, the report and the optimiser all use the same setting, so their figures match. <b>Groups only</b> skips that for quick screening; figures then differ slightly.</p>`;
 }
-$('p-pax').addEventListener('change', ev => { const t = ev.target; if (!t.dataset.k) return; pushUndo(); setPath(scn, t.dataset.k, convert(t.value, t.dataset.t)); if (t.dataset.k === 'params.dt') scn.params.dt = Math.min(1, Math.max(0.05, scn.params.dt)); commit('data', { noUndo: true }); renderPax(); });
+$('p-pax').addEventListener('change', ev => { const t = ev.target; if (t.dataset.mk) { const [id, key] = t.dataset.mk.split('.'); pushUndo(); setModuleValue(id, key, convert(t.value, t.dataset.t)); commit('data', { noUndo: true }); renderResults(true); return; } if (!t.dataset.k) return; pushUndo(); setPath(scn, t.dataset.k, convert(t.value, t.dataset.t)); if (t.dataset.k === 'params.dt') scn.params.dt = Math.min(1, Math.max(0.05, scn.params.dt)); commit('data', { noUndo: true }); renderPax(); });
 
 // ---------------------------------------------------------------- results tab
 const KIND_NAME = S.KIND_NAMES;
@@ -1979,6 +1998,7 @@ function renderResults(force) {
   <div class="opsres">${opsSection(R, scn, { h: 'h3', W: 440, t0: sim.t0, t1: sim.t1 })}</div>
   <h3>How busy each unit is (% of open time)</h3>
   ${R.resources.map(r => `<div style="display:grid;grid-template-columns:86px minmax(0,1fr) 92px;gap:8px;align-items:center;font-size:12.5px;margin:4px 0"><span>${esc(r.kind === 'counter' ? 'Counter ' + r.name : r.name)}</span><div class="bar"><i style="width:${Math.min(100, r.utilization)}%;background:${r.mode === 'closed' ? 'var(--line)' : r.utilization > 85 ? 'var(--bad)' : 'var(--ink)'}"></i></div><span style="text-align:right;font-variant-numeric:tabular-nums">${r.mode === 'closed' ? 'closed' : r.utilization + '% · ' + r.openHours + ' h'}</span></div>`).join('')}`;
+  if (kernel) html += kernel.resultsSections(R, scn).map(sc => `<h3>${esc(sc.title)}</h3><div class="modsec" data-mod="${esc(sc.module)}">${sc.html}</div>`).join('');
   $('resBody').innerHTML = html;
   $('qGrp').value = qGroup; $('qGrp').onchange = e => { qGroup = e.target.value; drawQueueChart(); };
   drawAreaChart(); drawQueueChart();
@@ -2023,7 +2043,7 @@ function runDayFast() {
   const tick = () => {
     const tEnd = sim.t1 + 3 * 3600; sim.runUntil(Math.min(tEnd, sim.t + 3600), 150);
     bar.style.width = Math.min(100, (sim.t - sim.t0) / (sim.t1 - sim.t0) * 100) + '%'; hud();
-    if (!sim.finished() && sim.t < tEnd) requestAnimationFrame(tick); else { pr.hidden = true; updateHeat(); renderResults(true); toast('Whole day simulated'); }
+    if (!sim.finished() && sim.t < tEnd) requestAnimationFrame(tick); else { pr.hidden = true; updateHeat(); renderResults(true); toast('Whole day simulated'); if (sim.finished()) { const R = sim.results(); if (kernel) kernel.enrichResults(R, scn); keepRun(R); } }
   };
   tick();
 }
@@ -2360,7 +2380,8 @@ async function htmlReport(base) {
     const R = await runFullDay({ series: true, grids: true });
     const B = base ? { scn: base.scn, label: base.label, R: await runFullDay({ series: true }, base.scn) } : null;
     const images = planImages(R);
-    const html = buildHtmlReport({ scn, R, base: B, images, version: APP_VERSION, generated: new Date().toLocaleString() });
+    const extra = kernel ? kernel.resultsSections(R, scn) : [];
+    const html = buildHtmlReport({ scn, R, base: B, images, version: APP_VERSION, generated: new Date().toLocaleString(), extra });
     lastReportHtml = html;
     await saveFile('report-' + slug(scn.name) + (B ? '-vs-baseline' : '') + '.html', html, 'text/html'); toast('Report ready', 3000);
   } catch (e) { toast('Report failed: ' + e.message, 6000); }
@@ -2397,6 +2418,7 @@ function planImages(R) {
   return out;
 }
 async function saveFile(filename, data, mime) {
+  if (DESKTOP) { const d = data instanceof Blob ? new Uint8Array(await data.arrayBuffer()) : data; try { await DESKTOP.saveFile(filename, d); } catch (e) { toast('Could not save: ' + e.message, 5000); } return; }
   if (downloads) { try { await downloads.save({ filename, data }); return; } catch (e) { if (e && e.code === 'declined') return; } }
   const url = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type: mime || 'application/octet-stream' }));
   const a = document.createElement('a'); a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000);
@@ -2528,7 +2550,7 @@ $('drDxf').onclick = () => { const c = drBuild(); saveFile(drName('zip'), DRW.zi
 $('drCsv').onclick = () => { const c = drBuild(); saveFile(drName('csv'), DRW.postsCSV(c.G, c.area, c.opts.datum), 'text/csv'); };
 
 // ---------------------------------------------------------------- parameters back from the experts' spreadsheet
-const XLSX_URL = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/xlsx.mjs';
+const XLSX_URL = DESKTOP ? './vendor/xlsx.mjs' : 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/xlsx.mjs';
 async function importParams(buf, name) {
   const XLSX = await import(XLSX_URL), wb = XLSX.read(new Uint8Array(buf), { type: 'array' });
   const rows = n => wb.Sheets[n] ? XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: null }) : [];
@@ -2543,6 +2565,7 @@ async function importParams(buf, name) {
     else if (k[0] === 'personaMix') { P.personaMix = Object.assign({}, P.personaMix, { [k[1]]: +v }); out.push(`${key} = ${fmt(+v)}`); }
     else if (k[0] === 'targets') { P.targets = Object.assign({}, P.targets, { [k[1]]: +v }); out.push(`Target ${k[1]} = ${fmt(+v)} min`); }
     else if (k[0] === 'persona') { P.personas = P.personas || {}; P.personas[k[1]] = Object.assign({}, P.personas[k[1]], { [k[2]]: +v }); out.push(`${key} = ${fmt(+v)}`); }
+    else if (k[0] === 'module' && k.length === 3) { setModuleValue(k[1], k[2], typeof v === 'number' ? v : +v); out.push(`${key} = ${fmt(+v)}`); }
     else if (k[0] === 'venue') { const vs = scn.venues.filter(o => o.kind === k[1]); setUnits(vs, k[2], +v, `${k[1]} ${k[2]}`); if (k[1] === 'toilet' && (k[2] === 'capF' || k[2] === 'capM')) vs.forEach(o => { o.capacity = Math.max(1, (o.capF | 0) + (o.capM | 0)); }); }
     else if (k[0] === 'unit') {
       const prop = k[k.length - 1], kind = k.slice(1, -1).join('.');
@@ -2838,6 +2861,63 @@ editMenu.querySelector('div').addEventListener('click', e => {
   if (a === 'undo') undo(); if (a === 'redo') redo(); if (a === 'dup') duplicateSel(); if (a === 'del') deleteSel(); if (a === 'all') selectAllOnFloor(); if (a === 'none') setSel(null); if (a === 'keys') showKeys();
   if (a === 'rot') rotateSel(15);
 });
+// File menu actions that live outside the menu handler: modules list, project library, server (desktop)
+menu.querySelector('div').addEventListener('click', e => {
+  const a = e.target.closest('[data-act]') && e.target.closest('[data-act]').dataset.act;
+  if (a === 'modules') showModules(); if (a === 'library') showLibrary(); if (a === 'saveVersion') saveVersionPrompt(); if (a === 'server') showServer();
+});
+function showHtml(title, html) { $('hTitle').textContent = title; $('hBody').innerHTML = html; $('hModal').classList.add('on'); }
+$('hClose').onclick = () => $('hModal').classList.remove('on');
+$('hModal').addEventListener('click', e => { if (e.target === $('hModal')) $('hModal').classList.remove('on'); });
+function showModules() {
+  if (!kernel) return toast('Modules are still loading');
+  const L = kernel.list(), name = { ready: 'ready', preview: 'preview', planned: 'planned' };
+  showHtml('Modules', `<p class="note" style="margin-top:0">The simulator is built from modules that share one scenario file, one event bus and one results panel. New ones plug in the same way (see docs/MODULE-SDK.md).</p>
+    <table><thead><tr><th>Module</th><th>Status</th><th>What it does</th></tr></thead><tbody>${L.map(m => `<tr><td><b>${esc(m.name)}</b><br><small>${esc(m.id)} ${esc(m.version)}</small></td><td><span class="st ${m.status}">${name[m.status]}</span>${m.error ? `<br><small style="color:var(--bad)">${esc(m.error)}</small>` : ''}</td><td>${esc(m.summary)}</td></tr>`).join('')}</tbody></table>
+    <p class="note"><b>Ready</b>: in use. <b>Preview</b>: works; check its figures before relying on them. <b>Planned</b>: specified, interfaces fixed, not built yet.</p>`);
+}
+// ---- project library (desktop): projects → versions of the scenario → runs with their results
+let libProject = null, libVersion = null;
+async function showLibrary() {
+  if (!DESKTOP) return toast('The project library is in the desktop app');
+  const L = DESKTOP.library, projects = await L.listProjects();
+  if (!libProject && projects[0]) libProject = projects[0].id;
+  const versions = libProject ? await L.listVersions(libProject) : [], runs = libProject ? await L.listRuns(libProject) : [];
+  const when = t => new Date(t).toLocaleString();
+  showHtml('Project library', `<div class="lib"><div><div class="row"><input id="libNew" placeholder="New project name" style="flex:1"><button class="btn sm" id="libAdd">Add</button></div>
+    <ul id="libP">${projects.map(p => `<li data-p="${esc(p.id)}" class="${p.id === libProject ? 'on' : ''}"><b>${esc(p.name)}</b><small>changed ${esc(when(p.updatedAt))}</small></li>`).join('') || '<li class="note">No projects yet</li>'}</ul></div>
+    <div><div class="row"><input id="libLabel" placeholder="Label for a new version, e.g. 12 desks, winter peak" style="flex:1" ${libProject ? '' : 'disabled'}><button class="btn pri sm" id="libSave" ${libProject ? '' : 'disabled'}>Save current layout</button></div>
+    <h3>Versions</h3><table><tbody>${versions.map(v => `<tr><td><b>${esc(v.label)}</b><br><small>${esc(when(v.createdAt))}${v.author ? ' · ' + esc(v.author) : ''} · v${esc(v.appVersion)}</small></td><td style="text-align:right"><button class="btn sm" data-open="${esc(v.id)}">Open</button></td></tr>`).join('') || '<tr><td class="note">No versions saved yet</td></tr>'}</tbody></table>
+    <h3>Runs</h3><table><tbody>${runs.map(r => { const v = versions.find(x => x.id === r.versionId); return `<tr><td>${esc(v ? v.label : '?')}<br><small>${esc(when(r.createdAt))} · ${esc(r.where)}</small></td><td class="n">${r.summary ? `${r.summary.passengers} pax · ${r.summary.missedFlight} missed${r.summary.securityP95 != null ? ` · security p95 ${r.summary.securityP95} min` : ''}` : esc(r.status)}</td></tr>`; }).join('') || '<tr><td class="note">Results are saved here when you run the whole day after opening or saving a version.</td></tr>'}</tbody></table></div></div>
+    <p class="note">Kept on this computer${(await DESKTOP.sync.status()).url ? ' and synced with the server' : ''}. Versions are never overwritten: each save is a new version.</p>`);
+  $('libAdd').onclick = async () => { const n = $('libNew').value.trim(); if (!n) return; const p = await L.createProject(n); libProject = p.id; showLibrary(); };
+  $('libP').onclick = e => { const li = e.target.closest('li[data-p]'); if (li) { libProject = li.dataset.p; showLibrary(); } };
+  $('libSave').onclick = async () => { const v = await L.saveVersion(libProject, JSON.parse(JSON.stringify(scn)), $('libLabel').value.trim() || scn.name || 'Untitled', '', libVersion || undefined); libVersion = v.id; toast('Saved as a new version'); showLibrary(); };
+  $('hBody').querySelectorAll('[data-open]').forEach(b => b.onclick = async () => { const v = await L.getVersion(b.dataset.open); if (!v) return; loadScenario(v.scenario); libVersion = v.id; $('hModal').classList.remove('on'); toast('Opened "' + v.label + '"'); });
+}
+async function saveVersionPrompt() {
+  if (!DESKTOP) return;
+  if (!libProject) return showLibrary();
+  const v = await DESKTOP.library.saveVersion(libProject, JSON.parse(JSON.stringify(scn)), scn.name || 'Untitled', '', libVersion || undefined); libVersion = v.id; toast('Saved a new version to the library');
+}
+// a whole-day run on the desktop is kept with the version it was made from
+async function keepRun(R) { if (DESKTOP && libProject && libVersion) { try { await DESKTOP.library.saveRun(libProject, libVersion, R, scn.params.seed); } catch (e) { console.warn(e); } } }
+async function showServer() {
+  if (!DESKTOP) return;
+  const st = await DESKTOP.sync.status();
+  showHtml('Server connection', `<p class="note" style="margin-top:0">Optional. The app works on its own; with a server, projects, versions and results are shared with colleagues and kept centrally. Ask the administrator for the address and your token.</p>
+    <div class="grid2"><label class="fld">Server address<input id="svUrl" placeholder="https://sim.example.si" value="${esc(st.url || '')}"></label><label class="fld">Your token<input id="svTok" type="password" placeholder="from the administrator"></label>
+    <label class="fld">Sync every (s, 0 = by hand)<input id="svEvery" type="number" value="120"></label></div>
+    <div class="row"><button class="btn pri sm" id="svSave">Save</button><button class="btn sm" id="svNow">Sync now</button><button class="btn sm" id="svOff">Disconnect</button></div>
+    <p class="note" id="svState">${st.lastOk ? 'Last synced ' + esc(new Date(st.lastOk).toLocaleString()) : 'Not synced yet'}${st.lastError ? ' · last problem: ' + esc(st.lastError) : ''}</p>`);
+  $('svSave').onclick = async () => { await DESKTOP.sync.configure($('svUrl').value.trim(), $('svTok').value.trim(), +$('svEvery').value || 0); toast('Server saved'); };
+  $('svOff').onclick = async () => { await DESKTOP.sync.configure('', '', 0); toast('Disconnected: working on this computer only'); showServer(); };
+  $('svNow').onclick = async () => { $('svState').textContent = 'Syncing…'; const r = await DESKTOP.sync.now(); $('svState').textContent = r.ok ? `Done: sent ${r.pushed}, received ${r.pulled}` : 'Could not sync: ' + r.error; };
+}
+if (DESKTOP) {
+  document.querySelectorAll('.desk-only').forEach(b => { b.hidden = false; });
+  DESKTOP.onMenu(a => { if (a === 'library') showLibrary(); if (a === 'saveVersion') saveVersionPrompt(); if (a === 'server') showServer(); });
+}
 function rotateSel(deg) { const L = selList(); if (!L.length || mode !== 'design') return; pushUndo(); for (const s of L) { const o = findObj(s.type, s.id); if (o) { const keep = sel; sel = s; rotateObj(o, deg); sel = keep; } } commit('layout', { noUndo: true }); }
 function showKeys() {
   $('mTitle').textContent = 'Keyboard shortcuts'; $('mNote').textContent = ''; $('mSave').hidden = true;
@@ -2873,4 +2953,4 @@ applyQuality(); buildStatic(); computeFlightColors();
 renderLayout(); renderFlights(false); renderPax(); legend(); syncLvSel();
 { let m0 = 'design'; try { m0 = localStorage.getItem('checkin-sim-mode') || 'design'; } catch (e) { } mode = ''; setMode(m0 === 'sim' ? 'sim' : 'design'); setToolUI('select'); }
 requestAnimationFrame(frame);
-window.__app = { get frames() { return frames; }, htmlReport, keepBaseline, get lastReport() { return lastReportHtml; }, get recorded() { return recorded; }, toggleRecord, liveHeatCells() { if (!LIVE.mesh) return -1; let n = 0; const d = LIVE.tex.image.data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; }, get geo() { return ana.geo; }, get composer() { return composer; }, get follow() { return follow; }, startFollow, followRandom, stopFollow, findParty, setQuality, drawPath(points) { startDraw('path'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, drawQueue(points) { startDraw('queue'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, get flightCol() { return flightCol; }, get ana() { return ana; }, select(type, id) { setSel({ type, id }); }, drawWall(points, kind) { pushUndo(); const w = { id: newId('W', scn.walls), kind: kind || 'wall', level: activeLv, points, thickness: 0.2 }; scn.walls.push(w); commit('layout', { noUndo: true }); return w.id; }, version: APP_VERSION, setLv(l) { activeLv = l; syncLvSel(); renderLayout(); }, get sim() { return sim; }, get scn() { return scn; }, updatePlanCam, sizeLabels, setSel, setView, togglePlay, fitPlan, plan, orbit, walk, runDayFast, renderResults, showTab, setMode, openDrawing, importParams, DRW, get mode() { return mode; }, addObject, get multi() { return multi; }, get selList() { return selList(); }, setTool, get tool() { return tool; }, alignSel, selectAllOnFloor, undo, redo, get measure() { return measure; }, renderOps, get units() { return units; } };
+window.__app = { get kernel() { return kernel; }, showModules, showLibrary, get frames() { return frames; }, htmlReport, keepBaseline, get lastReport() { return lastReportHtml; }, get recorded() { return recorded; }, toggleRecord, liveHeatCells() { if (!LIVE.mesh) return -1; let n = 0; const d = LIVE.tex.image.data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; }, get geo() { return ana.geo; }, get composer() { return composer; }, get follow() { return follow; }, startFollow, followRandom, stopFollow, findParty, setQuality, drawPath(points) { startDraw('path'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, drawQueue(points) { startDraw('queue'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, get flightCol() { return flightCol; }, get ana() { return ana; }, select(type, id) { setSel({ type, id }); }, drawWall(points, kind) { pushUndo(); const w = { id: newId('W', scn.walls), kind: kind || 'wall', level: activeLv, points, thickness: 0.2 }; scn.walls.push(w); commit('layout', { noUndo: true }); return w.id; }, version: APP_VERSION, setLv(l) { activeLv = l; syncLvSel(); renderLayout(); }, get sim() { return sim; }, get scn() { return scn; }, updatePlanCam, sizeLabels, setSel, setView, togglePlay, fitPlan, plan, orbit, walk, runDayFast, renderResults, showTab, setMode, openDrawing, importParams, DRW, get mode() { return mode; }, addObject, get multi() { return multi; }, get selList() { return selList(); }, setTool, get tool() { return tool; }, alignSel, selectAllOnFloor, undo, redo, get measure() { return measure; }, renderOps, get units() { return units; } };

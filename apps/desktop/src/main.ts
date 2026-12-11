@@ -1,0 +1,138 @@
+// Desktop app (Electron). The window shows the same user interface as the web version, served from
+// inside the app (no internet needed: three.js and SheetJS are bundled). The main process adds what a
+// browser cannot do: native file dialogs, a local project library (SQLite), whole-day runs in a separate
+// process, and optional sync with the central server.
+
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell, utilityProcess } from 'electron';
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { join, normalize } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { SyncClient, summarize, type Results, type Scenario, type SyncConfig, type SyncState } from '@tfs/core';
+import { SqliteStore } from '@tfs/store';
+
+const RENDERER = join(__dirname, 'renderer');
+const SMOKE = process.argv.includes('--smoke');
+if (process.env.TFS_USER_DATA) app.setPath('userData', process.env.TFS_USER_DATA); // tests and portable use
+// an airport desktop app talks to nobody but its own server: no Chrome component updates
+app.commandLine.appendSwitch('disable-component-update');
+// machines without a usable GPU (virtual desktops, CI): draw 3D in software instead of failing
+if (SMOKE || process.env.TFS_SOFTWARE_GL) { app.commandLine.appendSwitch('use-angle', 'swiftshader'); app.commandLine.appendSwitch('enable-unsafe-swiftshader'); app.commandLine.appendSwitch('ignore-gpu-blocklist'); }
+
+// the app:// scheme behaves like https (modules, workers, fetch) but reads from the app's own files
+protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }]);
+
+let win: BrowserWindow | null = null;
+let store: SqliteStore;
+let sync: SyncClient;
+const settingsFile = () => join(app.getPath('userData'), 'settings.json');
+type Settings = { sync?: SyncConfig | null; syncState?: SyncState; window?: { w: number; h: number } };
+const readSettings = (): Settings => { try { return JSON.parse(readFileSync(settingsFile(), 'utf8')); } catch { return {}; } };
+const writeSettings = (s: Settings) => writeFileSync(settingsFile(), JSON.stringify(s, null, 2));
+
+function createWindow() {
+  const s = readSettings();
+  win = new BrowserWindow({
+    width: s.window?.w ?? 1600, height: s.window?.h ?? 950, show: !SMOKE, backgroundColor: '#101418', title: 'Terminal flow simulator',
+    webPreferences: { preload: join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false },
+  });
+  win.on('close', () => { if (!win) return; const [w, h] = win.getSize(); writeSettings({ ...readSettings(), window: { w, h } }); });
+  // links to the web open in the browser, not in the app window
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) void shell.openExternal(url); return { action: 'deny' }; });
+  void win.loadURL('app://local/index.html');
+}
+
+function menu() {
+  const send = (act: string) => () => win?.webContents.send('menu', act);
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { label: 'File', submenu: [
+      { label: 'Project library…', accelerator: 'CmdOrCtrl+L', click: send('library') },
+      { label: 'Save version to library', accelerator: 'CmdOrCtrl+S', click: send('saveVersion') },
+      { type: 'separator' },
+      { label: 'Server connection…', click: send('server') },
+      { type: 'separator' }, { role: 'quit' }] },
+    { role: 'editMenu' },
+    { label: 'View', submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
+    { label: 'Window', submenu: [{ label: 'New window', accelerator: 'CmdOrCtrl+Shift+N', click: () => createWindow() }, { role: 'minimize' }] },
+  ]));
+}
+
+/** A whole day in a separate process, so the window stays smooth. */
+function runInBackground(scenario: Scenario): Promise<Results> {
+  return new Promise((resolve, reject) => {
+    const child = utilityProcess.fork(join(__dirname, 'runner.js'), [], { serviceName: 'Simulation run' });
+    child.once('message', (m: { ok: boolean; results?: Results; error?: string }) => { m.ok ? resolve(m.results!) : reject(new Error(m.error)); child.kill(); });
+    child.once('exit', (code) => { if (code) reject(new Error('simulation process stopped (' + code + ')')); });
+    child.postMessage({ scenario, engine: join(RENDERER, 'engine.js') });
+  });
+}
+
+function ipc() {
+  ipcMain.handle('saveFile', async (_e, name: string, data: string | Uint8Array) => {
+    const r = await dialog.showSaveDialog(win!, { defaultPath: join(app.getPath('documents'), name) });
+    if (r.canceled || !r.filePath) return false;
+    writeFileSync(r.filePath, typeof data === 'string' ? data : Buffer.from(data)); return true;
+  });
+  ipcMain.handle('openFile', async (_e, ext: string[]) => {
+    const r = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters: ext.length ? [{ name: 'Files', extensions: ext }] : [] });
+    if (r.canceled || !r.filePaths[0]) return null; const p = r.filePaths[0];
+    return { name: p.split(/[\\/]/).pop(), data: new Uint8Array(readFileSync(p)) };
+  });
+  ipcMain.handle('runInBackground', (_e, scn: Scenario) => runInBackground(scn));
+  // library
+  ipcMain.handle('lib.listProjects', () => store.listProjects());
+  ipcMain.handle('lib.createProject', (_e, name: string, notes?: string) => store.createProject({ name, notes }));
+  ipcMain.handle('lib.saveVersion', (_e, projectId: string, scenario: Scenario, label: string, note?: string, parentId?: string) =>
+    store.saveVersion({ projectId, scenario, label, note, parentId, appVersion: app.getVersion() }));
+  ipcMain.handle('lib.listVersions', (_e, projectId: string) => store.listVersions(projectId));
+  ipcMain.handle('lib.getVersion', (_e, id: string) => store.getVersion(id));
+  ipcMain.handle('lib.saveRun', (_e, projectId: string, versionId: string, results: Results, seed: number) =>
+    store.saveRun({ projectId, versionId, results, seed, where: 'desktop', status: 'done', summary: summarize(results), engineVersion: app.getVersion(), finishedAt: new Date().toISOString() }));
+  ipcMain.handle('lib.listRuns', (_e, projectId: string) => store.listRuns(projectId));
+  // sync
+  ipcMain.handle('sync.configure', (_e, url: string, token: string, every: number) => { const cfg = url ? { url, token, every } : null; writeSettings({ ...readSettings(), sync: cfg }); sync.configure(cfg); });
+  ipcMain.handle('sync.now', () => sync.syncNow());
+  ipcMain.handle('sync.status', () => { const s = readSettings(); return { url: s.sync?.url, lastOk: s.syncState?.lastOk, lastError: s.syncState?.lastError }; });
+}
+
+app.whenReady().then(async () => {
+  protocol.handle('app', (req) => {
+    const p = normalize(decodeURIComponent(new URL(req.url).pathname)).replace(/^([\\/])+/, '');
+    const file = join(RENDERER, p);
+    if (!file.startsWith(RENDERER) || !existsSync(file)) return new Response('not found', { status: 404 });
+    return net.fetch(pathToFileURL(file).toString());
+  });
+  const dir = app.getPath('userData'); mkdirSync(dir, { recursive: true });
+  store = new SqliteStore(join(dir, 'library.db'));
+  const st = readSettings();
+  sync = new SyncClient(store, st.sync ?? null, st.syncState ?? { pushed: 0, pulled: 0 }, (s) => writeSettings({ ...readSettings(), syncState: s }), (u, i) => net.fetch(u, i as RequestInit) as never);
+  if (st.sync?.every) sync.start();
+  ipc(); menu(); createWindow();
+  if (SMOKE) void smoke();
+});
+app.on('window-all-closed', () => { if (process.platform !== 'darwin' || SMOKE) app.quit(); });
+app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
+
+/** `electron . --smoke`: start, load the interface, use the library and a background run, print a report, quit. */
+async function smoke() {
+  const out: Record<string, unknown> = { electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node };
+  const consoleErrors: string[] = []; out.consoleErrors = consoleErrors;
+  win!.webContents.on('console-message', (e) => { const ev = e as unknown as { level: string; message: string }; if (ev.level === 'error' || ev.level === 'warning') consoleErrors.push(String(ev.message).slice(0, 300)); });
+  try {
+    await new Promise<void>(r => win!.webContents.once('did-finish-load', () => r()));
+    const E = (js: string) => win!.webContents.executeJavaScript(js);
+    for (let i = 0; i < 60 && !(await E('!!window.__app')); i++) await new Promise(r => setTimeout(r, 500));
+    out.ui = await E('({ version: __app.version, desktop: !!window.desktop, modules: (__app.kernel ? __app.kernel.list().map(m => m.id + ":" + m.status) : []), webgl: !!document.querySelector("canvas") })');
+    const p = await store.createProject({ name: 'Smoke test' });
+    const scn = await E('JSON.parse(JSON.stringify(__app.scn))');
+    const v = await store.saveVersion({ projectId: p.id, scenario: scn, label: 'from smoke test', appVersion: app.getVersion() });
+    scn.params.detail = 'groups'; scn.flights = scn.flights.slice(0, 4); scn.arrivals = [];
+    const t0 = Date.now(); const r = await runInBackground(scn); out.runSeconds = (Date.now() - t0) / 1000;
+    const run = await store.saveRun({ projectId: p.id, versionId: v.id, seed: 7, where: 'desktop', status: 'done', results: r, summary: summarize(r), engineVersion: app.getVersion() });
+    out.library = { projects: (await store.listProjects()).length, versions: (await store.listVersions(p.id)).length, run: run.summary };
+    if (process.env.TFS_SHOT) { win!.setSize(1600, 950); await E('__app.setMode && __app.setMode("simulate"); __app.setView && __app.setView("orbit"); __app.sim.runUntil(__app.sim.t0 + 3 * 3600); true'); await new Promise(r => setTimeout(r, 3000)); writeFileSync(process.env.TFS_SHOT, (await win!.webContents.capturePage()).toPNG()); }
+    out.ok = true;
+  } catch (e) { out.ok = false; out.error = String((e as Error)?.stack ?? e); }
+  console.log('SMOKE ' + JSON.stringify(out));
+  app.exit(out.ok ? 0 : 1);
+}
+

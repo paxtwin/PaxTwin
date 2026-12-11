@@ -1,0 +1,37 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "lib": [
+      "ES2022",
+      "DOM"
+    ],
+    "types": [
+      "node"
+    ],
+    "isolatedModules": true,
+    "verbatimModuleSyntax": false,
+    "paths": {
+      "@tfs/core": [
+        "./packages/core/src/index.ts"
+      ],
+      "@tfs/store": [
+        "./packages/store/src/index.ts"
+      ],
+      "@tfs/module-*": [
+        "./packages/modules/*/src/index.ts"
+      ]
+    },
+    "allowImportingTsExtensions": true
+  },
+  "include": [
+    "packages/*/src/**/*.ts",
+    "packages/modules/*/src/**/*.ts",
+    "apps/*/src/**/*.ts",
+    "tests/**/*.ts"
+  ]
+}

@@ -1,3 +1,8 @@
 node_modules/
 *.cpuprofile
 node_modules
+dist/
+build/
+*.db
+*.db-wal
+*.db-shm

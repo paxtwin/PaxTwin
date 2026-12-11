@@ -1,0 +1,7 @@
+{
+  "name": "@tfs/server",
+  "version": "5.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Central server: projects, versions, parameter sets, runs, sync"
+}

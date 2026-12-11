@@ -3,7 +3,7 @@
    Units: metres, seconds. World: x along entrance wall (0..hall.w), z depth (0 = counter wall .. hall.d = entrance wall). */
 (function (root) {
   'use strict';
-  const VERSION = '4.2';
+  const VERSION = '5.0';
   const DEG = Math.PI / 180;
 
   // ---------- small helpers ----------

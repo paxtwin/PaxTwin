@@ -155,7 +155,7 @@ export function opsSection(R, scn, opts = {}) {
   return out;
 }
 
-export function buildReport({ scn, R, base, images, version, generated }) {
+export function buildReport({ scn, R, base, images, version, generated, extra }) {
   const K = kpis(R, scn), KB = base ? kpis(base.R, base.scn) : null, F = findings(R);
   const tile = (k, i) => {
     const b = KB ? KB[i] : null; let delta = '';
@@ -237,6 +237,7 @@ ${(R.connectors || []).length ? table(['Link', 'Kind', 'Up', 'Down', 'Mean wait 
 
 ${(images || []).length ? `<h2>Layout and footfall</h2><p class="note">Plan of each floor; the warm overlay shows where people spent most time over the day.</p>${images.map(im => `<div class="img"><h3>${esc(im.title)}</h3><img src="${im.src}" alt="${esc(im.title)}"></div>`).join('')}` : ''}
 
+${(extra || []).map(sc => `<h2>${esc(sc.title)}</h2>${sc.html}`).join('')}
 <h2>Assumptions</h2>
 <div class="card note">Seed ${esc(scn.params.seed)} · time step ${esc(scn.params.dt)} s · demand ${Math.round((scn.params.demandScale || 1) * 100)}% · passengers arrive on average ${esc(scn.params.showMean)} min before departure (± ${esc(scn.params.showSd)}) · check-in ${esc(scn.params.ciOpen)}–${esc(scn.params.ciClose)} min before departure · walking ${esc(scn.params.walkSpeed)} m/s · personal bubble ${esc(scn.params.bubble)} m · first bag ${esc(scn.params.bagFirst)} min after arrival, unloading ${esc(scn.params.unloadRate)} bags/min · ${Math.round((scn.params.meetShare || 0) * 100)}% of arriving parties met.
 Layout: ${(scn.counters || []).length} counters, ${(scn.kiosks || []).length} kiosks, ${(scn.queues || []).length} queues, ${(scn.stations || []).length} other units, ${lv.length} floor${lv.length > 1 ? 's' : ''}. All figures are from one simulated day with these settings; run several seeds or compare layouts with the same seed before drawing firm conclusions.</div>

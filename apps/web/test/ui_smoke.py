@@ -5,8 +5,9 @@ Needs: pip install playwright (and a Chrome/Chromium), three.module.js 0.170.0 l
 Exit code 0 = all checks passed."""
 import asyncio, json, os, sys, threading, http.server, functools, tempfile
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-THREE = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, 'node_modules/three/build/three.module.js')
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+ROOT = os.path.join(REPO, 'dist', 'web')  # built by: node tools/build.mjs web
+THREE = sys.argv[1] if len(sys.argv) > 1 else os.path.join(REPO, 'node_modules/three/build/three.module.js')
 CHROME = os.environ.get('CHROME', '/usr/bin/google-chrome')
 results = []
 
@@ -317,6 +318,17 @@ async def main():
         # results after an hour
         await E('__app.sim.runUntil(__app.sim.t0 + 3600)'); await E("__app.showTab('results')"); await pg.wait_for_timeout(800)
         check('results panel fills in', await E("document.querySelectorAll('#resBody .kpi').length") >= 6)
+
+        # modules: cost and income in the results, module list, module parameters
+        txt = await E("document.getElementById('resBody').textContent")
+        check('module results: cost and income section', 'Cost and income' in txt and 'Net for the day' in txt, txt[-200:])
+        await E("__app.showModules()"); await pg.wait_for_timeout(200)
+        mods = await E("document.getElementById('hBody').textContent")
+        check('modules list: terminal, cost and income, planned sortation/airside/staff', all(x in mods for x in ['Terminal passenger flow', 'Cost and income', 'Baggage sortation', 'Apron, taxiways and runway', 'Staff planning', 'planned']), mods[:120])
+        await E("document.getElementById('hModal').classList.remove('on')")
+        await E("__app.showTab('pax')"); await pg.wait_for_timeout(300)
+        await pg.fill('#p-pax input[data-mk="finance.rateCheckin"]', '40'); await pg.dispatch_event('#p-pax input[data-mk="finance.rateCheckin"]', 'change'); await pg.wait_for_timeout(200)
+        check('module parameter edits are kept in the scenario', await E("(__app.scn.modules||{}).finance && __app.scn.modules.finance.rateCheckin") == 40)
 
         check('no errors at the end', not errors, '; '.join(errors[:3]))
         await b.close()

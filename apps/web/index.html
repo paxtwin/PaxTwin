@@ -54,12 +54,15 @@ body.m-sim .tools,body.m-sim .ruler-note{display:none!important}
 #bRight{display:none}
 </style>
 <claude-header class="top" id="top">
-  <span class="brand">Terminal flow simulator <span id="ver" class="ver" title="App version">v4.2.0</span></span>
+  <span class="brand">Terminal flow simulator <span id="ver" class="ver" title="App version">v5.0.0</span></span>
   <div class="seg mode" role="group" aria-label="Workspace">
     <button id="mDesign" aria-pressed="true" title="Design the terminal: walls, units, queues, shops (D)">Design</button><button id="mSim" aria-pressed="false" title="Set operations and run the day (S)">Simulate</button>
   </div>
   <div class="menu" id="fileMenu"><button class="btn" id="bFile" aria-haspopup="true">File ▾</button>
     <div>
+      <button data-act="library" class="desk-only" hidden>Project library… <kbd>Ctrl L</kbd></button>
+      <button data-act="saveVersion" class="desk-only" hidden>Save version to library <kbd>Ctrl S</kbd></button>
+      <button data-act="server" class="desk-only" hidden>Server connection…</button>
       <button data-act="new">New sample terminal</button>
       <button data-act="openScn">Open scenario (.json)…</button>
       <button data-act="saveScn">Save scenario (.json)</button>
@@ -76,6 +79,7 @@ body.m-sim .tools,body.m-sim .ruler-note{display:none!important}
       <button data-act="html">HTML report…</button>
       <button data-act="report">Export run data (.json)</button>
       <button data-act="summary">Copy summary for Claude</button>
+      <button data-act="modules">Modules…</button>
     </div>
   </div>
   <div class="menu" id="editMenu"><button class="btn" id="bEdit" aria-haspopup="true">Edit ▾</button>
@@ -206,6 +210,9 @@ td input,td select{height:28px;border:1px solid var(--line);border-radius:6px;ba
 .loading{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute);font-weight:600}
 .modal{position:fixed;inset:0;background:rgba(10,14,18,.45);display:none;place-items:center;z-index:50;padding:16px}
 .modal.on{display:grid}
+#hBody table{width:100%;border-collapse:collapse;font-size:12.5px}#hBody td,#hBody th{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}#hBody .st{font-size:11px;font-weight:800;border-radius:6px;padding:1px 6px;white-space:nowrap}
+#hBody .st.ready{background:#d7f0e1;color:#14532d}#hBody .st.preview{background:#fdf1c7;color:#6b4e00}#hBody .st.planned{background:#e6e8ec;color:#3b4350}
+#hBody .lib{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:14px}#hBody .lib ul{list-style:none;margin:0;padding:0;max-height:52vh;overflow:auto}#hBody .lib li{padding:6px 8px;border-radius:8px;cursor:pointer}#hBody .lib li.on{background:color-mix(in srgb,var(--yel) 35%,transparent)}#hBody .lib li small{display:block;color:var(--mute)}
 .modal>div{background:var(--bg);border-radius:14px;padding:16px;width:min(760px,100%);max-height:90vh;display:flex;flex-direction:column;gap:10px}
 .modal textarea{width:100%;flex:1;min-height:320px;border:1px solid var(--line);border-radius:10px;padding:10px;font:12px/1.4 ui-monospace,Menlo,monospace;background:var(--field);resize:vertical}
 @media (max-width:900px){body{overflow:auto}.app,body.m-sim .app{grid-template-columns:1fr;height:auto}.stage{height:70vh;order:-1}.side{border-right:0}.pane{max-height:none}.side.right{position:static;display:flex;width:auto;box-shadow:none}#bRight{display:none}}
@@ -312,6 +319,10 @@ body.m-sim #p-insp>h3,body.m-sim #warnList{display:none}
   <p class="note" id="mNote" style="margin:0"></p>
   <textarea id="mText" spellcheck="false"></textarea>
   <div class="row"><button class="btn pri sm" id="mCopy">Copy to clipboard</button><button class="btn sm" id="mSave" hidden>Save file</button></div>
+</div></div>
+<div class="modal" id="hModal"><div style="width:min(860px,96vw)">
+  <div class="row" style="justify-content:space-between"><strong id="hTitle"></strong><button class="btn sm" id="hClose">Close</button></div>
+  <div id="hBody" style="overflow:auto;min-height:120px"></div>
 </div></div>
 <div class="modal" id="mapModal"><div>
   <div class="row" style="justify-content:space-between"><strong>Import flight schedule</strong><button class="btn sm" id="mapClose">Cancel</button></div>

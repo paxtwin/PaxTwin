@@ -1,5 +1,36 @@
 # Changelog
 
+## v5.0.0 — 2026-12-11
+A desktop app, a module system and the foundation for a central server. The web version keeps working as before.
+
+New in the simulator
+- **Exit paths after desks and kiosks.** Draw the route people take when they leave a desk, kiosk or unit (toolbar "Exit path", key E). It picks up the desks along it; set where it leads (any next step, security, bag drop, exit …). Parties follow it, then carry on as usual. Shown as a green dashed line with arrows on the plan and on technical drawings (DXF layer EXIT_PATHS).
+- **Women and men.** Each person is a woman or a man (share set under Passengers → Women and men; default 50 %). Toilets have a ladies' and a gents' side with their own places and queues; women stay 1.5× as long by default (studies of public toilets report about 90 s against 60 s), so ladies' queues form first. Groups take turns when a side is too small for all of them; each side lets people in in order of arrival, and someone queueing outside the toilets leaves when their flight is called. Results and the report show ladies' and gents' queues separately. In 3D, women are a little shorter on average and most have longer hair; "Colour → women and men" shows who is who.
+- **Custom dimensions on layouts.** Dimension tool (D in Design): drag between two points; ends snap to corners, posts and wall points (hold Alt to place freely). Edit the text or the offset in the card. Printed on technical drawings and exported to DXF (layer DIMS). The measure tool snaps the same way.
+- **Modules.** File → Modules… lists what the simulator is built from: the terminal model (ready), **cost and income** (preview, working), **baggage sortation**, **apron/taxiways/runway** and **staff rostering** (planned: specified, interfaces fixed).
+- **Cost and income** for the simulated day: staff hours and equipment the run used against passenger and security charges, desk rent and concessions; net per departing passenger. Rates under Passengers → Cost and income or in the experts' spreadsheet (`module.finance.*`). Placeholder rates are flagged until set.
+
+Desktop app (Electron 45, Chrome 156, Node 24)
+- Same interface, works fully offline (three.js, SheetJS and the font are inside the app).
+- Native save and open dialogs; whole-day runs in a separate process so the window stays smooth.
+- **Project library** (File → Project library…, Ctrl+L): projects, saved versions of a layout (never overwritten), and every whole-day run kept with the version it came from. Stored on the computer (SQLite).
+- **Server connection** (optional): sync projects, versions and results with a central server; works offline and catches up later.
+- Windows installer with `npm run dist:win`.
+
+Server (foundation)
+- Node server with SQLite: projects, versions, expert parameter sets, runs; can run simulations itself in worker threads; sync endpoint for the desktop app; bearer tokens per user. API in `apps/server/openapi.yaml`.
+
+Code
+- TypeScript monorepo: `packages/core` (kernel, event bus, module contract, scenario and library types, sync), `packages/store` (SQLite), `packages/engine`, `packages/modules/*`, `apps/web`, `apps/desktop`, `apps/server`. Build with esbuild (`npm run build`). Docs in `docs/`: architecture, module SDK, event catalogue, backend, module specs.
+- The engine stays JavaScript for now (typed through `index.d.ts`); it is ported to TypeScript in slices behind the existing tests.
+
+Fixes
+- Parties walking to their welcomers could get stuck against a barrier after passing a doorway waypoint too early; they now re-plan their path when wedged (every arriving passenger leaves in the sample day; the day ends three hours earlier).
+- A party that planned "toilets, then shop" could walk into a shop after it closed; closed venues are now skipped on arrival.
+- Editing a field in the selection card and pressing Escape could redraw the card twice and raise an error.
+- The starting scenario is normalised, so scenarios saved by older versions open with the new fields.
+- Desk-allocation test no longer counts parties arriving less than 45 minutes before departure as allocation failures; the "small steps = one run" test now stops exactly at the end time.
+
 ## v4.2.0 — 2026-12-11
 - Technical drawings of a layout (File → Technical drawing): a scaled plan on A4–A1 (1:50 to 1:1000, or fitted), with a frame, coordinate ticks from a datum you choose, a title block (title, project, floor, scale, date, drawn by, drawing no.), scale bar, legend and plan arrow. Walls at true thickness, desks and units with their sizes, queue belts and numbered posts, IN/OUT arrows, and dimensions: overall size of each queue, lane width, lanes × length, belt length, posts and capacity, and the coordinates of each queue's first post.
 - Second and third sheets: bill of materials for queue barriers (belt metres and posts per queue and in total), a schedule of units with centre coordinates, size and rotation, and the coordinates of every belt post from the datum.

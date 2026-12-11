@@ -1,0 +1,6 @@
+{
+  "name": "@tfs/desktop",
+  "version": "5.0.0",
+  "private": true,
+  "description": "Electron desktop app"
+}

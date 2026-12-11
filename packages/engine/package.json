@@ -1,0 +1,8 @@
+{
+  "name": "@tfs/engine",
+  "version": "5.0.0",
+  "private": true,
+  "main": "engine.js",
+  "types": "index.d.ts",
+  "description": "Terminal passenger-flow engine (UMD: browser global CheckinSim, or require())"
+}
