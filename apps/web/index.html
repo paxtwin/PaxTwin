@@ -54,7 +54,7 @@ body.m-sim .tools,body.m-sim .ruler-note{display:none!important}
 #bRight{display:none}
 </style>
 <claude-header class="top" id="top">
-  <span class="brand">Terminal flow simulator <span id="ver" class="ver" title="App version">v5.2.0</span></span>
+  <span class="brand">Terminal flow simulator <span id="ver" class="ver" title="App version">v5.3.0</span></span>
   <div class="seg mode" role="group" aria-label="Workspace">
     <button id="mDesign" aria-pressed="true" title="Design the terminal: walls, units, queues, shops (D)">Design</button><button id="mSim" aria-pressed="false" title="Set operations and run the day (S)">Simulate</button>
   </div>
@@ -137,6 +137,9 @@ h3:first-child{margin-top:4px}
 .chip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:999px;padding:3px 9px;font-size:12px;cursor:pointer;background:var(--field);font-weight:600;user-select:none}
 .chip input{margin:0}
 .chip.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#bFlowMap.on{background:#000;color:#fff;border-color:#000}
+#bFmPng[hidden]{display:none!important}
+#heatLeg .fmbar{margin:0 2px}
 .note{font-size:12px;color:var(--mute);margin:6px 0 0}
 .warn{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;padding:7px 8px;border-radius:8px;cursor:pointer;border:1px solid transparent}
 .warn:hover{border-color:var(--line)}
@@ -271,6 +274,8 @@ body.m-sim #p-insp>h3,body.m-sim #warnList{display:none}
       <div class="row"><label>Colour <select id="colorBy"><option value="natural">natural look</option><option value="area">journey stage</option><option value="airline">airline</option><option value="flight">flight</option><option value="oneflight">one flight</option><option value="route">process</option><option value="comfort">personal space</option><option value="sex">women and men</option><option value="state">activity</option></select></label>
       <select id="fSel" hidden aria-label="Flight to highlight"></select>
       <label>Heat <select id="heat"><option value="off">off</option><option value="now">people per m² now</option><option value="flow">walked, last 10 min</option><option value="over">crowding, whole day</option><option value="occ">footfall, whole day</option></select></label>
+      <button class="btn sm" id="bFlowMap" title="Flow map: the plan in white on black with only the heat map, no people drawn (the run is unchanged)">Flow map</button>
+      <button class="btn sm" id="bFmPng" hidden title="Save the flow map as a picture (PNG)">Save PNG</button>
       <button class="btn sm" id="bFollow" title="Click a passenger to ride along with them (F = random passenger)">Follow</button>
       <button class="btn sm" id="bRec" title="Record the view as a video (WebM) for presentations">● Record</button>
       <label>Graphics <select id="quality"><option value="cinematic">cinematic</option><option value="real">realistic</option><option value="fast">fast</option></select></label>

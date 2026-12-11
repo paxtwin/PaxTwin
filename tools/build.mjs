@@ -62,7 +62,7 @@ async function desktop() {
   await build({ ...common, entryPoints: [r('apps/desktop/src/runner.ts')], outfile: join(out, 'runner.js') });
   writeFileSync(join(out, 'package.json'), JSON.stringify({
     name: 'terminal-flow-simulator', productName: 'Terminal flow simulator', version: pkg.version, main: 'main.js', description: pkg.description, author: 'Airport operations',
-    build: { appId: 'si.airport.terminal-flow-simulator', productName: 'Terminal flow simulator', directories: { output: '../installers' }, files: ['**/*'], artifactName: '${productName} Setup ${version}.${ext}', win: { target: [{ target: 'nsis', arch: ['x64'] }], signAndEditExecutable: false }, nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true, createDesktopShortcut: true, createStartMenuShortcut: true, shortcutName: 'Terminal flow simulator' }, mac: { category: 'public.app-category.business' }, linux: { target: 'AppImage' }, electronVersion: pkg.devDependencies.electron },
+    build: { appId: 'si.airport.terminal-flow-simulator', productName: 'Terminal flow simulator', directories: { output: '../installers' }, files: ['**/*'], artifactName: '${productName} Setup ${version}.${ext}', win: { target: [{ target: 'nsis', arch: ['x64'] }], signAndEditExecutable: false }, portable: { artifactName: '${productName} ${version} portable.${ext}' }, nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true, createDesktopShortcut: true, createStartMenuShortcut: true, shortcutName: 'Terminal flow simulator' }, mac: { category: 'public.app-category.business' }, linux: { target: 'AppImage' }, electronVersion: pkg.devDependencies.electron },
   }, null, 2));
   return out;
 }

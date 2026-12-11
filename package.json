@@ -1,6 +1,6 @@
 {
   "name": "terminal-flow-simulator",
-  "version": "5.2.0",
+  "version": "5.3.0",
   "private": true,
   "description": "Passenger-flow simulator for small airport terminals: web, desktop (Electron) and server",
   "workspaces": [
@@ -28,7 +28,7 @@
     "start:desktop": "npm run build:desktop && electron dist/desktop",
     "start:server": "npm run build:server && node dist/server/server.js",
     "dist:win": "npm run build:desktop && electron-builder --projectDir dist/desktop --win nsis",
-    "dist:win:portable": "npm run build:desktop && electron-builder --projectDir dist/desktop --win portable -c.portable.artifactName=\"${productName} ${version} portable.${ext}\"",
+    "dist:win:portable": "npm run build:desktop && electron-builder --projectDir dist/desktop --win portable",
     "dist:mac": "npm run build:desktop && electron-builder --projectDir dist/desktop --mac dmg",
     "dist:linux": "npm run build:desktop && electron-builder --projectDir dist/desktop --linux AppImage"
   },

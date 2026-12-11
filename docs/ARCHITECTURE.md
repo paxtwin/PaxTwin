@@ -4,7 +4,7 @@ One simulator, three ways to run it, built from modules that share one scenario 
 
 ```
                 ┌──────────────────────── apps/web (the user interface) ────────────────────────┐
-                │ app.js · gfx.js (three.js) · drawing.js · report.js · worker.js · modules.js  │
+                │ app · gfx (three.js) · drawing · flowmap · report · worker · kernel (src/*.ts)│
                 └───────────────┬─────────────────────────────┬──────────────────────────────────┘
                      browser / Claude artifact          apps/desktop (Electron)
                      localStorage, downloads           main: files, library (SQLite), runs, sync
@@ -43,7 +43,7 @@ One simulator, three ways to run it, built from modules that share one scenario 
 | `packages/core/src` | `kernel.ts`, `events.ts`, `module.ts`, `scenario.ts`, `store.ts`, `memory-store.ts`, `sync.ts`, `platform.ts` |
 | `packages/store/src/sqlite.ts` | The library on SQLite (WAL mode). |
 | `packages/modules/*` | One folder per module. `finance` works; the others fix interfaces for the specs in `docs/specs`. |
-| `apps/web` | The interface: `index.html` and `src/*.ts` (app, gfx, report, drawing, worker, kernel), bundled to `app.js` and `worker.js`. |
+| `apps/web` | The interface: `index.html` and `src/*.ts` (app, gfx, report, drawing, flowmap, worker, kernel), bundled to `app.js` and `worker.js`. |
 | `apps/desktop/src` | `main.ts` (window, `app://` scheme, menus, IPC, library, sync), `preload.ts`, `runner.ts`. |
 | `apps/server` | `src/server.ts`, `openapi.yaml`. |
 | `tools/build.mjs` | Builds `dist/web`, `dist/desktop`, `dist/server`, `build/tests` with esbuild. |

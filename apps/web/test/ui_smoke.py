@@ -390,6 +390,29 @@ async def main():
             if await E("!!__app.lastReps"): break
         reps = await E("__app.lastReps && [__app.lastReps.n, __app.lastReps.rows.length, document.getElementById('repOut').textContent.includes('95% range')]")
         check('repeat runs: mean and 95% range per figure', reps and reps[0] == 2 and reps[1] >= 4 and reps[2], str(reps))
+
+        # flow map: white outlines on black with only the heat map, no people drawn; the run underneath is unchanged
+        from PIL import Image
+        import io
+        async def dark_share():
+            await pg.wait_for_timeout(600); box = await (await pg.query_selector('#cv')).bounding_box()
+            png = await pg.screenshot(clip={'x': box['x'] + box['width'] * 0.25, 'y': box['y'] + box['height'] * 0.4, 'width': box['width'] * 0.5, 'height': box['height'] * 0.3})
+            px = list(Image.open(io.BytesIO(png)).convert('L').getdata()); return sum(1 for v in px if v < 25) / len(px)
+        await E("document.getElementById('hModal').classList.remove('on'); document.getElementById('modal').classList.remove('on'); __app.setView('plan'); __app.setLv('L0'); __app.fitPlan()"); before = await dark_share()
+        await pg.click('#bFlowMap'); after = await dark_share()
+        fm = await E("[__app.flowMap, document.getElementById('heat').value, !document.getElementById('bFmPng').hidden, __app.sim.active.length]")
+        check('flow map: the plan turns black with the heat map, no people drawn; Save PNG offered', fm[0] and fm[1] != 'off' and fm[2] and after > 0.5 and before < 0.1, f"dark {before:.2f} -> {after:.2f} {fm}")
+        img = await E("(()=>{const c=__app.flowMapImage('L0','occ',600); if(!c) return null; const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data; let blk=0,col=0,wht=0; for(let i=0;i<d.length;i+=4){const r=d[i],g=d[i+1],b=d[i+2]; if(r<12&&g<12&&b<12) blk++; else if(r>240&&g>240&&b>240) wht++; else if(r>g+30) col++;} return [c.width, blk/(d.length/4), col, wht]})()")
+        check('flow map picture: black background, white outlines and coloured footfall', img and img[0] == 600 and img[1] > 0.4 and img[2] > 200 and img[3] > 200, str(img))
+        await E("__app.setView('orbit')"); await pg.wait_for_timeout(300)
+        check('leaving the plan view switches the flow map off', not await E("__app.flowMap"))
+        await E("__app.setView('plan')")
+        await pg.click('#htmlRep')
+        for _ in range(300):
+            await pg.wait_for_timeout(1000)
+            if 'Flow map' in (await E('__app.lastReport') or ''): break
+        rep = await E('__app.lastReport') or ''
+        check('HTML report has a flow map picture per floor', rep.count('alt="Flow map') >= 1 and 'data:image/jpeg' in rep, str(rep.count('alt="Flow map')))
         await E("document.getElementById('hModal').classList.remove('on')")
 
         check('no errors at the end', not errors, '; '.join(errors[:3]))

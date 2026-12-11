@@ -1,5 +1,15 @@
 # Changelog
 
+## v5.3.0 — 2026-12-11
+New
+- **Flow map** (Simulate → plan view → Flow map): the floor as specialist pedestrian tools present it — black background, walls solid white, units outlined in white, entrances and exits in teal, only the heat map on top (dark purple → red → orange → pale yellow), no passengers, labels or furniture. Any heat kind: people per m² now, walked in the last 10 minutes, crowding or footfall over the run. Only the presentation changes; the run underneath still simulates every person and gives the same results. Pan, zoom, floors and Record work as usual; switching to 3D or Walk turns it off.
+- **Save PNG**: the flow map as a 2000-pixel picture with caption, scale bar and colour key.
+- **HTML report**: a whole-run footfall flow map for each floor people used.
+- The problem list shows unreachable queues with their own icon.
+
+Tests
+- Browser: the plan turns black with the flow map on (measured on screen), the PNG has a black background, white outlines and coloured footfall, leaving the plan view switches it off, the report carries a flow map per floor. 76 checks.
+
 ## v5.2.0 — 2026-12-11
 New
 - **Your own unit types** (palette → Your unit types): service steps inserted into the journey (where, who, what share, process times, staffed positions, one at a time or whole group), venues (capacity, stay, appetite, spend, behaves like a shop or food), seating and props. Changes apply to every unit made from a type; who uses a service step is fixed per passenger.

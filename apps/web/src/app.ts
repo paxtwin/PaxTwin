@@ -8,9 +8,10 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import * as GFX from './gfx';
 import { buildReport as buildHtmlReport, opsSection } from './report';
 import * as DRW from './drawing';
+import * as FM from './flowmap';
 import { createKernel } from './kernel';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-export const APP_VERSION = '5.2.0';
+export const APP_VERSION = '5.3.0';
 
 const S: any = (window as any).CheckinSim;
 const $ = (id: string): any => document.getElementById(id);
@@ -266,6 +267,7 @@ function styleMaterials() {
   TX.ceiling.repeat.set(scn.hall.w / 2.4, scn.hall.d / 2.4);
 }
 function buildStatic() {
+  fmDirty = true;
   staff.length = 0; styleMaterials();
   for (const d of disposables) d.dispose(); disposables.length = 0; labels = [];
   staticGroup.traverse(o => { if (o.isInstancedMesh || o.userData.ownGeo) o.geometry.dispose(); });
@@ -767,7 +769,7 @@ function buildLiveHeat() {
   LIVE.mesh = new THREE.Mesh(new THREE.PlaneGeometry(W, Dd).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: LIVE.tex, transparent: true, depthWrite: false, toneMapped: false }));
   LIVE.mesh.scale.z = -1; LIVE.mesh.position.set(W / 2, elevOf(activeLv) + 0.05, Dd / 2); LIVE.mesh.renderOrder = 3; LIVE.mesh.layers.set(1); scene.add(LIVE.mesh);
   leg.hidden = false; leg.style.display = '';
-  leg.innerHTML = heatMode === 'now' ? DENS_STOPS.map(([v, c]) => `<span><i style="background:rgb(${c[0]},${c[1]},${c[2]})"></i>${v}${v === 2.2 ? '+' : ''}</span>`).join('') + '<span class="note">people per m² (above 1 is crowded, above 2 is a crush)</span>'
+  leg.innerHTML = flowMap ? FM.fmLegendHtml(heatMode) : heatMode === 'now' ? DENS_STOPS.map(([v, c]) => `<span><i style="background:rgb(${c[0]},${c[1]},${c[2]})"></i>${v}${v === 2.2 ? '+' : ''}</span>`).join('') + '<span class="note">people per m² (above 1 is crowded, above 2 is a crush)</span>'
     : '<span><i style="background:rgb(255,214,170)"></i>few</span><span><i style="background:rgb(176,26,0)"></i>many people passed</span><span class="note">fades over about 10 minutes</span>';
   updateLiveHeat();
 }
@@ -784,18 +786,19 @@ function updateLiveHeat() {
   for (let j = 0; j < Dd; j++) for (let i = 0; i < W; i++) { let v = 0; for (let k = -1; k <= 1; k++) { const ii = i + k; if (ii >= 0 && ii < W) v += cnt[j * W + ii] * K[k + 1]; } tmp[j * W + i] = v; }
   for (let j = 0; j < Dd; j++) for (let i = 0; i < W; i++) { let v = 0; for (let k = -1; k <= 1; k++) { const jj = j + k; if (jj >= 0 && jj < Dd) v += tmp[jj * W + i] * K[k + 1]; } cnt[j * W + i] = v; }
   const img = LIVE.tex.image.data;
-  if (heatMode === 'now') { for (let i = 0; i < W * Dd; i++) densColor(cnt[i] * 1.6, img, i * 4); } // 1.6: undo the smoothing's spread at a crowd's core
+  if (heatMode === 'now') { for (let i = 0; i < W * Dd; i++) flowMap ? FM.fmColor(cnt[i] * 1.6 / 2.2, img, i * 4) : densColor(cnt[i] * 1.6, img, i * 4); } // 1.6: undo the smoothing's spread at a crowd's core
   else {
     const dt = LIVE.lastT == null ? 0 : sim.t - LIVE.lastT; if (dt < 0) LIVE.acc.fill(0); LIVE.lastT = sim.t;
     const dec = Math.exp(-Math.max(0, dt) / 600), acc = LIVE.acc; let mx = 0;
     for (let i = 0; i < W * Dd; i++) { acc[i] = acc[i] * dec + cnt[i] * Math.max(0, dt); if (acc[i] > mx) mx = acc[i]; }
-    for (let i = 0; i < W * Dd; i++) { const v = mx > 0 ? Math.sqrt(acc[i] / mx) : 0, o = i * 4; if (v < 0.03) { img[o + 3] = 0; continue; } img[o] = 255 - 79 * v; img[o + 1] = 214 - 188 * v; img[o + 2] = 170 - 170 * v; img[o + 3] = 60 + 170 * v; }
+    for (let i = 0; i < W * Dd; i++) { const v = mx > 0 ? Math.sqrt(acc[i] / mx) : 0, o = i * 4; if (flowMap) { FM.fmColor(v, img, o); continue; } if (v < 0.03) { img[o + 3] = 0; continue; } img[o] = 255 - 79 * v; img[o + 1] = 214 - 188 * v; img[o + 2] = 170 - 170 * v; img[o + 3] = 60 + 170 * v; }
   }
   LIVE.tex.needsUpdate = true;
 }
 function buildHeatPlane() {
   buildLiveHeat();
   if (heatMesh) { scene.remove(heatMesh); heatMesh.material.dispose(); heatTex && heatTex.dispose(); heatMesh = null; }
+  if (heatMode === 'over' || heatMode === 'occ') { const leg = $('heatLeg'); leg.hidden = false; leg.style.display = ''; leg.innerHTML = flowMap ? FM.fmLegendHtml(heatMode) : (heatMode === 'over' ? '<span class="note">red: often crowded over the run</span>' : '<span class="note">red: most footfall over the run</span>'); }
   if (heatMode === 'off' || heatMode === 'now' || heatMode === 'flow' || !sim) return;
   const w = sim.dcols, h = sim.drows; heatTex = new THREE.DataTexture(new Uint8Array(w * h * 4), w, h, THREE.RGBAFormat); heatTex.magFilter = THREE.LinearFilter; heatTex.minFilter = THREE.LinearFilter; heatTex.flipY = false;
   heatMesh = new THREE.Mesh(new THREE.PlaneGeometry(w * 2, h * 2).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: heatTex, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
@@ -808,9 +811,47 @@ function updateHeat() {
   const d = heatTex.image.data; const lo = [255, 214, 170], hi = [176, 26, 0];
   for (let i = 0; i < src.length; i++) {
     const v = mx > 0 ? Math.sqrt(src[i] / mx) : 0;
+    if (flowMap) { FM.fmColor(v, d, i * 4); continue; }
     d[i * 4] = lo[0] + (hi[0] - lo[0]) * v; d[i * 4 + 1] = lo[1] + (hi[1] - lo[1]) * v; d[i * 4 + 2] = lo[2] + (hi[2] - lo[2]) * v; d[i * 4 + 3] = src[i] > 0 ? 60 + 170 * v : 0;
   }
   heatTex.needsUpdate = true;
+}
+
+// ---------------------------------------------------------------- flow map: white outlines on black with only the heat map (a presentation; the run is unchanged)
+let flowMap = false, fmDirty = true, fmLv = null; const fmGroup = new THREE.Group(); fmGroup.visible = false; scene.add(fmGroup);
+const FM_BG = new THREE.Color('#000000');
+function buildFlowMapLines() {
+  fmGroup.traverse((o: any) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); fmGroup.clear();
+  fmGroup.add(FM.buildFlowMapObjects(DRW.collect(scn, S, activeLv), elevOf(activeLv))); fmDirty = false; fmLv = activeLv;
+}
+function setFlowMap(on) {
+  flowMap = !!on; $('bFlowMap').classList.toggle('on', flowMap); $('bFmPng').hidden = !flowMap; $('stage').classList.toggle('flowmap', flowMap);
+  if (flowMap) { if (view !== 'plan') setView('plan'); if (heatMode === 'off') { heatMode = sim && sim.finished() ? 'occ' : 'flow'; $('heat').value = heatMode; } fmDirty = true; }
+  buildHeatPlane(); if (LIVE.mesh) { LIVE.acc.fill(0); LIVE.lastT = null; updateLiveHeat(); }
+}
+// everything but the heat and the outlines is hidden for this frame only
+function renderFlowMap() {
+  if (fmDirty || fmLv !== activeLv) buildFlowMapLines();
+  const hidden = []; for (const c of scene.children) { if (c === fmGroup || c === heatMesh || c === LIVE.mesh) continue; if (c.visible) { hidden.push(c); c.visible = false; } }
+  const bg = scene.background, env = scene.environment, tm = renderer.toneMapping;
+  fmGroup.visible = true; scene.background = FM_BG; scene.environment = null; renderer.toneMapping = THREE.NoToneMapping;
+  renderer.render(scene, camPlan);
+  scene.background = bg; scene.environment = env; renderer.toneMapping = tm; fmGroup.visible = false; for (const c of hidden) c.visible = true;
+}
+// the values behind the flow map picture: footfall (or crowding) over the run on the 2 m grid, else the live grid
+function flowField(lv, kind) {
+  if (!sim) return null;
+  if (kind === 'now' || kind === 'flow') { if (!LIVE.mesh || LIVE.lv !== lv) return null; return { data: kind === 'now' ? LIVE.cnt : LIVE.acc, cols: LIVE.w, rows: LIVE.d, cell: 1 }; }
+  const li = Math.max(0, scn.levels.findIndex(l => l.id === lv)); return { data: (kind === 'over' ? sim.over : sim.occ).subarray(li * sim.dlv, (li + 1) * sim.dlv), cols: sim.dcols, rows: sim.drows, cell: 2 };
+}
+const FM_WORDS = { now: ['0.1', '2.2+ per m²', 'people per m² now'], flow: ['few', 'many', 'walked, last 10 min'], over: ['rarely', 'often', 'time crowded'], occ: ['few', 'many', 'footfall'] };
+function flowMapImage(lv, kind, width) {
+  const f = flowField(lv, kind); if (!f) return null; const G = DRW.collect(scn, S, lv), w = FM_WORDS[kind] || FM_WORDS.occ;
+  return FM.flowMapCanvas(G, f, { width: width || 1400, caption: `${scn.name || 'Terminal'} · ${G.levelName} · ${w[2]} · ${S.fmtT(sim.t).slice(0, -3)}`, low: w[0], high: w[1] });
+}
+function saveFlowMapPng() {
+  const cv = flowMapImage(activeLv, heatMode === 'off' ? 'occ' : heatMode, 2000); if (!cv) return toast('Run the simulation first');
+  cv.toBlob(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `${(scn.name || 'terminal').replace(/[^\w\- ]+/g, '')} flow map ${activeLv}.png`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }, 'image/png');
 }
 
 // ---------------------------------------------------------------- cameras & views
@@ -837,6 +878,7 @@ function updateOrbitCam() {
 function updateWalkCam() { camPersp.position.set(walk.x, walk.y + 1.65, walk.z); camPersp.rotation.set(walk.pitch, walk.yaw, 0, 'YXZ'); }
 let colorBeforeWalk = null;
 function setView(v) {
+  if (v !== 'plan' && flowMap) setFlowMap(false);
   if (document.pointerLockElement) document.exitPointerLock();
   if (v === 'walk' && view !== 'walk' && colorBy !== 'natural') { colorBeforeWalk = colorBy; colorBy = 'natural'; $('colorBy').value = 'natural'; $('fSel').hidden = true; legend(); }
   else if (v !== 'walk' && view === 'walk' && colorBeforeWalk && colorBy === 'natural') { colorBy = colorBeforeWalk; colorBeforeWalk = null; $('colorBy').value = colorBy; $('fSel').hidden = colorBy !== 'oneflight'; legend(); }
@@ -1270,6 +1312,8 @@ $('vPlan').onclick = () => { setView('plan'); fitPlan(); };
 $('vOrbit').onclick = () => setView('orbit');
 $('vWalk').onclick = () => setView('walk');
 $('bRec').onclick = toggleRecord;
+$('bFlowMap').onclick = () => setFlowMap(!flowMap);
+$('bFmPng').onclick = saveFlowMapPng;
 $('bFollow').onclick = () => { if (follow) return stopFollow(); followPick = true; if (view === 'walk') return followRandom(); const h = $('help'); h.style.display = 'block'; h.textContent = 'Click a passenger to follow them · F picks a random one · Esc cancels'; canvas.style.cursor = 'crosshair'; };
 $('colorBy').onchange = e => { colorBy = e.target.value; colorBeforeWalk = null; $('fSel').hidden = colorBy !== 'oneflight'; lastLegend = ''; legend(); };
 $('fSel').onchange = e => { oneFlight = e.target.value; legend(); };
@@ -2084,7 +2128,7 @@ function showTemplates(openId?) {
 }
 // ---------------------------------------------------------------- problems found in a run, with a picture of each
 const GRADE_COL = { 'over-design': '#2f6fb2', optimum: '#18794e', 'sub-optimum': '#d32f2f' };
-const PROB_ICON = { wait: '⏱', spill: '⇶', toilet: 'WC', crowd: '▦', missed: '✈' };
+const PROB_ICON = { wait: '⏱', spill: '⇶', toilet: 'WC', crowd: '▦', missed: '✈', unreach: '⊘' };
 function problemPicture(pr, width) {
   if (!pr.snap) return '';
   try {
@@ -2621,6 +2665,15 @@ function summaryMd(R) {
 let baseline = null;
 function showBaseNote() { const n = $('baseNote'); if (n) n.textContent = baseline ? `Baseline kept: "${baseline.scn.name}" (${baseline.label}). The HTML report compares the current layout with it.` : 'Tip: keep the current layout as a baseline, change things, then make the HTML report to see the difference.'; }
 function keepBaseline() { baseline = { scn: clone(scn), label: 'kept at ' + new Date().toLocaleTimeString().slice(0, 5) }; showBaseNote(); toast('Baseline kept. Change the layout or settings, then make the HTML report.', 4000); }
+// one flow map picture per floor where people were: footfall over the run (black, white outlines, no people)
+function flowMapSection() {
+  if (!sim || !sim.occ) return null; const parts = [];
+  for (const L of scn.levels) {
+    const li = scn.levels.indexOf(L), src = sim.occ.subarray(li * sim.dlv, (li + 1) * sim.dlv); let any = false; for (let i = 0; i < src.length; i++) if (src[i] > 0) { any = true; break; }
+    if (!any) continue; const cv = flowMapImage(L.id, 'occ', 1400); if (cv) parts.push(`<figure style="margin:0 0 14px;break-inside:avoid"><img src="${cv.toDataURL('image/jpeg', 0.88)}" style="width:100%;border-radius:6px" alt="Flow map ${esc(L.name || L.id)}"></figure>`);
+  }
+  return parts.length ? { title: 'Flow map', html: '<p class="note">Where people walked and stood over the run: brighter means more footfall. Walls in white, units outlined, entrances and exits in teal.</p>' + parts.join('') } : null;
+}
 async function htmlReport(base) {
   try {
     toast(base ? 'Simulating both days for the comparison…' : 'Simulating the whole day for the report…', 15000);
@@ -2628,7 +2681,7 @@ async function htmlReport(base) {
     const B = base ? { scn: base.scn, label: base.label, R: await runFullDay({ series: true }, base.scn) } : null;
     const images = planImages(R);
     const extra = [{ top: true, title: 'Problems found', html: (R.problems || []).length ? (R.problems.map((p, i) => `<div style="margin:0 0 18px;break-inside:avoid"><p><b>${i + 1}.</b> ${esc(p.text)}<br><span class="note">What to try: ${esc(p.fix)}</span></p>${problemPicture(p, 720)}</div>`).join('')) : '<p>None: no queue over its target for 3 minutes or more, no spill-over, no crowding, nobody missed a flight.</p>' },
-      { top: true, title: 'Level of service, walking, throughput', html: proKpisHtml(R) + (lastReps ? repsTable(lastReps) : '') }].concat(kernel ? kernel.resultsSections(R, scn) : []);
+      { top: true, title: 'Level of service, walking, throughput', html: proKpisHtml(R) + (lastReps ? repsTable(lastReps) : '') }, flowMapSection()].filter(Boolean).concat(kernel ? kernel.resultsSections(R, scn) : []);
     const html = buildHtmlReport({ scn, R, base: B, images, version: APP_VERSION, generated: new Date().toLocaleString(), extra });
     lastReportHtml = html;
     await saveFile('report-' + slug(scn.name) + (B ? '-vs-baseline' : '') + '.html', html, 'text/html'); toast('Report ready', 3000);
@@ -3193,7 +3246,7 @@ function frame(now) {
   if (view === 'walk') { if (!follow) walkStep(dtR); updateWalkCam(); } else if (view === 'orbit') updateOrbitCam();
   updateDynamic();
   drawOverlay();
-  if (isCine() && composer) { aoCam.copy(camPersp); aoCam.layers.set(0); composer.render(); } else renderer.render(scene, view === 'plan' ? camPlan : camPersp); frames++;
+  if (flowMap && view === 'plan') renderFlowMap(); else if (isCine() && composer) { aoCam.copy(camPersp); aoCam.layers.set(0); composer.render(); } else renderer.render(scene, view === 'plan' ? camPlan : camPersp); frames++;
   if (now - lastHud > 200) { hud(); lastHud = now; if (follow) renderFollow(); }
   if (now - lastRes > 1500) { lastRes = now; if (mode === 'sim' && !$('p-results').hidden) renderResults(); if (sel && sel.type === 'queue' && playing) { const c = $('selCard'); if (c && !c.contains(document.activeElement)) renderSelCard(); } }
   if (heatMode !== 'off' && now - lastHeat > (heatMode === 'now' || heatMode === 'flow' ? 250 : 1000)) { lastHeat = now; if (heatMode === 'now' || heatMode === 'flow') updateLiveHeat(); else updateHeat(); }
@@ -3208,4 +3261,4 @@ applyQuality(); buildStatic(); computeFlightColors();
 renderLayout(); renderFlights(false); renderPax(); legend(); syncLvSel();
 { let m0 = 'design'; try { m0 = localStorage.getItem('checkin-sim-mode') || 'design'; } catch (e) { } mode = ''; setMode(m0 === 'sim' ? 'sim' : 'design'); setToolUI('select'); }
 requestAnimationFrame(frame);
-(window as any).__app = { resetSim: () => resetSim(0), get kernel() { return kernel; }, showModules, showLibrary, showTemplates, showProblems, repeatRunsDialog, exportTablesCsv, get lastCsvZip() { return lastCsvZip; }, get lastReps() { return lastReps; }, modelState(id) { return (MODELS[id] || {}).state || 'none'; }, findObj, renderPalette, get frames() { return frames; }, htmlReport, keepBaseline, get lastReport() { return lastReportHtml; }, get recorded() { return recorded; }, toggleRecord, liveHeatCells() { if (!LIVE.mesh) return -1; let n = 0; const d = LIVE.tex.image.data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; }, get geo() { return ana.geo; }, get composer() { return composer; }, get follow() { return follow; }, startFollow, followRandom, stopFollow, findParty, setQuality, drawPath(points) { startDraw('path'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, drawQueue(points) { startDraw('queue'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, get flightCol() { return flightCol; }, get ana() { return ana; }, select(type, id) { setSel({ type, id }); }, drawWall(points, kind) { pushUndo(); const w = { id: newId('W', scn.walls), kind: kind || 'wall', level: activeLv, points, thickness: 0.2 }; scn.walls.push(w); commit('layout', { noUndo: true }); return w.id; }, version: APP_VERSION, setLv(l) { activeLv = l; syncLvSel(); renderLayout(); }, get sim() { return sim; }, get scn() { return scn; }, updatePlanCam, sizeLabels, setSel, setView, togglePlay, fitPlan, plan, orbit, walk, runDayFast, renderResults, showTab, setMode, openDrawing, importParams, DRW, get mode() { return mode; }, addObject, get multi() { return multi; }, get selList() { return selList(); }, setTool, get tool() { return tool; }, alignSel, selectAllOnFloor, undo, redo, get measure() { return measure; }, renderOps, get units() { return units; } };
+(window as any).__app = { get flowMap() { return flowMap; }, setFlowMap, flowMapImage, resetSim: () => resetSim(0), get kernel() { return kernel; }, showModules, showLibrary, showTemplates, showProblems, repeatRunsDialog, exportTablesCsv, get lastCsvZip() { return lastCsvZip; }, get lastReps() { return lastReps; }, modelState(id) { return (MODELS[id] || {}).state || 'none'; }, findObj, renderPalette, get frames() { return frames; }, htmlReport, keepBaseline, get lastReport() { return lastReportHtml; }, get recorded() { return recorded; }, toggleRecord, liveHeatCells() { if (!LIVE.mesh) return -1; let n = 0; const d = LIVE.tex.image.data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; }, get geo() { return ana.geo; }, get composer() { return composer; }, get follow() { return follow; }, startFollow, followRandom, stopFollow, findParty, setQuality, drawPath(points) { startDraw('path'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, drawQueue(points) { startDraw('queue'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, get flightCol() { return flightCol; }, get ana() { return ana; }, select(type, id) { setSel({ type, id }); }, drawWall(points, kind) { pushUndo(); const w = { id: newId('W', scn.walls), kind: kind || 'wall', level: activeLv, points, thickness: 0.2 }; scn.walls.push(w); commit('layout', { noUndo: true }); return w.id; }, version: APP_VERSION, setLv(l) { activeLv = l; syncLvSel(); renderLayout(); }, get sim() { return sim; }, get scn() { return scn; }, updatePlanCam, sizeLabels, setSel, setView, togglePlay, fitPlan, plan, orbit, walk, runDayFast, renderResults, showTab, setMode, openDrawing, importParams, DRW, get mode() { return mode; }, addObject, get multi() { return multi; }, get selList() { return selList(); }, setTool, get tool() { return tool; }, alignSel, selectAllOnFloor, undo, redo, get measure() { return measure; }, renderOps, get units() { return units; } };
