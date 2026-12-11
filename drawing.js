@@ -10,12 +10,14 @@ const INK = '#1b2330', MUTE = '#5b6672', BELT = '#c0392b', DIM = '#1f5fbf';
 
 // ---------------------------------------------------------------- what is on the floor, as plain geometry
 export function collect(scn, S, lv, opts = {}) {
-  const A = S.analyze(scn), on = o => S.lvOf(o) === lv, out = { walls: [], rects: [], zones: [], queues: [], doors: [], under: [], grid: [] };
+  const A = S.analyze(scn), on = o => S.lvOf(o) === lv, out = { walls: [], rects: [], zones: [], queues: [], doors: [], under: [], grid: [], paths: [], dims: [] };
   const L = (scn.levels || []).find(l => l.id === lv) || scn.levels[0];
   const B = L && L.bounds ? L.bounds : { x0: 0, z0: 0, x1: scn.hall.w, z1: scn.hall.d };
   out.bounds = B; out.levelName = L ? (L.name || L.id) : '';
   if (scn.hall.outerWalls !== false) out.walls.push({ pts: [[B.x0, B.z0], [B.x1, B.z0], [B.x1, B.z1], [B.x0, B.z1], [B.x0, B.z0]], t: 0.3, kind: scn.hall.facade || 'solid', outer: true });
   for (const w of scn.walls || []) if (on(w)) out.walls.push({ pts: w.points, t: w.thickness || 0.25, kind: w.kind || 'wall', name: w.name || w.id });
+  for (const w of scn.paths || []) if (on(w)) out.paths.push({ id: w.id, pts: w.points, label: w.name || w.id });
+  for (const d of scn.dims || []) if (on(d)) out.dims.push({ id: d.id, a: d.points[0], b: d.points[1], offset: d.offset != null ? +d.offset : 0.6, text: d.text || '' });
   if (scn.underlay) for (const ly of scn.underlay.layers || []) { if (ly.level && ly.level !== lv) continue; for (const pl of ly.polylines || []) (ly.role === 'reference' ? out.grid : out.under).push({ pts: pl, role: ly.role, name: ly.name }); }
   const KN = { manual: 'Check-in desk', sbd: 'Self bag drop', closed: 'Desk (closed)', kiosk: 'Bag tag kiosk' };
   const kindName = (type, k) => KN[k] || (type === 'station' ? (S.STATION_TYPES[k] || {}).name : type === 'venue' ? (S.VENUE_TYPES[k] || {}).name : type === 'object' ? (S.OBJ_TYPES[k] || {}).name : type === 'connector' ? (S.CONNECTOR_TYPES[k] || {}).name : '') || k;
@@ -50,6 +52,8 @@ export function areaOf(G, sel, margin = 2) {
     for (const q of G.queues) if (ids.has(q.id)) { (q.c || []).forEach(add); q.posts.forEach(add); q.path.forEach(add); }
     for (const z of G.zones) if (ids.has(z.id)) z.c.forEach(add);
     for (const d of G.doors) if (ids.has(d.id)) d.c.forEach(add);
+    for (const w of G.paths) if (ids.has(w.id)) w.pts.forEach(add);
+    for (const d of G.dims) if (ids.has(d.id)) { add(d.a); add(d.b); }
   }
   if (!isFinite(x0)) return { x0: G.bounds.x0, z0: G.bounds.z0, x1: G.bounds.x1, z1: G.bounds.z1 };
   return { x0: x0 - margin, z0: z0 - margin, x1: x1 + margin, z1: z1 + margin };
@@ -106,6 +110,12 @@ export function drawingSVG(G, area, opts, Lw) {
     const cx = (r.c[0][0] + r.c[2][0]) / 2, cz = (r.c[0][1] + r.c[2][1]) / 2;
     if (Math.min(r.w, r.d) * k > 4 || r.type !== 'object') g += `<text x="${X(cx)}" y="${Y(cz) + small * 0.35}" font-size="${r.type === 'venue' ? ts : small}" text-anchor="middle" fill="${INK}">${esc(r.label)}</text>`;
   }
+  // exit paths
+  for (const w of G.paths) {
+    g += `<path d="${poly(w.pts)}" fill="none" stroke="#1a9e5a" stroke-width="0.45" stroke-dasharray="3 1.5"/>`;
+    for (let k = 1; k < w.pts.length; k++) { const a = w.pts[k - 1], b = w.pts[k], mx = X((a[0] + b[0]) / 2), my = Y((a[1] + b[1]) / 2), ang = Math.atan2(Y(b[1]) - Y(a[1]), X(b[0]) - X(a[0])) * 180 / Math.PI; if (Math.hypot(X(b[0]) - X(a[0]), Y(b[1]) - Y(a[1])) > 8) g += `<path d="M-1.6,-1.2L1.6,0L-1.6,1.2Z" fill="#1a9e5a" transform="translate(${mx} ${my}) rotate(${ang})"/>`; }
+    g += `<text x="${X(w.pts[0][0]) + 1}" y="${Y(w.pts[0][1]) - 1}" font-size="${small}" fill="#1a7a47">${esc(w.label)}</text>`;
+  }
   // queues: lane centre line, belts, posts, entry and exit
   let pn = 0; const postIx = [];
   for (const q of G.queues) {
@@ -151,6 +161,14 @@ export function drawingSVG(G, area, opts, Lw) {
     }
     // units in the drawn area: width × depth
     if (opts.unitDims) for (const r of G.rects) if (r.type !== 'object' && r.type !== 'venue') { const cx = (r.c[0][0] + r.c[2][0]) / 2, cz = (r.c[0][1] + r.c[2][1]) / 2; g += `<text x="${X(cx)}" y="${Y(cz) + small * 1.5}" font-size="${Math.max(1.2, small * 0.75)}" text-anchor="middle" fill="${DIM}">${f2(r.w)}×${f2(r.d)}</text>`; }
+  }
+  // dimensions placed on the plan by the user (always printed)
+  if (G.dims.length) {
+    const udim = (a, b, off, text) => { const ax = X(a[0]), ay = Y(a[1]), bx = X(b[0]), by = Y(b[1]), dx = bx - ax, dy = by - ay, l = Math.hypot(dx, dy); if (l < 2) return '';
+      const nx = -dy / l, ny = dx / l, A2 = [ax + nx * off, ay + ny * off], B2 = [bx + nx * off, by + ny * off], sg = Math.sign(off) || 1; let ang = Math.atan2(dy, dx) * 180 / Math.PI; if (ang > 90) ang -= 180; if (ang < -90) ang += 180;
+      const tick = P2 => `<line x1="${P2[0] - 1.1}" y1="${P2[1] + 1.1}" x2="${P2[0] + 1.1}" y2="${P2[1] - 1.1}" stroke="${INK}" stroke-width="0.4" transform="rotate(${ang} ${P2[0]} ${P2[1]})"/>`, mx = (A2[0] + B2[0]) / 2, my = (A2[1] + B2[1]) / 2;
+      return `<g><line x1="${ax}" y1="${ay}" x2="${A2[0] + nx * sg * 1.5}" y2="${A2[1] + ny * sg * 1.5}" stroke="${INK}" stroke-width="0.18"/><line x1="${bx}" y1="${by}" x2="${B2[0] + nx * sg * 1.5}" y2="${B2[1] + ny * sg * 1.5}" stroke="${INK}" stroke-width="0.18"/><line x1="${A2[0]}" y1="${A2[1]}" x2="${B2[0]}" y2="${B2[1]}" stroke="${INK}" stroke-width="0.25"/>${tick(A2)}${tick(B2)}<text x="${mx}" y="${my}" dy="-0.9" font-size="${ts}" font-weight="bold" text-anchor="middle" fill="${INK}" transform="rotate(${ang} ${mx} ${my})">${esc(text)}</text></g>`; };
+    for (const d of G.dims) g += udim(d.a, d.b, -d.offset * k || -0.01, d.text || f2(Math.hypot(d.b[0] - d.a[0], d.b[1] - d.a[1])));
   }
   // datum
   if (D[0] >= area.x0 && D[0] <= area.x1 && D[1] >= area.z0 && D[1] <= area.z1) {
@@ -227,7 +245,7 @@ ${rows.length ? `<div class="sheet"><div class="pg"><h2>Belt post coordinates</h
 export function drawingDXF(G, area, opts) {
   const D = opts.datum || [0, 0], X = x => +(x - D[0]).toFixed(4), Y = z => +(D[1] - z).toFixed(4);
   const L = [], put = (...a) => { for (const v of a) L.push(String(v)); };
-  const LAYERS = [['WALLS', 7], ['UNDERLAY', 8], ['GRID', 9], ['ZONES', 8], ['UNITS', 5], ['QUEUE_BELTS', 1], ['QUEUE_POSTS', 7], ['QUEUE_PATH', 8], ['DIMS', 5], ['TEXT', 7], ['DOORS', 3]];
+  const LAYERS = [['WALLS', 7], ['UNDERLAY', 8], ['GRID', 9], ['ZONES', 8], ['UNITS', 5], ['QUEUE_BELTS', 1], ['QUEUE_POSTS', 7], ['QUEUE_PATH', 8], ['DIMS', 5], ['TEXT', 7], ['DOORS', 3], ['EXIT_PATHS', 3]];
   put(0, 'SECTION', 2, 'HEADER', 9, '$ACADVER', 1, 'AC1009', 9, '$INSUNITS', 70, 6, 9, '$EXTMIN', 10, X(area.x0), 20, Y(area.z1), 9, '$EXTMAX', 10, X(area.x1), 20, Y(area.z0), 0, 'ENDSEC');
   put(0, 'SECTION', 2, 'TABLES', 0, 'TABLE', 2, 'LAYER', 70, LAYERS.length);
   for (const [n, c] of LAYERS) put(0, 'LAYER', 2, n, 70, 0, 62, c, 6, 'CONTINUOUS');
@@ -241,6 +259,11 @@ export function drawingDXF(G, area, opts) {
   for (const z of G.zones) { pl('ZONES', z.c, true); text('TEXT', z.c[0], 0.4, z.label); }
   for (const d of G.doors) { pl('DOORS', d.c, true); text('TEXT', [(d.c[0][0] + d.c[2][0]) / 2, (d.c[0][1] + d.c[2][1]) / 2], 0.3, d.label, true); }
   for (const r of G.rects) { pl('UNITS', r.c, true); text('TEXT', [(r.c[0][0] + r.c[2][0]) / 2, (r.c[0][1] + r.c[2][1]) / 2], 0.25, r.label, true); }
+  for (const w of G.paths) { pl('EXIT_PATHS', w.pts, false); text('TEXT', w.pts[0], 0.3, w.label); }
+  for (const d of G.dims) { // as lines and text, so any CAD program shows them the same
+    const dx = d.b[0] - d.a[0], dz = d.b[1] - d.a[1], l = Math.hypot(dx, dz) || 1, nx = dz / l * d.offset, nz = -dx / l * d.offset, A2 = [d.a[0] + nx, d.a[1] + nz], B2 = [d.b[0] + nx, d.b[1] + nz];
+    line('DIMS', d.a, A2); line('DIMS', d.b, B2); line('DIMS', A2, B2); text('DIMS', [(A2[0] + B2[0]) / 2, (A2[1] + B2[1]) / 2], 0.25, d.text || f2(l), true);
+  }
   let n = 0;
   for (const q of G.queues) {
     pl('QUEUE_PATH', q.path, false);

@@ -112,7 +112,9 @@ async def main():
 
         # measure tool
         await pg.keyboard.press('m'); a = await E(f"({S2})(100, 10)"); c = await E(f"({S2})(112, 10)")
+        await pg.keyboard.down('Alt')  # Alt: free point, no snapping to nearby corners
         await pg.mouse.move(a[0], a[1]); await pg.mouse.down(); await pg.mouse.move(c[0], c[1], steps=4); await pg.mouse.up()
+        await pg.keyboard.up('Alt')
         check('measure tool reads the distance', abs(await E("Math.hypot(__app.measure.b[0]-__app.measure.a[0],__app.measure.b[1]-__app.measure.a[1])") - 12) < 0.15)
         await pg.keyboard.press('Escape'); await pg.keyboard.press('v')
 
@@ -237,6 +239,34 @@ async def main():
         html = await E("""(()=>{const D=__app.DRW,S=__app.S||window.CheckinSim,G=D.collect(__app.scn,S,'L0'),a=D.areaOf(G,[{type:'queue',id:'Q4'}],2),o={paper:'A3',scale:100,datum:[0,0],title:'T'};return [D.drawingHTML(G,a,o).length, D.drawingHTML(G,a,o).includes('Bill of materials'), D.drawingDXF(G,a,o).startsWith('0\\r\\nSECTION'), D.postsCSV(G,a,[0,0]).split('\\n').length]})()""")
         check('technical drawing: scaled plan with posts, 1:100, printable page with bill of materials, DXF and post coordinates', prev >= 20 and '1:100' in note and html[1] and html[2] and html[3] > 20, f'{prev} posts drawn, {note}, {html}')
         await pg.click('#drClose')
+
+        # custom dimension drawn with the mouse, an exit path behind the desks; both printed on the drawing and in the CAD file
+        await E("__app.setTool('dimension')"); await pg.wait_for_timeout(200)
+        dp = await E("(()=>{const r=document.getElementById('cv').getBoundingClientRect(),P=__app.plan;P.zoom=10;P.cx=150;P.cz=5;__app.updatePlanCam();const sx=(x,z)=>[r.left+r.width/2+(x-P.cx)*P.zoom,r.top+r.height/2+(z-P.cz)*P.zoom];return sx(140,8).concat(sx(152,8))})()")
+        await pg.wait_for_timeout(200)
+        await pg.mouse.move(dp[0], dp[1]); await pg.mouse.down(); await pg.mouse.move((dp[0]+dp[2])/2, dp[1], steps=3); await pg.mouse.move(dp[2], dp[3], steps=3); await pg.mouse.up(); await pg.wait_for_timeout(400)
+        nd = await E("__app.scn.dims.length"); dlen = await E("(()=>{const d=__app.scn.dims[__app.scn.dims.length-1];return d?Math.hypot(d.points[1][0]-d.points[0][0],d.points[1][1]-d.points[0][1]):0})()")
+        check('dimension tool: drag between two points adds a dimension of that length', nd == 1 and abs(dlen - 12) < 0.6, f'{nd} {dlen}')
+        await E("__app.setTool('select')")
+        pid = await E("__app.drawPath([[172,4.2],[128,4.2],[118,10]])"); await pg.wait_for_timeout(300)
+        pu = await E("(__app.scn.paths.find(p=>p.id===%r)||{}).units" % pid)
+        check('exit path: drawn behind the desks, picks up the nearby desks, card lets you set where it leads', bool(pid) and pu and len(pu) >= 2 and await E("!!document.querySelector('#selCard select[data-p=next]')"), f'{pid} {pu}')
+        dd = await E("""(()=>{const D=__app.DRW,S=window.CheckinSim,G=D.collect(__app.scn,S,'L0'),a=D.areaOf(G,[{type:'queue',id:'Q1'}],12),o={paper:'A3',scale:200,datum:[0,0],title:'T'};const svg=D.drawingSVG(G,a,o,D.layoutSheet(a,o)).svg,dxf=D.drawingDXF(G,a,o);return [svg.includes('12.00')||svg.includes('12 000')||svg.includes('12000'), dxf.includes('DIMS'), dxf.includes('EXIT_PATHS')]})()""")
+        check('custom dimension and exit path printed on the drawing and in the DXF layers', all(dd), str(dd))
+
+        # toilets: ladies' and gents' places on the card; colour by women and men
+        wc = await E("(__app.scn.venues.find(v=>v.kind==='toilet')||{}).id")
+        await E("__app.select('venue',%r)" % wc); await pg.wait_for_timeout(300)
+        has = await E("!!document.querySelector('#selCard input[data-p=capF]') && !!document.querySelector('#selCard input[data-p=capM]')")
+        await pg.fill('#selCard input[data-p=capF]', '7'); await pg.dispatch_event('#selCard input[data-p=capF]', 'change'); await pg.wait_for_timeout(300)
+        cap = await E("(()=>{const v=__app.scn.venues.find(v=>v.id===%r);return [v.capF,v.capM,v.capacity]})()" % wc)
+        check("toilet card: ladies' and gents' places, capacity follows", has and cap[0] == 7 and cap[2] == cap[0] + cap[1], str(cap))
+        await pg.keyboard.press('Escape')
+        await E("__app.setMode('simulate')"); await pg.wait_for_timeout(300)
+        await pg.select_option('#colorBy', 'sex'); await pg.wait_for_timeout(300)
+        lg = await E("document.getElementById('legend') ? document.getElementById('legend').textContent : ''")
+        check('colour by women and men', 'Women' in lg and 'Men' in lg, lg[:80])
+        await pg.select_option('#colorBy', 'area'); await E("__app.setMode('design')")
 
         # parameters back from the experts' spreadsheet
         xl = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures', 'params-filled.xlsx')

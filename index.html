@@ -243,7 +243,7 @@ body.m-design .card .ops{display:none!important}body.m-sim .card .geo{display:no
 .live{font-size:12.5px;background:color-mix(in srgb,var(--yel) 22%,var(--bg));border-radius:8px;padding:7px 9px;margin-bottom:8px;line-height:1.5}
 .opsres svg{width:100%;height:auto;display:block}.opsres .card{padding:6px}.opsres .leg{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:11.5px;color:var(--mute)}.opsres .leg i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px}.opsres .tw{overflow:auto}
 body.m-sim #p-insp>h3,body.m-sim #warnList{display:none}
-.ops table{font-size:12px}.ops td{padding:3px 2px}.ops td input[type=number]{width:48px;padding:0 4px}.ops td input.h{width:150px}.ops td input.bad{border-color:#d32f2f;background:#fdecea}.ops td select{max-width:80px;padding:0 2px}.ops th{padding:4px 2px}
+.ops table{font-size:12px}.ops td{padding:3px 2px}.ops td input[type=number]{width:48px;padding:0 4px}.ops td input.h{width:150px}.ops td input.xs{width:38px}.ops td input.bad{border-color:#d32f2f;background:#fdecea}.ops td select{max-width:80px;padding:0 2px}.ops th{padding:4px 2px}
 .lay{left:12px;right:12px;align-items:stretch}
 .lay .box{padding:6px 8px}
 .lay .box>.row{gap:6px 10px}
@@ -260,7 +260,7 @@ body.m-sim #p-insp>h3,body.m-sim #warnList{display:none}
   <div class="follow" id="follow" aria-live="polite"></div>
   <div class="lay">
     <div class="box">
-      <div class="row"><label>Colour <select id="colorBy"><option value="natural">natural look</option><option value="area">journey stage</option><option value="airline">airline</option><option value="flight">flight</option><option value="oneflight">one flight</option><option value="route">process</option><option value="comfort">personal space</option><option value="state">activity</option></select></label>
+      <div class="row"><label>Colour <select id="colorBy"><option value="natural">natural look</option><option value="area">journey stage</option><option value="airline">airline</option><option value="flight">flight</option><option value="oneflight">one flight</option><option value="route">process</option><option value="comfort">personal space</option><option value="sex">women and men</option><option value="state">activity</option></select></label>
       <select id="fSel" hidden aria-label="Flight to highlight"></select>
       <label>Heat <select id="heat"><option value="off">off</option><option value="now">people per m² now</option><option value="flow">walked, last 10 min</option><option value="over">crowding, whole day</option><option value="occ">footfall, whole day</option></select></label>
       <button class="btn sm" id="bFollow" title="Click a passenger to ride along with them (F = random passenger)">Follow</button>
@@ -279,9 +279,11 @@ body.m-sim #p-insp>h3,body.m-sim #warnList{display:none}
     <button data-tool="select" aria-pressed="true" title="Select and move (V) · drag empty space to box-select · Shift+click adds"><svg viewBox="0 0 16 16"><path d="M3 1.5v12l3.2-3 2.3 4.7 1.9-.9-2.3-4.6 4.4-.3z" fill="currentColor"/></svg></button>
     <button data-tool="pan" aria-pressed="false" title="Pan (H) · or hold Space, or drag with the right button"><svg viewBox="0 0 16 16"><path d="M8 1 5.5 3.5h1.8V7.3H3.5V5.5L1 8l2.5 2.5V8.7h3.8v3.8H5.5L8 15l2.5-2.5H8.7V8.7h3.8v1.8L15 8l-2.5-2.5v1.8H8.7V3.5h1.8z" fill="currentColor"/></svg></button>
     <button data-tool="measure" aria-pressed="false" title="Measure (M) · drag between two points · Shift keeps 45°"><svg viewBox="0 0 16 16"><path d="M1 11.5 11.5 1 15 4.5 4.5 15zM4 10l1.2 1.2M6 8l1.8 1.8M8 6l1.2 1.2M10 4l1.8 1.8" stroke="currentColor" stroke-width="1.2" fill="none"/></svg></button>
+    <button data-tool="dimension" aria-pressed="false" title="Dimension (D) · drag between two points; ends snap to corners and posts · it prints on drawings"><svg viewBox="0 0 16 16"><path d="M2 4v8M14 4v8M2 8h12M2 8l2.5-2M2 8l2.5 2M14 8l-2.5-2M14 8l-2.5 2" stroke="currentColor" stroke-width="1.3" fill="none"/></svg></button>
     <hr>
     <button data-tool="wall" aria-pressed="false" title="Draw wall (W) · click corners, double-click to finish"><svg viewBox="0 0 16 16"><path d="M2 13V3h3v7h9v3z" fill="currentColor"/></svg></button>
     <button data-tool="queue" aria-pressed="false" title="Draw queue (Q) · click from the entry to the counters"><svg viewBox="0 0 16 16"><path d="M2 3h11v3H4v1.5h9V13H2v-1.5h9V9H2z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button>
+    <button data-tool="path" aria-pressed="false" title="Exit path (E) · the way people walk after desks, kiosks or units"><svg viewBox="0 0 16 16"><path d="M2 13c3 0 3-6 6-6s3-4 6-4" stroke="currentColor" stroke-width="1.4" fill="none" stroke-dasharray="2.2 1.6"/><path d="M11 1.5l3.5 1.5-2.2 3" stroke="currentColor" stroke-width="1.4" fill="none"/></svg></button>
     <hr>
     <button data-tool="snap" aria-pressed="true" title="Snap to grid (G)"><svg viewBox="0 0 16 16"><path d="M1 5h14M1 11h14M5 1v14M11 1v14" stroke="currentColor" stroke-width="1.1"/><circle cx="11" cy="11" r="2.2" fill="currentColor"/></svg></button>
     <button data-tool="grid" aria-pressed="true" title="Show grid and rulers"><svg viewBox="0 0 16 16"><path d="M1 1h14v14H1zM1 6h14M1 10.5h14M6 1v14M10.5 1v14" stroke="currentColor" stroke-width="1" fill="none"/></svg></button>

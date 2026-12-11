@@ -21,7 +21,7 @@ let quality = (() => { try { return localStorage.getItem('checkin-sim-quality') 
 let frames = 0, drawMode = null;
 
 // ---------------------------------------------------------------- state
-let scn = loadLocal() || S.defaultScenario();
+let scn = S.normalize(loadLocal() || S.defaultScenario());
 let ana = S.analyze(scn);
 let sim = null;
 let playing = false, speed = 30, view = 'plan';
@@ -44,7 +44,8 @@ function pruneSel() { multi = multi.filter(s => findObj(s.type, s.id)); if (sel 
 const selList = () => multi.length ? multi : (sel ? [sel] : []);
 const isSelected = s => selList().some(x => x.type === s.type && x.id === s.id);
 
-function coll(type) { return { counter: scn.counters, kiosk: scn.kiosks, queue: scn.queues, entrance: scn.entrances, exit: scn.exits, object: scn.objects, station: scn.stations, zone: scn.zones, venue: scn.venues, connector: scn.connectors, wall: scn.walls }[type]; }
+function coll(type) { return { counter: scn.counters, kiosk: scn.kiosks, queue: scn.queues, entrance: scn.entrances, exit: scn.exits, object: scn.objects, station: scn.stations, zone: scn.zones, venue: scn.venues, connector: scn.connectors, wall: scn.walls, path: scn.paths, dim: scn.dims }[type]; }
+const POLY = { wall: 1, path: 1, dim: 1 }; // things made of points rather than a box
 function findObj(type, id) { const c = coll(type); return c ? c.find(o => o.id === id) : null; }
 function newId(prefix, list) { let i = 1; while (list.some(o => o.id === prefix + i)) i++; return prefix + i; }
 
@@ -372,7 +373,20 @@ function floorHeight(lv) { // room height on a floor: up to the next floor where
   if (above) { const A = above.bounds || { x0: 0, z0: 0, x1: H.w, z1: H.d }; const ov = Math.max(0, Math.min(A.x1, B.x1) - Math.max(A.x0, B.x0)) * Math.max(0, Math.min(A.z1, B.z1) - Math.max(A.z0, B.z0)); if (ov >= 0.8 * (B.x1 - B.x0) * (B.z1 - B.z0)) return above.elev - L.elev - 0.35; }
   return Math.max(3, H.h - L.elev);
 }
+const PATH_MAT = new THREE.LineDashedMaterial({ color: 0x1a9e5a, dashSize: 0.6, gapSize: 0.35, linewidth: 2 }), PATH_ARROW = new THREE.MeshBasicMaterial({ color: 0x1a9e5a });
+function buildPaths() {
+  if (mode === 'sim' && view !== 'plan') return;
+  for (const w of scn.paths) {
+    TG = LG(w); const y = 0.12, pts = w.points.map(p => new THREE.Vector3(p[0], y, p[1]));
+    const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), PATH_MAT); ln.computeLineDistances(); ln.userData.ownGeo = true; TG.add(ln);
+    for (let k = 1; k < w.points.length; k++) { // an arrow halfway along each leg
+      const a = w.points[k - 1], b = w.points[k], dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz); if (l < 1.5) continue;
+      const m = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.7, 3), PATH_ARROW); m.userData.ownGeo = true; m.position.set(a[0] + dx / 2, y, a[1] + dz / 2); m.rotation.x = Math.PI / 2; m.rotation.z = -Math.atan2(dx, dz) + Math.PI; TG.add(m);
+    }
+  }
+}
 function buildWalls() {
+  buildPaths();
   for (const w of scn.walls) {
     TG = LG(w); const fullH = floorHeight(lvOfO(w));
     const h = view === 'plan' ? 0.4 : view === 'orbit' ? Math.min(w.height || fullH, 2.6 + (w.kind === 'wall' ? 0 : 0.3)) : (w.height || fullH);
@@ -587,7 +601,7 @@ function buildSelection() {
 }
 function buildSelOne(sel) {
   const o = findObj(sel.type, sel.id); if (!o) return;
-  if (sel.type === 'wall') {
+  if (POLY[sel.type]) {
     const g = new THREE.BufferGeometry().setFromPoints(o.points.map(p => new THREE.Vector3(p[0], 1.3, p[1]))); const ln = new THREE.Line(g, M.selLine); ln.userData.ownGeo = true; selGroup.add(ln);
     for (const p of o.points) { const d = new THREE.Mesh(G.box, M.selFill); d.position.set(p[0], 0.05, p[1]); d.scale.set(0.7, 0.1, 0.7); selGroup.add(d); }
     return;
@@ -627,20 +641,21 @@ function updateBroken() {
 // people: one instanced mesh per body part, posed every frame
 const HG = GFX.humanGeometries(), NP = 9000;
 const HUM = {};
-for (const [k, geo, rough, cap] of [['torso', HG.torso, 0.88, NP], ['head', HG.head, 0.55, NP], ['hair', HG.hair, 0.75, NP], ['thigh', HG.thigh, 0.85, NP * 2], ['shin', HG.shin, 0.85, NP * 2], ['arm', HG.arm, 0.88, NP * 2]]) {
+for (const [k, geo, rough, cap] of [['torso', HG.torso, 0.88, NP], ['head', HG.head, 0.55, NP], ['hair', HG.hair, 0.75, NP], ['hairL', HG.hairL, 0.75, NP], ['thigh', HG.thigh, 0.85, NP * 2], ['shin', HG.shin, 0.85, NP * 2], ['arm', HG.arm, 0.88, NP * 2]]) {
   const mesh = inst(geo, new THREE.MeshStandardMaterial({ roughness: rough, vertexColors: true }), cap, true);
   HUM[k] = { mesh, a: mesh.instanceMatrix.array, c: mesh.instanceColor.array, cap, n: 0 };
 }
 const NATURAL = { coat: GFX.PALETTE.coat, trousers: GFX.PALETTE.trousers, hair: GFX.PALETTE.hair, skin: GFX.PALETTE.skin };
 function paint(part, i, c) { const a = HUM[part].c; a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
 // one person, coloured: coat (category colour or natural), trousers, skin, hair
-function drawPerson(x, y, z, sn, cs, scale, pose, phase, amp, coat, seedA, seedB) {
-  const n0 = { torso: HUM.torso.n, head: HUM.head.n, hair: HUM.hair.n, thigh: HUM.thigh.n, shin: HUM.shin.n, arm: HUM.arm.n };
-  GFX.poseHuman(HUM, x, y, z, sn, cs, scale, pose, phase, amp);
+function drawPerson(x, y, z, sn, cs, scale, pose, phase, amp, coat, seedA, seedB, female) {
+  const n0 = { torso: HUM.torso.n, head: HUM.head.n, hair: HUM.hair.n, hairL: HUM.hairL.n, thigh: HUM.thigh.n, shin: HUM.shin.n, arm: HUM.arm.n };
+  GFX.poseHuman(HUM, x, y, z, sn, cs, scale, pose, phase, amp, female && GFX.hash(seedA, seedB + 13) < 0.75);
   const tr = GFX.pick(NATURAL.trousers, seedA, seedB + 3), sk = GFX.pick(NATURAL.skin, seedA, seedB + 5), hr = GFX.pick(NATURAL.hair, seedA, seedB + 7);
   for (let i = n0.torso; i < HUM.torso.n; i++) paint('torso', i, coat);
   for (let i = n0.head; i < HUM.head.n; i++) paint('head', i, sk);
   for (let i = n0.hair; i < HUM.hair.n; i++) paint('hair', i, hr);
+  for (let i = n0.hairL; i < HUM.hairL.n; i++) paint('hairL', i, hr);
   for (let i = n0.thigh; i < HUM.thigh.n; i++) paint('thigh', i, tr);
   for (let i = n0.shin; i < HUM.shin.n; i++) paint('shin', i, tr);
   for (let i = n0.arm; i < HUM.arm.n; i++) paint('arm', i, coat);
@@ -664,6 +679,7 @@ function computeFlightColors() {
   for (const f of fl) { const busy = new Set(used.filter(u => u.b > f.a && u.a < f.b).map(u => u.c)); let c = 0; while (busy.has(c) && c < FPAL.length - 1) c++; f.c = c; used.push(f); flightCol[f.id] = FPAL[c]; }
   const fs = $('fSel'); if (fs) { if (!scn.flights.some(f => f.id === oneFlight)) oneFlight = scn.flights[0] ? scn.flights[0].id : ''; fs.innerHTML = scn.flights.map(f => `<option value="${esc(f.id)}" ${f.id === oneFlight ? 'selected' : ''}>${esc(f.id)} ${esc(f.std)}</option>`).join('') + scn.arrivals.map(f => `<option value="${esc(f.id)}" ${f.id === oneFlight ? 'selected' : ''}>${esc(f.id)} arr. ${esc(f.sta)}</option>`).join(''); }
 }
+const SEX_COL = { f: '#b5338a', m: '#1f6fb2' };
 function partyColor(p) {
   if (p.escort || p.greeter) return col(ESC_COL);
   if (colorBy === 'flight') return col(flightCol[p.f] || '#888');
@@ -695,7 +711,8 @@ function updateDynamic() {
       const len = Math.hypot(hx, hz2) || 1, sn = hx / len, cs = hz2 / len;
       if (t === 0) {
         const m = it.m || 0, kid = p.size >= 3 && m >= 2 && GFX.hash(p.id, m) < 0.7;
-        const scale = kid ? 0.62 + 0.12 * GFX.hash(p.id, m + 9) : 0.93 + 0.12 * GFX.hash(p.id, m + 11);
+        const fem = p.mem && p.mem[m] && p.mem[m].sex === 'f';
+        const scale = kid ? 0.62 + 0.12 * GFX.hash(p.id, m + 9) : (fem ? 0.9 : 0.96) + 0.1 * GFX.hash(p.id, m + 11); // women about 7 % shorter on average
         // each person's own state: someone on a separate seat sits, someone off to the toilets walks while the others wait
         const mp = p.memPos && p.memPos[m], bd = p.body && p.body[m], bsp = bd ? Math.hypot(bd.vx || 0, bd.vz || 0) : 0;
         const mMoving = mp ? (mp.walking || mp.state === 'toServer' || mp.state === 'through' || mp.state === 'regroup' || bsp > 0.3) : (moving || bsp > 0.35);
@@ -703,7 +720,7 @@ function updateDynamic() {
         const pose = sitting ? 'sit' : p.trolley && m === 0 && !p.escort ? (mMoving ? 'push' : 'stand') : mMoving ? 'walk' : 'stand';
         const ampM = mMoving ? (amp || Math.min(0.42, 0.12 + Math.max(bsp, 0.9) * 0.24)) : 0;
         const phase = T * 2 * Math.PI * hz + p.id * 1.7 + m * 2.3;
-        drawPerson(x, pe, z, sn, cs, scale, pose, phase, pose === 'push' ? ampM * 0.8 : ampM, cat || GFX.pick(NATURAL.coat, p.id, m), p.id, m);
+        drawPerson(x, pe, z, sn, cs, scale, pose, phase, pose === 'push' ? ampM * 0.8 : ampM, colorBy === 'sex' ? col(fem ? SEX_COL.f : SEX_COL.m) : cat || GFX.pick(NATURAL.coat, p.id, m), p.id, m, fem);
         return;
       }
       const k = key[t]; const i = cnt[k]; if (i >= CAP[k]) return; cnt[k]++;
@@ -838,9 +855,9 @@ function pick(w) {
     if (type === 'queue' && S.isCustomQ(o)) { if (S.queueDist(o, w[0], w[1]) < 0.3) { let len = 0; for (let k = 1; k < o.path.length; k++) len += Math.hypot(o.path[k][0] - o.path[k - 1][0], o.path[k][1] - o.path[k - 1][1]); const a = len * o.w; if (a < ba) { ba = a; best = { type, id: o.id }; } } continue; }
     if (l[0] >= r.x0 - pad && l[0] <= r.x1 + pad && l[1] >= r.z0 - pad && l[1] <= r.z1 + pad) { const a = (r.x1 - r.x0) * (r.z1 - r.z0); if (a < ba) { ba = a; best = { type, id: o.id }; } }
   }
-  for (const wl of scn.walls) { // freeform walls: within half a metre of a segment
+  for (const [wtype, wl] of scn.walls.map(x => ['wall', x]).concat(scn.paths.map(x => ['path', x]), scn.dims.map(x => ['dim', x]))) { // walls, exit paths, dimensions: within half a metre of a segment
     if (lvOfO(wl) !== activeLv) continue;
-    for (let k = 1; k < wl.points.length; k++) { const a = wl.points[k - 1], b = wl.points[k], dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz || 1; let t = ((w[0] - a[0]) * dx + (w[1] - a[1]) * dz) / l2; t = Math.max(0, Math.min(1, t)); if (Math.hypot(w[0] - a[0] - t * dx, w[1] - a[1] - t * dz) < (wl.thickness || 0.25) / 2 + 0.35) { if (!best || best.type === 'queue' || best.type === 'venue' || best.type === 'object') return { type: 'wall', id: wl.id }; } }
+    for (let k = 1; k < wl.points.length; k++) { const a = wl.points[k - 1], b = wl.points[k], dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz || 1; let t = ((w[0] - a[0]) * dx + (w[1] - a[1]) * dz) / l2; t = Math.max(0, Math.min(1, t)); if (Math.hypot(w[0] - a[0] - t * dx, w[1] - a[1] - t * dz) < (wl.thickness || 0.25) / 2 + 0.35) { if (!best || best.type === 'queue' || best.type === 'venue' || best.type === 'object') return { type: wtype, id: wl.id }; } }
   }
   if (!best) for (const z of scn.zones.filter(z => lvOfO(z) === activeLv)) { // waiting areas: pick by their edge only, so dragging inside them still pans
     const r = S.zoneRect(z), l = S.toLocal(z, w[0], w[1]); const inside = l[0] >= r.x0 - 0.8 && l[0] <= r.x1 + 0.8 && l[1] >= r.z0 - 0.8 && l[1] <= r.z1 + 0.8;
@@ -987,15 +1004,16 @@ canvas.addEventListener('pointerdown', ev => {
   // Simulate: the layout is locked; a click selects a unit to see how it runs, a drag pans
   if (mode === 'sim') { drag = { mode: 'pan', x: ev.clientX, y: ev.clientY, moved: 0, click: true, w }; return; }
   if (drawMode) { drawClick(w, ev.detail >= 2); return; }
-  if (tool === 'measure') { const p = snapW(w); measure = { a: p, b: p }; drag = { mode: 'measure', moved: 0 }; return; }
+  if (tool === 'measure') { const p = (!ev.altKey && featureSnap(w)) || snapW(w); measure = { a: p, b: p }; drag = { mode: 'measure', moved: 0 }; return; }
+  if (tool === 'dimension') { const p = (!ev.altKey && featureSnap(w)) || snapW(w); measure = { a: p, b: p, dim: true }; drag = { mode: 'measure', moved: 0, dim: true }; return; }
   if (view === 'plan') { const nq = linkNodeAt(w); if (nq) { setSel({ type: 'queue', id: nq.id }); drag = { mode: 'link', q: nq, moved: 0 }; return; } }
   const hit = pick(w);
   if (hit && ev.shiftKey) { setSel(hit, true); return; }
   if (hit && multi.length > 1 && isSelected(hit)) { // move everything selected together
     pushUndo(); drag = { mode: 'gmove', start: w, items: multi.map(s => { const o = findObj(s.type, s.id); return { s, o, x: o.x, z: o.z, pts: o.points ? clone(o.points) : null }; }), moved: 0 }; return;
   }
-  if (hit && hit.type === 'wall') {
-    setSel(hit); const o = findObj('wall', hit.id); pushUndo();
+  if (hit && POLY[hit.type]) {
+    setSel(hit); const o = findObj(hit.type, hit.id); pushUndo();
     const vi = o.points.findIndex(p => Math.hypot(p[0] - w[0], p[1] - w[1]) < Math.max(0.5, 8 / plan.zoom));
     drag = { mode: 'wall', o, vi, start: w, orig: clone(o.points), moved: 0 }; return;
   }
@@ -1019,7 +1037,7 @@ canvas.addEventListener('pointermove', ev => {
   if (view === 'plan') cursorW = screenToWorld(ev);
   if (!drag) return;
   const dx = ev.clientX - (drag.x || 0), dy = ev.clientY - (drag.y || 0);
-  if (drag.mode === 'measure') { measure.b = snapW(screenToWorld(ev), measure.a, ev.shiftKey); drag.moved++; return; }
+  if (drag.mode === 'measure') { const w0 = screenToWorld(ev); measure.b = (!ev.shiftKey && !ev.altKey && featureSnap(w0)) || snapW(w0, measure.a, ev.shiftKey); drag.moved++; return; }
   if (drag.mode === 'marquee') { marquee.b = screenToWorld(ev); drag.moved += Math.abs(dx) + Math.abs(dy); drag.x = ev.clientX; drag.y = ev.clientY; return; }
   if (drag.mode === 'gmove') {
     const w = screenToWorld(ev), sn = v => snap ? Math.round(v / snap) * snap : v, ddx = sn(w[0] - drag.start[0]), ddz = sn(w[1] - drag.start[1]);
@@ -1028,7 +1046,8 @@ canvas.addEventListener('pointermove', ev => {
   }
   if (drag.mode === 'wall') {
     const w = screenToWorld(ev), sn = v => snap ? Math.round(v / snap) * snap : v, o = drag.o;
-    if (drag.vi >= 0) o.points[drag.vi] = [+sn(w[0]).toFixed(2), +sn(w[1]).toFixed(2)];
+    const fs = scn.dims.includes(o) ? featureSnap(w, o) : null;
+    if (drag.vi >= 0) o.points[drag.vi] = fs ? fs.slice() : [+sn(w[0]).toFixed(2), +sn(w[1]).toFixed(2)];
     else { const ddx = sn(w[0] - drag.start[0]), ddz = sn(w[1] - drag.start[1]); o.points = drag.orig.map(p => [+(p[0] + ddx).toFixed(2), +(p[1] + ddz).toFixed(2)]); }
     drag.moved++; liveLayout(); return;
   }
@@ -1073,8 +1092,8 @@ function snapPt(w, prev, shift) {
 }
 function startDraw(kind) {
   if (view !== 'plan') { setView('plan'); fitPlan(); }
-  drawMode = { kind, points: [], w: kind === 'queue' ? 1.2 : 0 }; setSel(null); setToolUI(kind === 'queue' ? 'queue' : 'wall');
-  const h = $('help'); h.style.display = 'block'; h.textContent = kind === 'queue' ? 'Click where people join the queue, then click each corner along the lane, ending at the counters · Shift keeps 45° angles · Esc cancels' : 'Click to place the first corner · Shift keeps 45° angles · Esc cancels';
+  drawMode = { kind, points: [], w: kind === 'queue' ? 1.2 : 0 }; setSel(null); setToolUI(kind === 'queue' ? 'queue' : kind === 'path' ? 'path' : 'wall');
+  const h = $('help'); h.style.display = 'block'; h.textContent = kind === 'path' ? 'Click from where people leave the desks or units, then each corner of the way they should walk · double-click or Enter to finish · Esc cancels' : kind === 'queue' ? 'Click where people join the queue, then click each corner along the lane, ending at the counters · Shift keeps 45° angles · Esc cancels' : 'Click to place the first corner · Shift keeps 45° angles · Esc cancels';
 }
 function drawClick(w, dbl) {
   const p = snapPt(w, drawMode.points[drawMode.points.length - 1], drawMode.shift);
@@ -1085,7 +1104,16 @@ function drawClick(w, dbl) {
 }
 function finishDraw() {
   if (!drawMode) return; const d = drawMode; drawMode = null; drawRefresh(); $('help').style.display = 'none'; setToolUI(tool);
-  if (d.points.length < 2) return toast(d.kind === 'queue' ? 'A queue needs a start and an end' : 'A wall needs at least two corners');
+  if (d.points.length < 2) return toast(d.kind === 'queue' ? 'A queue needs a start and an end' : d.kind === 'path' ? 'An exit path needs at least two points' : 'A wall needs at least two corners');
+  if (d.kind === 'path') {
+    pushUndo(); const a = d.points[0];
+    // link the desks, kiosks and units along the first stretch of the path (within 4 m of it)
+    const segD = (x, z) => { let b = 1e9; for (let i = 0; i < d.points.length - 1; i++) { const [ax, az] = d.points[i], [bx, bz] = d.points[i + 1], dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz || 1e-9, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / L2)); b = Math.min(b, Math.hypot(x - ax - t * dx, z - az - t * dz)); } return b; };
+    const near = [].concat(scn.counters.map(o => ['counter', o]), scn.kiosks.map(o => ['kiosk', o]), scn.stations.filter(o => o.kind !== 'gate' && o.kind !== 'arrdoor' && o.kind !== 'carousel').map(o => ['station', o])).filter(([t, o]) => lvOfO(o) === activeLv && (Math.hypot(o.x - a[0], o.z - a[1]) < 6 || segD(o.x, o.z) < 4)).map(([, o]) => o.id);
+    const w = { id: newId('P', scn.paths), name: 'Exit path ' + (scn.paths.length + 1), level: activeLv, points: d.points, units: near, next: '' };
+    scn.paths.push(w); sel = { type: 'path', id: w.id }; multi = [sel]; commit('layout', { noUndo: true });
+    return toast(near.length ? `Exit path drawn for ${near.length} unit${near.length > 1 ? 's' : ''} next to its start · pick others in the Inspector` : 'Exit path drawn · pick the desks or units that use it in the Inspector');
+  }
   if (d.kind === 'queue') {
     pushUndo(); let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (const p of d.points) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); }
     const cx = +((x0 + x1) / 2).toFixed(2), cz = +((z0 + z1) / 2).toFixed(2);
@@ -1104,7 +1132,11 @@ canvas.addEventListener('mousemove', ev => { if (drawMode) { drawMode.shift = ev
 canvas.addEventListener('pointerup', ev => {
   if (!drag) return;
   setToolUI(tool);
-  if (drag.mode === 'measure') { if (Math.hypot(measure.b[0] - measure.a[0], measure.b[1] - measure.a[1]) < 0.05) measure = null; drag = null; return; }
+  if (drag.mode === 'measure') {
+    const len = Math.hypot(measure.b[0] - measure.a[0], measure.b[1] - measure.a[1]);
+    if (drag.dim && len >= 0.05) { pushUndo(); const d = { id: newId('D', scn.dims), level: activeLv, points: [measure.a.slice(), measure.b.slice()], offset: 0.6, text: '' }; scn.dims.push(d); measure = null; drag = null; sel = { type: 'dim', id: d.id }; multi = [sel]; commit('layout', { noUndo: true }); toast('Dimension added · it prints on technical drawings · Delete removes it'); return; }
+    if (len < 0.05) measure = null; drag = null; return;
+  }
   if (drag.mode === 'marquee') {
     const m = marquee; marquee = null; drag = null;
     if (!m || Math.hypot(m.b[0] - m.a[0], m.b[1] - m.a[1]) * plan.zoom < 5) { if (!ev.shiftKey) setSel(null); return; }
@@ -1145,14 +1177,15 @@ document.addEventListener('keydown', ev => {
   if (!mod && !ev.altKey) {
     if (k === '1') { setView('plan'); fitPlan(); return; } if (k === '2') { setView('orbit'); return; } if (k === '3') { setView('walk'); return; }
     if (k === '0') { setView('plan'); fitPlan(); return; }
-    if (k === 'd' && mode !== 'design') { setMode('design'); return; } if (k === 's' && mode !== 'sim') { setMode('sim'); return; }
+    if (k === 'd' && mode !== 'design') { setMode('design'); return; }
+    if (k === 'd' && mode === 'design' && view === 'plan' && !drawMode) { setTool('dimension'); return; } if (k === 's' && mode !== 'sim') { setMode('sim'); return; }
   }
   if (k === 'home') { resetSim(); return; }
   if (mode === 'sim') { if (k === ' ') { ev.preventDefault(); togglePlay(); } else if (k === 'escape') setSel(null); return; }
   // Design
   if (k === ' ') { ev.preventDefault(); if (!spaceDown) { spaceDown = true; canvas.style.cursor = 'grab'; } return; }
   if (!mod && !ev.altKey) {
-    const tk = { v: 'select', h: 'pan', m: 'measure', w: 'wall', q: 'queue' }[k]; if (tk) { setTool(tk); return; }
+    const tk = { v: 'select', h: 'pan', m: 'measure', w: 'wall', q: 'queue', e: 'path' }[k]; if (tk) { setTool(tk); return; }
     if (k === 'g') { $('tools').querySelector('[data-tool=snap]').click(); return; }
     if (k === 'l') { $('tools').querySelector('[data-tool=labels]').click(); return; }
   }
@@ -1245,6 +1278,7 @@ function legend() {
   else if (colorBy === 'area') items = [[AREA_COL.landside, 'Landside'], [AREA_COL.checks, 'APV, security, passport'], [AREA_COL.airside, 'Waiting airside'], [AREA_COL.venue, 'Shops, food, toilets, lounge'], [AREA_COL.board, 'Boarding'], [AREA_COL.arrivals, 'Arriving']];
   else if (colorBy === 'comfort') items = [['#18794e', 'Comfortable'], ['#f2a600', 'Close'], ['#d32f2f', `Inside ${scn.params.bubble} m bubble`]];
   else if (colorBy === 'natural') items = [];
+  else if (colorBy === 'sex') items = [[SEX_COL.f, 'Women'], [SEX_COL.m, 'Men']];
   else items = [[STATE_COL.walk, 'Walking'], [STATE_COL.queue, 'In queue'], [STATE_COL.overflow, 'Spill-over'], [STATE_COL.service, 'Being served'], [STATE_COL.dwell, 'Waiting / seated']];
   if (colorBy !== 'natural') items.push([ESC_COL, 'Well-wishers, welcomers']);
   $('legend').innerHTML = items.map(i => `<span><i style="background:${esc(i[0])}"></i>${esc(i[1])}</span>`).join('');
@@ -1259,7 +1293,7 @@ let lastLegend = '';
 function unitLive() {
   const el = document.getElementById('unitLive'); if (!el || !sim || !sel) return;
   const hh = t => S.fmtT(t).slice(0, 5);
-  if (sel.type === 'venue') { const v = sim.venues.find(x => x.o.id === sel.id); if (!v) { el.textContent = 'Closed all day'; return; } const open = sim.venueOpen(v, sim.t); el.innerHTML = `<b>${open ? 'Open' : 'Closed'}</b> · ${v.inside} inside of ${v.o.capacity} · ${v.visits} visits so far`; return; }
+  if (sel.type === 'venue') { const v = sim.venues.find(x => x.o.id === sel.id); if (!v) { el.textContent = 'Closed all day'; return; } const open = sim.venueOpen(v, sim.t); el.innerHTML = v.kind === 'toilet' ? `<b>${open ? 'Open' : 'Closed'}</b> · ladies ${v.inF}/${v.o.capF}, gents ${v.inM}/${v.o.capM} · ${v.queue.length} waiting · ${v.visits} visits so far` : `<b>${open ? 'Open' : 'Closed'}</b> · ${v.inside} inside of ${v.o.capacity} · ${v.visits} visits so far`; return; }
   const r = sim.res[sel.id]; if (!r) { el.textContent = ''; return; }
   const up = r.servers.filter(s => !s.off).length, down = r.servers.filter(s => s.down), busy = r.servers.filter(s => s.party).length;
   const how = r.sched && r.sched.demand ? ' (on demand)' : r.sched && r.sched.spans ? ' (own hours)' : r.alloc ? ' (desk for flights)' : '';
@@ -1319,17 +1353,17 @@ function deleteSel() {
   sel = null; multi = []; commit('layout', { noUndo: true }); toast((list.length > 1 ? list.length + ' items deleted' : 'Deleted') + ' · Ctrl+Z to undo');
 }
 function rotateObj(o, deg) {
-  if (sel && sel.type === 'wall') { const c = o.points.reduce((a, p) => [a[0] + p[0] / o.points.length, a[1] + p[1] / o.points.length], [0, 0]), a = deg * Math.PI / 180, cs = Math.cos(a), sn = Math.sin(a); o.points = o.points.map(p => [+(c[0] + (p[0] - c[0]) * cs - (p[1] - c[1]) * sn).toFixed(2), +(c[1] + (p[0] - c[0]) * sn + (p[1] - c[1]) * cs).toFixed(2)]); return; }
+  if (sel && POLY[sel.type]) { const c = o.points.reduce((a, p) => [a[0] + p[0] / o.points.length, a[1] + p[1] / o.points.length], [0, 0]), a = deg * Math.PI / 180, cs = Math.cos(a), sn = Math.sin(a); o.points = o.points.map(p => [+(c[0] + (p[0] - c[0]) * cs - (p[1] - c[1]) * sn).toFixed(2), +(c[1] + (p[0] - c[0]) * sn + (p[1] - c[1]) * cs).toFixed(2)]); return; }
   o.rot = (((o.rot || 0) + deg) % 360 + 360) % 360;
 }
 function duplicateSel() {
   if (multi.length > 1) { // copies of everything selected, one metre down and right
     pushUndo(); const made = [];
-    for (const s of multi) { const o = findObj(s.type, s.id); if (!o) continue; const c = coll(s.type), n = clone(o); n.id = newId(s.type === 'wall' ? 'W' : { counter: 'C', kiosk: 'K', queue: 'Q', entrance: 'E', exit: 'X', object: 'O', station: 'S', zone: 'Z', venue: 'V', connector: 'T' }[s.type], c); if (s.type === 'wall') n.points = n.points.map(p => [p[0] + 1, p[1] + 1]); else { n.x = +(n.x + 1).toFixed(2); n.z = +(n.z + 1).toFixed(2); if (n.name) n.name += ' copy'; } c.push(n); made.push({ type: s.type, id: n.id }); }
+    for (const s of multi) { const o = findObj(s.type, s.id); if (!o) continue; const c = coll(s.type), n = clone(o); n.id = newId(POLY[s.type] ? { wall: 'W', path: 'P', dim: 'D' }[s.type] : { counter: 'C', kiosk: 'K', queue: 'Q', entrance: 'E', exit: 'X', object: 'O', station: 'S', zone: 'Z', venue: 'V', connector: 'T' }[s.type], c); if (POLY[s.type]) n.points = n.points.map(p => [p[0] + 1, p[1] + 1]); else { n.x = +(n.x + 1).toFixed(2); n.z = +(n.z + 1).toFixed(2); if (n.name) n.name += ' copy'; } c.push(n); made.push({ type: s.type, id: n.id }); }
     multi = made; sel = made[made.length - 1] || null; commit('layout', { noUndo: true }); toast(made.length + ' items duplicated'); return;
   }
   if (!sel) return; const o = findObj(sel.type, sel.id); if (!o) return; pushUndo();
-  if (sel.type === 'wall') { const n = clone(o); n.id = newId('W', scn.walls); n.points = n.points.map(p => [p[0] + 1, p[1] + 1]); scn.walls.push(n); sel = { type: 'wall', id: n.id }; multi = [sel]; commit('layout', { noUndo: true }); return; }
+  if (POLY[sel.type]) { const c0 = coll(sel.type), n = clone(o); n.id = newId({ wall: 'W', path: 'P', dim: 'D' }[sel.type], c0); n.points = n.points.map(p => [p[0] + 1, p[1] + 1]); c0.push(n); sel = { type: sel.type, id: n.id }; multi = [sel]; commit('layout', { noUndo: true }); return; }
   const c = coll(sel.type), prefix = { counter: 'C', kiosk: 'K', queue: 'Q', entrance: 'E', exit: 'X', object: 'O', station: 'S', zone: 'Z', venue: 'V', connector: 'T' }[sel.type];
   const n = clone(o); n.id = newId(prefix, c); if (sel.type === 'counter') n.name = String(scn.counters.length + 1); else n.name = (o.name || '') + ' copy';
   const r = objRect(sel.type, o), off = sel.type === 'queue' ? (r.x1 - r.x0) + 1.5 : (r.x1 - r.x0) + 0.4; const p = S.tf(o, off, 0); n.x = +p[0].toFixed(2); n.z = +p[1].toFixed(2);
@@ -1362,7 +1396,7 @@ function paletteDef() {
   const depSt = Object.keys(S.STATION_TYPES).filter(k => S.flowOf({ kind: k }) !== 'arr' && k !== 'gate');
   return [
     { id: 'checkin', name: 'Check-in', items: [{ add: 'counter', name: 'Check-in counter', size: '2.4 × 1 m' }, { add: 'sbd', name: 'Self bag drop', size: '2.4 × 1 m' }, { add: 'kiosk', name: 'Bag tag kiosk', size: '0.6 × 0.6 m' }] },
-    { id: 'queues', name: 'Queues', items: Object.entries(QTEMPLATES).map(([k, t]) => ({ add: 'queue', tpl: k, name: t.name.replace(/ \d.*$/, ''), size: t.name.replace(/^[^\d]*/, '') })).concat([{ tool: 'queue', name: 'Draw a queue', size: 'click its corners' }]) },
+    { id: 'queues', name: 'Queues', items: Object.entries(QTEMPLATES).map(([k, t]) => ({ add: 'queue', tpl: k, name: t.name.replace(/ \d.*$/, ''), size: t.name.replace(/^[^\d]*/, '') })).concat([{ tool: 'queue', name: 'Draw a queue', size: 'click its corners' }, { tool: 'path', name: 'Draw an exit path', size: 'the way out of desks or units' }]) },
     { id: 'checks', name: 'Departure checks', items: depSt.map(k => st(k)) },
     { id: 'gates', name: 'Gates and waiting', items: [st('gate'), { add: 'zone', tpl: 'schengen', name: 'Waiting area, Schengen', size: '20 × 12 m' }, { add: 'zone', tpl: 'nonschengen', name: 'Waiting area, non-Schengen', size: '20 × 12 m' }, { add: 'object', tpl: 'bench', name: 'Bench', size: '2 × 0.6 m' }] },
     { id: 'arrivals', name: 'Arrivals', items: ['arrdoor', 'carousel', 'customs', 'oneway'].map(k => st(k)).concat([st('passport', { flow: 'arr', name: 'Passport booth, arrivals' }), st('egate', { flow: 'arr', name: 'E-gate, arrivals' }), { add: 'zone', tpl: 'meet', name: 'Welcomers area', size: '20 × 12 m' }, { add: 'exit', tpl: 'arr', name: 'Exit for arrivals', size: '4 m wide' }]) },
@@ -1378,14 +1412,14 @@ function renderPalette() {
   <p class="note" style="margin-top:14px">Drag a tile onto the plan to place it there, or click it to drop it in the middle of the view. Then drag to move, <b>R</b> rotates, arrows nudge, <b>Shift</b>+click or drag a box to select several.</p></div>`;
 }
 const palItem = i => { for (const c of PALETTE_DEF) for (const it of c.items) if (it.i === i) return it; return null; };
-const TYPE_NAMES = { counter: 'Check-in and bag drop', kiosk: 'Bag tag kiosks', queue: 'Queues', station: 'Units (checks, gates, arrivals)', zone: 'Waiting areas', venue: 'Shops and services', connector: 'Stairs, escalators, lifts', object: 'Props', wall: 'Walls', entrance: 'Entrances', exit: 'Exits' };
+const TYPE_NAMES = { counter: 'Check-in and bag drop', kiosk: 'Bag tag kiosks', queue: 'Queues', station: 'Units (checks, gates, arrivals)', zone: 'Waiting areas', venue: 'Shops and services', connector: 'Stairs, escalators, lifts', object: 'Props', wall: 'Walls', path: 'Exit paths', dim: 'Dimensions', entrance: 'Entrances', exit: 'Exits' };
 function renderOutline() {
   const el = $('p-outline'); if (!el || el.hidden) return;
   const onLv = (t, o) => t === 'connector' ? (o.from === activeLv || o.to === activeLv) : lvOfO(o) === activeLv;
   const open = new Set([...el.querySelectorAll('details[open]')].map(d => d.dataset.t));
   const html = Object.keys(TYPE_NAMES).map(t => {
     const list = coll(t).filter(o => onLv(t, o)); if (!list.length) return '';
-    const desc = o => t === 'station' ? S.STATION_TYPES[o.kind].name : t === 'venue' ? S.VENUE_TYPES[o.kind].name : t === 'object' ? (S.OBJ_TYPES[o.type] || {}).name || '' : t === 'counter' ? (o.mode === 'sbd' ? 'self bag drop' : o.mode) : t === 'wall' ? o.kind : t === 'queue' ? (S.KIND_NAMES[o.kind] || o.kind) : t === 'zone' ? o.kind : '';
+    const desc = o => t === 'station' ? S.STATION_TYPES[o.kind].name : t === 'venue' ? S.VENUE_TYPES[o.kind].name : t === 'object' ? (S.OBJ_TYPES[o.type] || {}).name || '' : t === 'counter' ? (o.mode === 'sbd' ? 'self bag drop' : o.mode) : t === 'wall' ? o.kind : t === 'path' ? (o.units || []).length + ' units' : t === 'dim' ? (o.text || fmtLen(Math.hypot(o.points[1][0] - o.points[0][0], o.points[1][1] - o.points[0][1]))) : t === 'queue' ? (S.KIND_NAMES[o.kind] || o.kind) : t === 'zone' ? o.kind : '';
     const isOpen = open.has(t) || selList().some(s => s.type === t);
     return `<details data-t="${t}" ${isOpen ? 'open' : ''}><summary>${esc(TYPE_NAMES[t])}<span class="note" style="margin:0">${list.length}</span></summary><ul>${list.map(o => `<li data-ot="${t}" data-oid="${esc(o.id)}" class="${isSelected({ type: t, id: o.id }) ? 'on' : ''}">${esc(o.name || o.id)}<span>${esc(desc(o))}</span></li>`).join('')}</ul></details>`;
   }).join('');
@@ -1432,8 +1466,13 @@ function chipsAirlines(list, key) {
 function fld(label, prop, val, t, extra) { return `<label class="fld">${label}<input ${t === 'str' ? '' : 'type="number"'} data-p="${prop}" data-t="${t}" value="${esc(val)}" ${extra || ''}></label>`; }
 // which fields are operations (set in Simulate) and which are the building (set in Design)
 const OPS_P = new Set(['mode', 'positions', 'hours', 'tPax', 'tPax2', 'tBag', 'cv', 'failRate', 'tFail', 'tAfter', 'active', 'feedRate', 'maxFlights', 'dwellMin', 'dwellMax', 'spend', 'capacity', 'cycle', 'speed', 'headway', 'dispatch', 'area', 'flow', 'capOverride']);
+let renderingCard = false;
 function renderSelCard() {
-  const el = $('selCard'); if (!el) return;
+  const el = $('selCard'); if (!el || renderingCard) return;
+  // a field being edited loses focus when the card is redrawn; its blur/change must not redraw the card a second time mid-way
+  renderingCard = true; try { if (el.contains(document.activeElement)) document.activeElement.blur(); renderSelCardNow(el); } finally { renderingCard = false; }
+}
+function renderSelCardNow(el) {
   const lock = mode === 'sim' ? '<div class="lock">The layout is locked while you simulate. Here you set how this unit runs. <a href="#" data-m-go="1">Switch to Design</a> to move or reshape it.</div>' : '';
   if (multi.length > 1) {
     const counts = {}; for (const s of multi) counts[s.type] = (counts[s.type] || 0) + 1;
@@ -1514,14 +1553,26 @@ function renderSelCard() {
       ${fld('Thickness (m)', 'thickness', o.thickness, 'num', 'step="0.05"')}${fld('Height (m, 0 = to ceiling)', 'height', o.height || 0, 'num', 'step="0.1"')}
       ${scn.levels.length > 1 ? `<label class="fld">Floor<select data-p="level" data-t="str">${lvOpts(lvOfO(o))}</select></label>` : ''}</div>
       <p class="note">${o.points.length} corners, ${r1(len)} m long. Drag a corner to move it, or anywhere else on the wall to move the whole wall. People can't pass through it.</p>`;
+  } else if (sel.type === 'path') {
+    let len = 0; for (let k = 1; k < o.points.length; k++) len += Math.hypot(o.points[k][0] - o.points[k - 1][0], o.points[k][1] - o.points[k - 1][1]);
+    const units = [].concat(scn.counters, scn.kiosks, scn.stations.filter(u => u.kind !== 'gate' && u.kind !== 'arrdoor' && u.kind !== 'carousel')).filter(u => lvOfO(u) === lvOfO(o));
+    body = `<h3 style="margin-top:0">Exit path: ${esc(o.name)}</h3><div class="grid2">${fld('Name', 'name', o.name, 'str')}
+      <label class="fld">Used by people going to<select data-p="next" data-t="str"><option value="">Anywhere</option><option value="checks">Any further check</option><option value="kiosk">Bag tag kiosk</option><option value="sbd">Bag drop</option><option value="manual">Check-in desk</option><option value="apv">APV</option><option value="security">Security</option><option value="passport">Passport control</option><option value="wait">Gates and waiting</option><option value="claim">Baggage reclaim</option><option value="customs">Customs</option><option value="exit">The exit</option></select></label></div>
+      <h3>Units that send people along it</h3>
+      <div class="chips" data-chips="units">${units.map(u => `<span class="chip ${(o.units || []).includes(u.id) ? 'on' : ''}" data-v="${esc(u.id)}">${esc(u.name || u.id)}</span>`).join('') || '<span class="note">No desks or units on this floor.</span>'}</div>
+      <p class="note">${o.points.length} points, ${r1(len)} m. After being served at one of these units, people walk to the nearest point of the path and follow it to its end, then go on to their next step. Drag a point to move it.</p>`;
+  } else if (sel.type === 'dim') {
+    const len = Math.hypot(o.points[1][0] - o.points[0][0], o.points[1][1] - o.points[0][1]);
+    body = `<h3 style="margin-top:0">Dimension ${esc(o.id)}</h3><div class="grid2">${fld('Text (blank = measured length)', 'text', o.text || '', 'str')}${fld('Offset from the line (m)', 'offset', o.offset, 'num', 'step="0.1"')}</div>
+      <p class="note">${fmtLen(len)} between its two points. It is shown on the plan and printed on technical drawings. Drag an end to move it; ends snap to corners, posts and wall points.</p>`;
   } else if (sel.type === 'venue') {
     body = `<h3 style="margin-top:0">${esc(S.VENUE_TYPES[o.kind].name)}: ${esc(o.name)}</h3><div class="grid2">${fld('Name', 'name', o.name, 'str')}
       <label class="fld">Status<select data-p="active" data-t="bool"><option value="true">Open</option><option value="false">Closed</option></select></label>
       <label class="fld">Serves<select data-p="area" data-t="str"><option value="schengen">Schengen side</option><option value="nonschengen">Non-Schengen side</option><option value="any">Everyone airside</option></select></label>
-      ${fld('Capacity (people)', 'capacity', o.capacity, 'int')}
+      ${o.kind === 'toilet' ? fld("Ladies' places (cubicles)", 'capF', o.capF, 'int') + fld("Gents' places (cubicles + urinals)", 'capM', o.capM, 'int') : fld('Capacity (people)', 'capacity', o.capacity, 'int')}
       ${o.kind !== 'lounge' ? fld('Stay from (min)', 'dwellMin', o.dwellMin, 'num') + fld('Stay up to (min)', 'dwellMax', o.dwellMax, 'num') : ''}${o.kind === 'shop' || o.kind === 'food' ? fld('Spend per person (€)', 'spend', o.spend, 'num') : ''}
       ${fld('Width (m)', 'w', o.w, 'num', 'step="0.5"')}${fld('Depth (m)', 'd', o.d, 'num', 'step="0.5"')}</div>
-      <p class="note">${o.kind === 'toilet' ? 'When full, people queue at the door.' : o.kind === 'lounge' ? 'Eligible passengers (lounge % per airline) wait here until their call, instead of the waiting area.' : 'When full, people skip it.'} The door is on the arrow side.</p>`;
+      <p class="note">${o.kind === 'toilet' ? `Women go to the ladies' side and men to the gents'; each side fills and queues on its own. Women stay ${scn.params.toiletFemaleFactor}× as long (Global parameters).` : o.kind === 'lounge' ? 'Eligible passengers (lounge % per airline) wait here until their call, instead of the waiting area.' : 'When full, people skip it.'} The door is on the arrow side.</p>`;
   } else if (sel.type === 'connector') {
     const lvSel = k => `<select data-p="${k}" data-t="str">${lvOpts(o[k])}</select>`;
     body = `<h3 style="margin-top:0">${esc(S.CONNECTOR_TYPES[o.kind].name)}: ${esc(o.name)}</h3><div class="grid2">${fld('Name', 'name', o.name, 'str')}
@@ -1541,7 +1592,7 @@ function renderSelCard() {
       ${sel.type === 'exit' ? `<label class="fld">Used by<select data-p="flow" data-t="str"><option value="undefined">Everyone</option><option value="arr">Arriving passengers</option><option value="dep">Departures (no gates in the layout)</option></select></label>` : ''}</div>
       ${sel.type === 'exit' ? '<p class="note">Arriving passengers leave the building through the exits marked for them.</p>' : ''}`;
   }
-  el.innerHTML = `<div class="card">${lock}${body}${sel.type === 'wall' ? '' : `<div class="geo">${pos}</div>`}<div class="geo">${acts}</div>${sel.type === 'queue' ? (S.isCustomQ(o) ? '<div class="row" style="margin-top:6px"><button class="btn sm" data-act="reverse">Reverse direction</button><button class="btn sm" data-act="unshape">Back to standard serpentine</button></div>' : '<div class="row" style="margin-top:6px"><button class="btn sm" data-act="shape">Edit shape freely</button><button class="btn sm" data-act="flip">Mirror entry</button><button class="btn sm" data-act="split">Split into individual queues</button></div>') : ''}</div>`;
+  el.innerHTML = `<div class="card">${lock}${body}${POLY[sel.type] ? '' : `<div class="geo">${pos}</div>`}<div class="geo">${acts}</div>${sel.type === 'queue' ? (S.isCustomQ(o) ? '<div class="row" style="margin-top:6px"><button class="btn sm" data-act="reverse">Reverse direction</button><button class="btn sm" data-act="unshape">Back to standard serpentine</button></div>' : '<div class="row" style="margin-top:6px"><button class="btn sm" data-act="shape">Edit shape freely</button><button class="btn sm" data-act="flip">Mirror entry</button><button class="btn sm" data-act="split">Split into individual queues</button></div>') : ''}</div>`;
   el.querySelectorAll('select[data-p]').forEach(s => { const p = s.dataset.p; if (o[p] == null && p !== 'active' && p !== 'level' && ![...s.options].some(op => op.value === 'undefined')) return; s.value = p === 'active' ? String(o.active !== false) : p === 'level' ? lvOfO(o) : String(o[p]); });
   // tag each field as operations or building, so each workspace shows its own
   el.querySelectorAll('[data-p]').forEach(f => { const w = f.closest('.fld') || f; if (f.dataset.p === 'name') return; w.classList.add(OPS_P.has(f.dataset.p) ? 'ops' : 'geo'); });
@@ -1570,6 +1621,7 @@ function onLayoutChange(ev) {
     if (sel.type === 'zone' && (t.dataset.p === 'w' || t.dataset.p === 'd')) v = Math.max(2, Math.min(500, v));
     if (sel.type === 'queue') { if (t.dataset.p === 'lanes') v = Math.max(1, v); if (t.dataset.p === 'w') v = Math.max(0.6, v); if (t.dataset.p === 'L') v = Math.max(1, v); } if (t.dataset.p === 'positions') v = Math.max(1, Math.min(4, v));
     if (v === 'undefined') delete o[t.dataset.p]; else o[t.dataset.p] = v;
+    if (sel.type === 'venue' && o.kind === 'toilet' && (t.dataset.p === 'capF' || t.dataset.p === 'capM')) { o.capF = Math.max(0, o.capF | 0); o.capM = Math.max(0, o.capM | 0); o.capacity = Math.max(1, o.capF + o.capM); }
     if (sel.type === 'queue' && t.dataset.p === 'kind') o.targets = [];
     commit('layout', { noUndo: true }); if (mode === 'sim') renderOps();
   }
@@ -1585,6 +1637,7 @@ function onLayoutClick(ev) {
     const o = findObj(sel.type, sel.id), key = t.parentElement.dataset.chips, v = t.dataset.v; pushUndo();
     if (key === 'airlines') { let l = (o.airlines || ['*']).filter(x => x !== '*'); if (v === '*') l = ['*']; else { l = l.includes(v) ? l.filter(x => x !== v) : l.concat(v); if (!l.length) l = ['*']; } o.airlines = l; }
     else if (key === 'targets') { o.targets = o.targets.includes(v) ? o.targets.filter(x => x !== v) : o.targets.concat(v); }
+    else if (key === 'units') { const l = o.units || []; o.units = l.includes(v) ? l.filter(x => x !== v) : l.concat(v); }
     commit('layout', { noUndo: true }); return;
   }
   const act = t.dataset.act;
@@ -1827,6 +1880,9 @@ function renderPax() {
   <h3>Party size (% of parties)</h3>
   <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px">${P.groupDist.map((v, i) => `<label class="fld">${i + 1}${i === 4 ? '+' : ''}<input type="number" data-k="params.groupDist.${i}" data-t="pct" value="${Math.round(v * 100)}"></label>`).join('')}</div>
   <p class="note">Parties check in together at one counter and stand together in the queue. Children in groups of 3+ carry fewer bags.</p>
+  <h3>Women and men</h3>
+  <div class="grid2">${f('Women among passengers (%)', 'femaleShare', Math.round(P.femaleShare * 100), 'pct')}${f('Time in the toilets, women vs men (×)', 'toiletFemaleFactor', P.toiletFemaleFactor, 'num', '0.1')}</div>
+  <p class="note">Each person is a woman or a man. Toilets have a ladies' and a gents' side that fill and queue separately. Studies of public toilets put women's time at about 1.5× men's (cubicle use, clothing, more hand washing), which is why ladies' queues form first.</p>
   <h3>Luggage</h3>
   <div class="grid2">${f('Parties with a trolley (%)', 'trolleyShare', Math.round(P.trolleyShare * 100), 'pct')}${f('Passengers with a backpack (%)', 'backpackShare', Math.round(P.backpackShare * 100), 'pct')}</div>
   <h3>Well-wishers</h3>
@@ -1909,7 +1965,7 @@ function renderResults(force) {
   </tbody></table></div>
   ${arrivalsHtml(R, kp)}
   ${(R.personas || []).length ? `<h3>Passengers by kind</h3><div class="scroll"><table><thead><tr><th>Kind</th><th class="n">Pax</th><th class="n">Shop visits</th><th class="n">Food</th><th class="n">Toilets</th><th class="n">Lounge</th><th class="n">Spend / pax €</th></tr></thead><tbody>${R.personas.slice().sort((a, b) => b.pax - a.pax).map(x => `<tr><td>${esc(x.name)}</td><td class="n">${x.pax}</td><td class="n">${x.shop}</td><td class="n">${x.food}</td><td class="n">${x.toilet}</td><td class="n">${x.lounge}</td><td class="n">${x.spendPerPax.toFixed(2)}</td></tr>`).join('')}</tbody></table></div>` : ''}
-  ${(R.venues || []).length ? `<h3>Shops, food, toilets, lounges</h3><div class="scroll"><table><thead><tr><th>Venue</th><th class="n">Visitors</th><th class="n">Peak inside</th><th class="n">Capacity</th><th class="n">Turned away</th><th class="n">Queue max</th><th class="n">Spend €</th></tr></thead><tbody>${R.venues.map(v => `<tr><td>${esc(v.name)}</td><td class="n">${v.visitors}</td><td class="n" style="${v.peakInside >= v.capacity ? 'color:var(--bad);font-weight:700' : ''}">${v.peakInside}</td><td class="n">${v.capacity}</td><td class="n">${v.turnedAway}</td><td class="n">${v.kind === 'toilet' ? v.queueMaxMin + ' min' : '–'}</td><td class="n">${v.spend ? v.spend.toLocaleString() : '–'}</td></tr>`).join('')}</tbody></table></div>` : ''}
+  ${(R.venues || []).length ? `<h3>Shops, food, toilets, lounges</h3><div class="scroll"><table><thead><tr><th>Venue</th><th class="n">Visitors</th><th class="n">Peak inside</th><th class="n">Capacity</th><th class="n">Turned away</th><th class="n">Queue max</th><th class="n">Spend €</th></tr></thead><tbody>${R.venues.map(v => `<tr><td>${esc(v.name)}</td><td class="n">${v.visitors}</td><td class="n" style="${v.peakInside >= v.capacity ? 'color:var(--bad);font-weight:700' : ''}">${v.peakInside}</td><td class="n">${v.capacity}</td><td class="n">${v.turnedAway}</td><td class="n">${v.kind === 'toilet' ? (v.ladies ? `L ${v.ladies.queueMaxMin} / G ${v.gents.queueMaxMin} min` : v.queueMaxMin + ' min') : '–'}</td><td class="n">${v.spend ? v.spend.toLocaleString() : '–'}</td></tr>`).join('')}</tbody></table></div>` : ''}
   ${(R.connectors || []).length ? `<h3>Stairs, escalators, lifts</h3><div class="scroll"><table><thead><tr><th>Link</th><th class="n">Up</th><th class="n">Down</th><th class="n">Mean wait</th><th class="n">Max wait</th></tr></thead><tbody>${R.connectors.map(c => `<tr><td>${esc(c.name)}</td><td class="n">${c.ridersUp}</td><td class="n">${c.ridersDown}</td><td class="n">${c.meanWaitS} s</td><td class="n">${c.maxWaitS} s</td></tr>`).join('')}</tbody></table></div>` : ''}
   ${z.length ? `<h3>Waiting areas</h3><div class="scroll"><table><thead><tr><th>Area</th><th class="n">Seats</th><th class="n">Peak waiting</th><th class="n">Peak seated</th></tr></thead><tbody>${z.map(x => `<tr><td>${esc(x.name)}</td><td class="n">${x.seats}</td><td class="n" style="${x.peakPax > x.seats ? 'color:var(--bad);font-weight:700' : ''}">${x.peakPax}</td><td class="n">${x.peakSeated}</td></tr>`).join('')}</tbody></table></div>` : ''}
   <h3>Queues</h3>
@@ -2254,7 +2310,7 @@ function summaryMd(R) {
   L.push(`# Terminal flow simulation: ${scn.name}`, '', `Report schema checkin-sim-report/2. Floors: ${scn.levels.map(l => (l.name || l.id) + ' at ' + l.elev + ' m').join(', ')}. Building ${scn.hall.w} × ${scn.hall.d} m. Day ${R.simStart}–${R.simEnd}, ${scn.flights.length} departures (${scn.flights.filter(f => f.schengen === false).length} non-Schengen), ${R.passengers} passengers, seed ${P.seed}.`, '');
   L.push('## Journey', `- Boarded ${R.boarded}, missed their flight ${R.missedFlight}, sent back at the gate for boarding early ${R.rejectedAtGate}`, `- Kerb to aircraft: mean ${R.journeyMin.mean} min, 95% within ${R.journeyMin.p95} min; mean wait airside ${R.airsideDwellMin.mean} min`, `- Peak people: landside ${R.peakByArea.landside}, at APV/security/passport ${R.peakByArea.checks}, airside ${R.peakByArea.airside}`);
   R.zones.forEach(z => L.push(`- ${z.name}: ${z.seats} seats, peak ${z.peakPax} waiting, peak ${z.peakSeated} seated`));
-  if ((R.venues || []).length) { L.push('', '## Shops, food, toilets, lounges', '| Venue | Kind | Visitors | Peak inside / capacity | Turned away | Toilet queue max (min) | Spend € |', '|---|---|---:|---:|---:|---:|---:|'); R.venues.forEach(v => L.push(`| ${v.name} | ${v.kind} | ${v.visitors} | ${v.peakInside} / ${v.capacity} | ${v.turnedAway} | ${v.kind === 'toilet' ? v.queueMaxMin : ''} | ${v.spend || ''} |`)); }
+  if ((R.venues || []).length) { L.push('', '## Shops, food, toilets, lounges', '| Venue | Kind | Visitors | Peak inside / capacity | Turned away | Toilet queue max (min) | Spend € |', '|---|---|---:|---:|---:|---:|---:|'); R.venues.forEach(v => L.push(`| ${v.name} | ${v.kind} | ${v.visitors} | ${v.peakInside} / ${v.capacity} | ${v.turnedAway} | ${v.kind === 'toilet' ? (v.ladies ? `ladies ${v.ladies.queueMaxMin}, gents ${v.gents.queueMaxMin}` : v.queueMaxMin) : ''} | ${v.spend || ''} |`)); }
   if ((R.connectors || []).length) { L.push('', '## Stairs, escalators, lifts', '| Link | Kind | Floors | Up | Down | Mean wait (s) | Max wait (s) |', '|---|---|---|---:|---:|---:|---:|'); R.connectors.forEach(c => L.push(`| ${c.name} | ${c.kind} | ${c.from}→${c.to} | ${c.ridersUp} | ${c.ridersDown} | ${c.meanWaitS} | ${c.maxWaitS} |`)); }
   L.push(`- Well-wishers: ${R.wellWishers.total}, ${R.goodbyes || 0} goodbyes on the way to security`);
   L.push('', '## Boarding by flight', '| Flight | Dep. | Gate | Schengen | Model | Pax | Boarded | Missed | Sent back | Boarding | Last scan before dep. (min) |', '|---|---|---|---|---|---:|---:|---:|---:|---|---:|');
@@ -2487,7 +2543,7 @@ async function importParams(buf, name) {
     else if (k[0] === 'personaMix') { P.personaMix = Object.assign({}, P.personaMix, { [k[1]]: +v }); out.push(`${key} = ${fmt(+v)}`); }
     else if (k[0] === 'targets') { P.targets = Object.assign({}, P.targets, { [k[1]]: +v }); out.push(`Target ${k[1]} = ${fmt(+v)} min`); }
     else if (k[0] === 'persona') { P.personas = P.personas || {}; P.personas[k[1]] = Object.assign({}, P.personas[k[1]], { [k[2]]: +v }); out.push(`${key} = ${fmt(+v)}`); }
-    else if (k[0] === 'venue') setUnits(scn.venues.filter(o => o.kind === k[1]), k[2], +v, `${k[1]} ${k[2]}`);
+    else if (k[0] === 'venue') { const vs = scn.venues.filter(o => o.kind === k[1]); setUnits(vs, k[2], +v, `${k[1]} ${k[2]}`); if (k[1] === 'toilet' && (k[2] === 'capF' || k[2] === 'capM')) vs.forEach(o => { o.capacity = Math.max(1, (o.capF | 0) + (o.capM | 0)); }); }
     else if (k[0] === 'unit') {
       const prop = k[k.length - 1], kind = k.slice(1, -1).join('.');
       const list = kind === 'counter.manual' ? scn.counters.filter(o => o.mode === 'manual') : kind === 'counter.sbd' ? scn.counters.filter(o => o.mode === 'sbd') : kind === 'kiosk' ? scn.kiosks : scn.stations.filter(o => o.kind === kind);
@@ -2538,7 +2594,7 @@ try { if (localStorage.getItem('checkin-sim-key') === 'off') document.querySelec
 function renderSimPanels() { if (mode !== 'sim') return; if (!$('p-ops').hidden) renderOps(); if (!$('p-flights').hidden) renderFlights(false); }
 function centreOn(s) {
   const o = findObj(s.type, s.id); if (!o) return; let c;
-  if (s.type === 'wall') c = o.points.reduce((a, p) => [a[0] + p[0] / o.points.length, a[1] + p[1] / o.points.length], [0, 0]);
+  if (POLY[s.type]) c = o.points.reduce((a, p) => [a[0] + p[0] / o.points.length, a[1] + p[1] / o.points.length], [0, 0]);
   else c = [o.x, o.z];
   if (view === 'plan') { plan.cx = c[0]; plan.cz = c[1]; updatePlanCam(); sizeLabels(); } else if (view === 'orbit') { orbit.tx = c[0]; orbit.tz = c[1]; }
 }
@@ -2546,13 +2602,13 @@ function centreOn(s) {
 // ---- aligning and distributing several items
 function boxOf(s) {
   const o = findObj(s.type, s.id); if (!o) return null;
-  const pts = s.type === 'wall' ? o.points : S.rectCorners(o, objRect(s.type, o));
+  const pts = POLY[s.type] ? o.points : S.rectCorners(o, objRect(s.type, o));
   let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (const p of pts) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); }
   return { x0, x1, z0, z1, cx: (x0 + x1) / 2, cz: (z0 + z1) / 2 };
 }
 function moveBy(s, dx, dz) {
   const o = findObj(s.type, s.id); if (!o) return;
-  if (s.type === 'wall') o.points = o.points.map(p => [+(p[0] + dx).toFixed(2), +(p[1] + dz).toFixed(2)]);
+  if (POLY[s.type]) o.points = o.points.map(p => [+(p[0] + dx).toFixed(2), +(p[1] + dz).toFixed(2)]);
   else { o.x = +(o.x + dx).toFixed(2); o.z = +(o.z + dz).toFixed(2); }
 }
 function alignSel(how) {
@@ -2593,16 +2649,16 @@ document.addEventListener('pointermove', ev => {
 document.addEventListener('pointerup', ev => {
   if (!palDrag) return; const d = palDrag; palDrag = null; if (d.ghost) d.ghost.remove();
   const it = d.it;
-  if (it.tool) { startDraw(it.tool === 'queue' ? 'queue' : it.tool); return; }
+  if (it.tool) { startDraw(it.tool); return; }
   let at = null;
   if (d.moved) { const r = canvas.getBoundingClientRect(); if (!(ev.clientX > r.left && ev.clientX < r.right && ev.clientY > r.top && ev.clientY < r.bottom)) return; const w = screenToWorld(ev); if (!w) return; at = snap ? [Math.round(w[0] / snap) * snap, Math.round(w[1] / snap) * snap] : w; }
   addObject(it.add, { tpl: it.tpl, flow: it.flow, at });
 });
 
 // ---- canvas tools
-function setToolUI(t) { document.querySelectorAll('.tools button[data-tool]').forEach(b => { const k = b.dataset.tool; if (k === 'snap') b.setAttribute('aria-pressed', String(!!snap)); else if (k === 'grid') b.setAttribute('aria-pressed', String(showGrid)); else if (k === 'labels') b.setAttribute('aria-pressed', String(showLabels)); else if (k !== 'fit') b.setAttribute('aria-pressed', String(k === t)); }); canvas.style.cursor = t === 'pan' ? 'grab' : t === 'measure' || t === 'wall' || t === 'queue' ? 'crosshair' : ''; }
+function setToolUI(t) { document.querySelectorAll('.tools button[data-tool]').forEach(b => { const k = b.dataset.tool; if (k === 'snap') b.setAttribute('aria-pressed', String(!!snap)); else if (k === 'grid') b.setAttribute('aria-pressed', String(showGrid)); else if (k === 'labels') b.setAttribute('aria-pressed', String(showLabels)); else if (k !== 'fit') b.setAttribute('aria-pressed', String(k === t)); }); canvas.style.cursor = t === 'pan' ? 'grab' : t === 'measure' || t === 'dimension' || t === 'wall' || t === 'queue' || t === 'path' ? 'crosshair' : ''; }
 function setTool(t) {
-  if (t === 'wall' || t === 'queue') { if (mode !== 'design') return; startDraw(t); return; }
+  if (t === 'wall' || t === 'queue' || t === 'path') { if (mode !== 'design') return; startDraw(t); return; }
   if (drawMode) cancelDraw();
   tool = t; if (t !== 'measure') measure = null; setToolUI(t);
 }
@@ -2635,6 +2691,15 @@ function dimLine(a, b, off, text) { // dimension line between two screen points,
   for (const [P, s] of [[A, 1], [B, -1]]) { og.beginPath(); og.moveTo(P[0], P[1]); og.lineTo(P[0] + s * dx / l * 7 + nx / off * 3, P[1] + s * dy / l * 7 + ny / off * 3); og.lineTo(P[0] + s * dx / l * 7 - nx / off * 3, P[1] + s * dy / l * 7 - ny / off * 3); og.closePath(); og.fillStyle = '#b08900'; og.fill(); }
   pill((A[0] + B[0]) / 2, (A[1] + B[1]) / 2, text, '#b08900');
 }
+// corners of desks and units, belt posts, wall and path points: what a dimension or a measurement should hook onto
+function featureSnap(w, skip) {
+  if (!w) return null; const tol = 10 / plan.zoom; let best = null, bd = tol;
+  const test = p => { const d = Math.hypot(p[0] - w[0], p[1] - w[1]); if (d < bd) { bd = d; best = [+(+p[0]).toFixed(3), +(+p[1]).toFixed(3)]; } };
+  for (const t of ['counter', 'kiosk', 'station', 'venue', 'object', 'zone', 'queue', 'connector']) for (const o of coll(t)) { if (t === 'connector' ? (o.from !== activeLv && o.to !== activeLv) : lvOfO(o) !== activeLv) continue; if (t === 'queue' && S.isCustomQ(o)) continue; S.rectCorners(o, objRect(t, o)).forEach(test); }
+  for (const q of scn.queues) if (lvOfO(q) === activeLv && ana.geo[q.id]) ana.geo[q.id].posts.forEach(test);
+  for (const c of [scn.walls, scn.paths, scn.dims]) for (const o of c) if (o !== skip && lvOfO(o) === activeLv) o.points.forEach(test);
+  return best;
+}
 function drawOverlay() {
   const r = ovl.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1), W = r.width, H = r.height;
   if (ovl.width !== Math.round(W * dpr) || ovl.height !== Math.round(H * dpr)) { ovl.width = Math.round(W * dpr); ovl.height = Math.round(H * dpr); }
@@ -2665,7 +2730,8 @@ function drawOverlay() {
   const list = selList();
   if (list.length === 1 && !drag) {
     const s = list[0], o = findObj(s.type, s.id);
-    if (o && s.type === 'wall') { for (let k = 1; k < o.points.length; k++) dimLine(w2s(o.points[k - 1][0], o.points[k - 1][1], W, H), w2s(o.points[k][0], o.points[k][1], W, H), 16, fmtLen(Math.hypot(o.points[k][0] - o.points[k - 1][0], o.points[k][1] - o.points[k - 1][1]))); }
+    if (o && s.type === 'dim') { }
+    else if (o && POLY[s.type]) { for (let k = 1; k < o.points.length; k++) dimLine(w2s(o.points[k - 1][0], o.points[k - 1][1], W, H), w2s(o.points[k][0], o.points[k][1], W, H), 16, fmtLen(Math.hypot(o.points[k][0] - o.points[k - 1][0], o.points[k][1] - o.points[k - 1][1]))); }
     else if (o && !(s.type === 'queue' && S.isCustomQ(o))) {
       const rr = objRect(s.type, o), cs = S.rectCorners(o, rr).map(p => w2s(p[0], p[1], W, H)), c = w2s(o.x, o.z, W, H);
       const side = (p, q) => { const mx = (p[0] + q[0]) / 2 - c[0], my = (p[1] + q[1]) / 2 - c[1], dx = q[0] - p[0], dy = q[1] - p[1]; return (-dy * mx + dx * my) > 0 ? 18 : -18; };
@@ -2676,10 +2742,18 @@ function drawOverlay() {
     const a = w2s(x0, z0, W, H), b = w2s(x1, z1, W, H); og.setLineDash([5, 4]); og.strokeStyle = '#b08900'; og.strokeRect(a[0] - 4, a[1] - 4, b[0] - a[0] + 8, b[1] - a[1] + 8); og.setLineDash([]);
     dimLine([a[0] - 4, a[1] - 4], [b[0] + 4, a[1] - 4], -14, fmtLen(x1 - x0)); dimLine([b[0] + 4, a[1] - 4], [b[0] + 4, b[1] + 4], -14, fmtLen(z1 - z0));
   }
+  // dimensions placed by the user
+  for (const d of scn.dims) {
+    if (lvOfO(d) !== activeLv) continue;
+    const a = w2s(d.points[0][0], d.points[0][1], W, H), b = w2s(d.points[1][0], d.points[1][1], W, H);
+    const len = Math.hypot(d.points[1][0] - d.points[0][0], d.points[1][1] - d.points[0][1]);
+    dimLine(a, b, -(d.offset || 0) * z || -0.001, d.text || fmtLen(len));
+    if (isSelected({ type: 'dim', id: d.id })) for (const P of [a, b]) { og.beginPath(); og.arc(P[0], P[1], 4, 0, 7); og.fillStyle = '#e8b400'; og.fill(); }
+  }
   // measuring
   if (measure) {
     const a = w2s(measure.a[0], measure.a[1], W, H), b = w2s(measure.b[0], measure.b[1], W, H), d = Math.hypot(measure.b[0] - measure.a[0], measure.b[1] - measure.a[1]);
-    og.strokeStyle = '#d32f2f'; og.lineWidth = 2; og.beginPath(); og.moveTo(a[0], a[1]); og.lineTo(b[0], b[1]); og.stroke();
+    og.strokeStyle = measure.dim ? '#b08900' : '#d32f2f'; og.lineWidth = 2; og.beginPath(); og.moveTo(a[0], a[1]); og.lineTo(b[0], b[1]); og.stroke();
     for (const P of [a, b]) { og.beginPath(); og.arc(P[0], P[1], 3.5, 0, 7); og.fillStyle = '#d32f2f'; og.fill(); }
     pill((a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - 14, `${fmtLen(d)}  (Δx ${fmtLen(Math.abs(measure.b[0] - measure.a[0]))}, Δz ${fmtLen(Math.abs(measure.b[1] - measure.a[1]))})`, '#d32f2f');
   }
@@ -2735,7 +2809,7 @@ function renderOps() {
     html += grp(T.name + (fl === 'arr' ? ' (arrivals)' : list.length > 1 ? 's' : ''), 'station:' + k, head, list.map(o => row('station', o, hasT ? [opsChk(o, 'station', 'active'), opsIn(o, 'station', 'positions', 'int', o.positions, '', 'min="1" max="4"'), isGate ? '<span class="note" title="Gates open for their flights">flights</span>' : hoursIn(o, 'station'), opsIn(o, 'station', 'tPax', 'num', o.tPax), opsIn(o, 'station', 'failRate', 'pct', pct(o.failRate))].concat(rel ? relIn(o, 'station', true) : []) : [opsChk(o, 'station', 'active'), kind === 'carousel' ? opsIn(o, 'station', 'feedRate', 'num', o.feedRate) : `<select data-o="station|${esc(o.id)}|mode|str"><option value="bridge" ${o.mode !== 'bus' ? 'selected' : ''}>Bridge</option><option value="bus" ${o.mode === 'bus' ? 'selected' : ''}>Bus</option></select>`])), true);
   }
   html += grp('Queues', 'queue', ['Next party goes to', 'Cap. override'], scn.queues.map(o => row('queue', o, [`<select data-o="queue|${esc(o.id)}|dispatch|str">${Object.entries(S.DISPATCH).map(([k, l]) => `<option value="${k}" ${(o.dispatch || 'free') === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`, opsIn(o, 'queue', 'capOverride', 'int', o.capOverride || 0)])));
-  html += grp('Shops, food, toilets, lounges', 'venue', ['Open', 'Hours', 'Capacity', 'Spend €'], scn.venues.map(o => row('venue', o, [opsChk(o, 'venue', 'active'), hoursIn(o, 'venue'), opsIn(o, 'venue', 'capacity', 'int', o.capacity), o.kind === 'shop' || o.kind === 'food' ? opsIn(o, 'venue', 'spend', 'num', o.spend) : ''])), true);
+  html += grp('Shops, food, toilets, lounges', 'venue', ['Open', 'Hours', 'Capacity', 'Spend €'], scn.venues.map(o => row('venue', o, [opsChk(o, 'venue', 'active'), hoursIn(o, 'venue'), o.kind === 'toilet' ? `L ${opsIn(o, 'venue', 'capF', 'int', o.capF, 'xs', 'title="Ladies\' places"')} G ${opsIn(o, 'venue', 'capM', 'int', o.capM, 'xs', 'title="Gents\' places"')}` : opsIn(o, 'venue', 'capacity', 'int', o.capacity), o.kind === 'shop' || o.kind === 'food' ? opsIn(o, 'venue', 'spend', 'num', o.spend) : ''])), true);
   html += grp('Stairs, escalators, lifts', 'connector', ['In service'], scn.connectors.map(o => row('connector', o, [opsChk(o, 'connector', 'active')])), true);
   el.innerHTML = `<div class="ops">${html}</div>`; markOpsRow();
 }
@@ -2745,6 +2819,7 @@ $('p-ops').addEventListener('change', ev => {
   if (t.dataset.pk) { pushUndo(); scn.params[t.dataset.pk] = convert(t.value, t.dataset.t); commit('ops', { noUndo: true }); return; }
   if (!t.dataset.o) return; const [type, id, p, ty] = t.dataset.o.split('|'), o = findObj(type, id); if (!o) return;
   pushUndo(); let v = ty === 'bool' ? t.checked : convert(t.value, ty); if (p === 'positions') v = Math.max(1, Math.min(4, v)); o[p] = v;
+  if (type === 'venue' && (p === 'capF' || p === 'capM')) { o.capF = Math.max(0, o.capF | 0); o.capM = Math.max(0, o.capM | 0); o.capacity = Math.max(1, o.capF + o.capM); }
   if (p === 'hours') { const P = S.parseHours(v); t.classList.toggle('bad', !!(P && P.bad)); if (P && P.bad) toast('Hours not understood: use auto, demand, closed or 05:00-09:00@2, 09:00-12:00'); }
   commit('ops', { noUndo: true });
 });
@@ -2766,7 +2841,7 @@ editMenu.querySelector('div').addEventListener('click', e => {
 function rotateSel(deg) { const L = selList(); if (!L.length || mode !== 'design') return; pushUndo(); for (const s of L) { const o = findObj(s.type, s.id); if (o) { const keep = sel; sel = s; rotateObj(o, deg); sel = keep; } } commit('layout', { noUndo: true }); }
 function showKeys() {
   $('mTitle').textContent = 'Keyboard shortcuts'; $('mNote').textContent = ''; $('mSave').hidden = true;
-  $('mText').value = ['Workspaces    D  Design      S  Simulate (not in Walk view)', 'Views         1  Plan        2  3D        3  Walk        0  Fit floor', '', 'Design tools  V  Select      H  Pan (or hold Space, or right-drag)', '              M  Measure     W  Draw wall      Q  Draw queue', '              G  Snap to grid on/off', '', 'Selection     Shift+click  add or remove     drag on empty space  box select', '              Ctrl+A  everything on this floor     Esc  clear', '              Arrows  nudge 0.1 m (Shift: 1 m)     R  rotate 15° (Shift: back)', '              Ctrl+D  duplicate     Delete  remove', '', 'Edit          Ctrl+Z  undo     Ctrl+Shift+Z or Ctrl+Y  redo', '', 'Simulate      Space  play/pause     Home  restart the day     F  follow a random passenger', 'Walk view     W A S D  move     Shift  run     Esc  release the mouse'].join('\n');
+  $('mText').value = ['Workspaces    D  Design      S  Simulate (not in Walk view)', 'Views         1  Plan        2  3D        3  Walk        0  Fit floor', '', 'Design tools  V  Select      H  Pan (or hold Space, or right-drag)', '              M  Measure     D  Dimension (prints on drawings)', '              W  Draw wall   Q  Draw queue     E  Draw exit path', '              G  Snap to grid on/off', '', 'Selection     Shift+click  add or remove     drag on empty space  box select', '              Ctrl+A  everything on this floor     Esc  clear', '              Arrows  nudge 0.1 m (Shift: 1 m)     R  rotate 15° (Shift: back)', '              Ctrl+D  duplicate     Delete  remove', '', 'Edit          Ctrl+Z  undo     Ctrl+Shift+Z or Ctrl+Y  redo', '', 'Simulate      Space  play/pause     Home  restart the day     F  follow a random passenger', 'Walk view     W A S D  move     Shift  run     Esc  release the mouse'].join('\n');
   $('modal').classList.add('on');
 }
 
@@ -2798,4 +2873,4 @@ applyQuality(); buildStatic(); computeFlightColors();
 renderLayout(); renderFlights(false); renderPax(); legend(); syncLvSel();
 { let m0 = 'design'; try { m0 = localStorage.getItem('checkin-sim-mode') || 'design'; } catch (e) { } mode = ''; setMode(m0 === 'sim' ? 'sim' : 'design'); setToolUI('select'); }
 requestAnimationFrame(frame);
-window.__app = { get frames() { return frames; }, htmlReport, keepBaseline, get lastReport() { return lastReportHtml; }, get recorded() { return recorded; }, toggleRecord, liveHeatCells() { if (!LIVE.mesh) return -1; let n = 0; const d = LIVE.tex.image.data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; }, get geo() { return ana.geo; }, get composer() { return composer; }, get follow() { return follow; }, startFollow, followRandom, stopFollow, findParty, setQuality, drawQueue(points) { startDraw('queue'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, get flightCol() { return flightCol; }, get ana() { return ana; }, select(type, id) { setSel({ type, id }); }, drawWall(points, kind) { pushUndo(); const w = { id: newId('W', scn.walls), kind: kind || 'wall', level: activeLv, points, thickness: 0.2 }; scn.walls.push(w); commit('layout', { noUndo: true }); return w.id; }, version: APP_VERSION, setLv(l) { activeLv = l; syncLvSel(); renderLayout(); }, get sim() { return sim; }, get scn() { return scn; }, updatePlanCam, sizeLabels, setSel, setView, togglePlay, fitPlan, plan, orbit, walk, runDayFast, renderResults, showTab, setMode, openDrawing, importParams, DRW, get mode() { return mode; }, addObject, get multi() { return multi; }, get selList() { return selList(); }, setTool, get tool() { return tool; }, alignSel, selectAllOnFloor, undo, redo, get measure() { return measure; }, renderOps, get units() { return units; } };
+window.__app = { get frames() { return frames; }, htmlReport, keepBaseline, get lastReport() { return lastReportHtml; }, get recorded() { return recorded; }, toggleRecord, liveHeatCells() { if (!LIVE.mesh) return -1; let n = 0; const d = LIVE.tex.image.data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; }, get geo() { return ana.geo; }, get composer() { return composer; }, get follow() { return follow; }, startFollow, followRandom, stopFollow, findParty, setQuality, drawPath(points) { startDraw('path'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, drawQueue(points) { startDraw('queue'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, get flightCol() { return flightCol; }, get ana() { return ana; }, select(type, id) { setSel({ type, id }); }, drawWall(points, kind) { pushUndo(); const w = { id: newId('W', scn.walls), kind: kind || 'wall', level: activeLv, points, thickness: 0.2 }; scn.walls.push(w); commit('layout', { noUndo: true }); return w.id; }, version: APP_VERSION, setLv(l) { activeLv = l; syncLvSel(); renderLayout(); }, get sim() { return sim; }, get scn() { return scn; }, updatePlanCam, sizeLabels, setSel, setView, togglePlay, fitPlan, plan, orbit, walk, runDayFast, renderResults, showTab, setMode, openDrawing, importParams, DRW, get mode() { return mode; }, addObject, get multi() { return multi; }, get selList() { return selList(); }, setTool, get tool() { return tool; }, alignSel, selectAllOnFloor, undo, redo, get measure() { return measure; }, renderOps, get units() { return units; } };

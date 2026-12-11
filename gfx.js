@@ -34,6 +34,10 @@ export function humanGeometries() {
   // hair: a cap over the top and back of the head, a little larger than the skull so it never cuts into it
   const cap = new THREE.SphereGeometry(0.1, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.56); cap.scale(0.97, 1.2, 1.1); cap.rotateX(-0.55); cap.translate(0, 0.722, 0.0);
   const hairG = W(cap);
+  // longer hair (shoulder length): the cap plus a fall down the back of the head and neck
+  const cap2 = new THREE.SphereGeometry(0.104, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.6); cap2.scale(0.98, 1.2, 1.12); cap2.rotateX(-0.5); cap2.translate(0, 0.724, 0.0);
+  const fall = new THREE.CylinderGeometry(0.094, 0.11, 0.2, 16, 1, true, Math.PI * 0.5, Math.PI); fall.scale(1, 1, 0.9); fall.translate(0, 0.62, -0.012);
+  const hairLG = merge([W(cap2), W(fall)]);
   // legs: thigh from the hip joint, shin from the knee joint with the shoe on it
   const thighG = W(new THREE.CylinderGeometry(0.083, 0.064, BODY.thigh, 12).translate(0, -BODY.thigh / 2, 0));
   const shin = W(new THREE.CylinderGeometry(0.062, 0.048, BODY.shin - 0.05, 12).translate(0, -(BODY.shin - 0.05) / 2, 0));
@@ -43,7 +47,7 @@ export function humanGeometries() {
   const sleeve = W(new THREE.CylinderGeometry(0.056, 0.046, BODY.arm - 0.08, 10).translate(0, -(BODY.arm - 0.08) / 2, 0));
   const hand = tint(new THREE.SphereGeometry(0.044, 10, 8).scale(0.8, 1.3, 0.6).translate(0, -BODY.arm + 0.03, 0), 0.95, 0.95, 0.95);
   const armG = merge([sleeve, hand]);
-  return { torso: torsoG, head: headG, hair: hairG, thigh: thighG, shin: shinG, arm: armG };
+  return { torso: torsoG, head: headG, hair: hairG, hairL: hairLG, thigh: thighG, shin: shinG, arm: armG };
 }
 // natural clothing and hair colours (winter in Central Europe: mostly dark coats, some light ones)
 const hex = a => a.map(c => new THREE.Color(c));
@@ -68,13 +72,13 @@ export function setM(a, o, x, y, z, sn, cs, pitch, s) {
 }
 // pose one person. out: the instanced meshes' matrix arrays and their next free slot (n).
 // pose: 'stand' | 'walk' | 'sit' | 'push'; phase in radians; amp = stride size (0…0.5)
-export function poseHuman(out, x, y, z, sn, cs, s, pose, phase, amp) {
+export function poseHuman(out, x, y, z, sn, cs, s, pose, phase, amp, longHair) {
   const B = BODY, sit = pose === 'sit';
   const hipY = y + (sit ? 0.47 : B.hip * s + (pose === 'walk' ? Math.abs(Math.cos(phase)) * 0.018 * amp * 4 * s : 0));
   const rx = cs, rz = -sn; // body's right-hand direction
   const lean = pose === 'walk' ? -0.04 - amp * 0.06 : pose === 'push' ? -0.16 : sit ? 0.05 : 0;
   const put = (k, px, py, pz, pitch) => { const m = out[k]; if (m.n >= m.cap) return; setM(m.a, m.n * 16, px, py, pz, sn, cs, pitch, s); m.n++; };
-  put('torso', x, hipY, z, lean); put('head', x, hipY, z, lean); put('hair', x, hipY, z, lean);
+  put('torso', x, hipY, z, lean); put('head', x, hipY, z, lean); put(longHair && out.hairL ? 'hairL' : 'hair', x, hipY, z, lean);
   for (const side of [-1, 1]) {
     // legs
     let th, fl;

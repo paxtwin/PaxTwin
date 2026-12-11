@@ -43,7 +43,9 @@ test('desks given to each flight: own desks only, no double booking, explicit de
   assert.deepEqual(sim.ciOf[f.id], ['C6', 'C7']);
   for (const id of ['C4', 'C5', 'C6', 'C7']) { const a = (sim.res[id].alloc || []).slice().sort((x, y) => x[0] - y[0]); for (let i = 1; i < a.length; i++) assert.ok(a[i][0] >= a[i - 1][1], `${id} not given to two flights at once`); }
   const R = sim.results(); assert.ok(R.operations.deskAllocation.length >= 4);
-  const c = R.flights.filter(x => x.airline === 'C'); assert.ok(c.every(x => x.boarded >= x.pax - 3), 'airline C passengers all get through');
+  // everyone who came before check-in closed gets through (a party turning up under 45 min before departure may miss it)
+  const lateBy = {}; for (const p of sim.done.concat(sim.active)) if (!p.arr && !p.escort && !p.greeter && p.al === 'C' && p.tArr > sim.ft[p.f].std - 45 * 60) lateBy[p.f] = (lateBy[p.f] || 0) + p.size;
+  const c = R.flights.filter(x => x.airline === 'C'); assert.ok(c.every(x => x.boarded >= x.pax - 3 - (lateBy[x.id] || 0)), 'airline C passengers all get through: ' + c.map(x => `${x.id} ${x.boarded}/${x.pax} late ${lateBy[x.id] || 0}`).join(', '));
   // too few desks: shortfall is reported
   const s2 = fast(); s2.airlines.find(a => a.code === 'C').ciDesks = 3; const sim2 = S.create(s2, {});
   assert.ok(sim2.allocShort.length > 0, 'not enough desks for 3 each');
@@ -80,7 +82,7 @@ test('a dead bag drop bank: people waiting are sent to a staffed desk', () => {
 
 test('every person: a day run in small steps equals one run straight through', () => {
   const a = S.create(S.defaultScenario(), {}), b = S.create(S.defaultScenario(), {}), end = a.t0 + 2 * 3600;
-  a.runUntil(end, 1e9); while (b.t < end) b.runUntil(b.t + 7, 1e9);
+  a.runUntil(end, 1e9); while (b.t < end) b.runUntil(Math.min(end, b.t + 7), 1e9);
   const ra = a.results(), rb = b.results();
   assert.equal(ra.passengers, rb.passengers); assert.deepEqual(ra.stages, rb.stages); assert.ok(a.bodiesOn && b.bodiesOn);
 });
