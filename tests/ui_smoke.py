@@ -49,6 +49,9 @@ async def main():
         f0 = await E('__app.frames'); await pg.wait_for_timeout(500); f1 = await E('__app.frames')
         check('rendering loop runs', f1 > f0, f'{f0}->{f1}')
 
+        check('opens in the Design workspace: palette, inspector, tools; no play controls', await E("__app.mode") == 'design' and await E("document.querySelectorAll('#p-add .tile').length") > 30 and await E("document.getElementById('bPlay').offsetParent === null") and await E("getComputedStyle(document.getElementById('tools')).display") != 'none')
+        await E("__app.setMode('sim')"); await pg.wait_for_timeout(600)
+        check('Simulate workspace: schedule, passengers, operations, results tabs; tools hidden', await E("[...document.querySelectorAll('.tabs button')].filter(b=>!b.hidden).map(b=>b.dataset.tab).join()") == 'flights,pax,ops,results,opt,unit' and await E("getComputedStyle(document.getElementById('tools')).display") == 'none')
         t0 = await E('__app.sim.t'); await pg.click('#bPlay'); await pg.select_option('#speed', '300'); await pg.wait_for_timeout(1500); await pg.click('#bPlay')
         check('play advances the clock', await E('__app.sim.t') > t0 + 60)
 
@@ -61,6 +64,13 @@ async def main():
         await E("__app.setQuality('real')"); await E("__app.setView('plan')")
         check('realistic graphics mode renders', not errors, '; '.join(errors[:3]))
 
+        # people as individuals: personal space from strangers, closer within their own group
+        await E("__app.sim.runUntil(__app.sim.t0 + 3*3600, 1e9)")
+        sp = await E("""(()=>{const S=__app.sim,pts=[];for(const p of S.active){if(p.state==='gone'||p.state==='ride')continue;S.drawItems(p,(t,x,z)=>{if(t===0)pts.push([x,z,p,p.state==='queue'||p.state==='overflow'||p.seated||p.state==='inside'||p.state==='claim',p.lv])})}
+          let n=0,c=0;for(const a of pts){if(a[3])continue;let b=9;for(const o of pts)if(o[2]!==a[2]&&o[4]===a[4]){const d=Math.hypot(a[0]-o[0],a[1]-o[1]);if(d<b)b=d}n++;if(b<0.45)c++}return [n,c]})()""")
+        check('walking and standing strangers keep apart (under 0.45 m less than 6% of people)', sp[0] > 200 and sp[1] / sp[0] < 0.06, f'{sp[1]}/{sp[0]}')
+        await E("__app.setMode('design')"); await pg.wait_for_timeout(600)
+
         # move a queue by dragging it, then undo
         pos = await E("(()=>{const r=document.getElementById('cv').getBoundingClientRect(),P=__app.plan,q=__app.scn.queues[1];return [r.left+r.width/2+(q.x-P.cx)*P.zoom, r.top+r.height/2+(q.z-P.cz)*P.zoom, q.x, q.z]})()")
         await pg.mouse.move(pos[0], pos[1]); await pg.mouse.down(); await pg.mouse.move(pos[0] + 30, pos[1] + 40, steps=4); await pg.mouse.up(); await pg.wait_for_timeout(600)
@@ -71,11 +81,39 @@ async def main():
 
         # add a floor, a lift and a venue, then undo them
         n0 = await E('__app.scn.levels.length')
-        await pg.click('#addLv'); await pg.wait_for_timeout(500)
-        await pg.select_option('#vTpl', 'toilet'); await pg.click('button[data-add=venue]'); await pg.wait_for_timeout(500)
+        await E("__app.showTab('building')"); await pg.click('#addLv'); await pg.wait_for_timeout(500)
+        await E("__app.showTab('add')"); t = pg.locator('.tile', has_text='Toilets'); await t.scroll_into_view_if_needed(); await t.click(); await pg.wait_for_timeout(500)
         check('floor and venue added', await E('__app.scn.levels.length') == n0 + 1 and await E("__app.scn.venues.slice(-1)[0].level") == await E("__app.scn.levels.slice(-1)[0].id"))
         await pg.keyboard.press('Control+z'); await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(600)
         check('undo removes them', await E('__app.scn.levels.length') == n0)
+        await pg.keyboard.press('Control+Shift+z'); await pg.wait_for_timeout(500)
+        check('redo puts the floor back', await E('__app.scn.levels.length') == n0 + 1)
+        await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(500)
+        await E("__app.setLv('L0'); __app.fitPlan()"); await pg.wait_for_timeout(300)
+
+        # drag a tile from the palette onto the plan
+        S2 = "(x,z)=>{const r=document.getElementById('cv').getBoundingClientRect(),P=__app.plan;return [r.left+r.width/2+(x-P.cx)*P.zoom, r.top+r.height/2+(z-P.cz)*P.zoom]}"
+        v0 = await E('__app.scn.venues.length'); t = pg.locator('.tile', has_text='Restaurant'); await t.scroll_into_view_if_needed(); bb = await t.bounding_box()
+        to = await E(f"({S2})(60, 30)")
+        await pg.mouse.move(bb['x'] + 20, bb['y'] + 10); await pg.mouse.down(); await pg.mouse.move(bb['x'] + 90, bb['y'] + 40, steps=4); await pg.mouse.move(to[0], to[1], steps=8); await pg.mouse.up(); await pg.wait_for_timeout(600)
+        v = await E('__app.scn.venues.slice(-1)[0]')
+        check('drag a café from the palette onto the plan', await E('__app.scn.venues.length') == v0 + 1 and v['kind'] == 'food' and abs(v['x'] - 60) < 0.6 and abs(v['z'] - 30) < 0.6, f"{v['x']},{v['z']}")
+        check('inspector shows building fields, hides operations in Design', await E("getComputedStyle(document.querySelector('#selCard input[data-p=w]').closest('.fld')).display") != 'none' and await E("getComputedStyle(document.querySelector('#selCard input[data-p=spend]').closest('.fld')).display") == 'none')
+        await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(500)
+
+        # box-select the check-in row and align it
+        a = await E(f"({S2})(128, -0.5)"); c = await E(f"({S2})(172, 6)")
+        await pg.mouse.move(a[0], a[1]); await pg.mouse.down(); await pg.mouse.move(c[0], c[1], steps=6); await pg.mouse.up(); await pg.wait_for_timeout(400)
+        n = await E("__app.selList.filter(s=>s.type==='counter').length")
+        await E("__app.scn.counters[3].z = 2.1"); await pg.click('[data-al=top]'); await pg.wait_for_timeout(500)
+        check('box select picks up the counters; align top lines them up', n == 14 and await E("new Set(__app.scn.counters.map(c=>c.z)).size") == 1, f'{n} counters')
+        await pg.keyboard.press('Control+z'); await pg.keyboard.press('Escape'); await pg.wait_for_timeout(400)
+
+        # measure tool
+        await pg.keyboard.press('m'); a = await E(f"({S2})(100, 10)"); c = await E(f"({S2})(112, 10)")
+        await pg.mouse.move(a[0], a[1]); await pg.mouse.down(); await pg.mouse.move(c[0], c[1], steps=4); await pg.mouse.up()
+        check('measure tool reads the distance', abs(await E("Math.hypot(__app.measure.b[0]-__app.measure.a[0],__app.measure.b[1]-__app.measure.a[1])") - 12) < 0.15)
+        await pg.keyboard.press('Escape'); await pg.keyboard.press('v')
 
         # draw a freeform glass wall
         if await E("typeof __app.drawWall === 'function'"):
@@ -96,6 +134,17 @@ async def main():
         cap1 = await E("__app.ana.caps[__app.scn.queues[0].id].pax")
         check('prebuilt queue becomes freely editable', await E("Array.isArray(__app.scn.queues[0].path)") and abs(cap1 - cap0) <= cap0 * 0.15 and await E("!!document.querySelector('button[data-act=unshape]')"), f'{cap0} -> {cap1}')
         await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(500)
+
+        # Simulate: the layout is locked, operations are set in one table
+        await E("__app.setMode('sim'); __app.setView('plan'); __app.fitPlan()"); await pg.wait_for_timeout(900)
+        c0 = await E("[__app.scn.counters[0].x, __app.scn.counters[0].z]"); s0 = await E(f"(({S2}))({c0[0]}, {c0[1]})")
+        await pg.mouse.move(s0[0], s0[1]); await pg.mouse.down(); await pg.mouse.move(s0[0] + 60, s0[1] + 40, steps=4); await pg.mouse.up(); await pg.wait_for_timeout(300)
+        check('layout cannot be dragged while simulating', await E("[__app.scn.counters[0].x, __app.scn.counters[0].z]") == c0)
+        await E("__app.showTab('ops')"); await pg.wait_for_timeout(300)
+        await pg.select_option('select[data-o^="counter|C1|mode"]', 'closed'); await pg.wait_for_timeout(400)
+        await pg.click('button[data-bulk^="kiosk|off"]'); await pg.wait_for_timeout(400)
+        check('operations table: close a counter, switch off all kiosks', await E("__app.scn.counters[0].mode") == 'closed' and await E("__app.scn.kiosks.every(k=>k.active===false)") and await E("__app.sim.res['K1'].mode") == 'closed' and await E("__app.sim.res['C1'].mode") == 'closed')
+        await pg.keyboard.press('Control+z'); await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(500)
 
         # flight settings: override one flight, leave the others on airline values
         await E("__app.showTab('flights')"); await pg.wait_for_timeout(300)
@@ -134,9 +183,9 @@ async def main():
         good = os.path.join(tmp, 'u.underlay.json'); bad = os.path.join(tmp, 'bad.json')
         json.dump({'schema': 'checkin-sim-underlay/1', 'units': 'm', 'layers': [{'name': 'W', 'role': 'wall', 'level': 'L0', 'polylines': [[[60, 40], [70, 40]]]}]}, open(good, 'w'))
         json.dump({'schema': 'checkin-sim-underlay/1', 'units': 'mm', 'layers': []}, open(bad, 'w'))
-        await pg.click('#bUnd'); await pg.set_input_files('#fileIn', bad); await pg.wait_for_timeout(500)
+        await pg.click('#bFile'); await pg.click('button[data-act=impUnd]'); await pg.set_input_files('#fileIn', bad); await pg.wait_for_timeout(500)
         check('bad underlay is refused with a reason', 'units' in await E("document.getElementById('toast').textContent"))
-        await pg.click('#bUnd'); await pg.set_input_files('#fileIn', good); await pg.wait_for_timeout(800)
+        await pg.click('#bFile'); await pg.click('button[data-act=impUnd]'); await pg.set_input_files('#fileIn', good); await pg.wait_for_timeout(800)
         check('good underlay imports', await E('__app.scn.underlay && __app.scn.underlay.layers.length') == 1)
         await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(500)
 
@@ -164,8 +213,8 @@ async def main():
         await pg.click('#bFile'); await pg.click('button[data-act=openScn]'); await pg.set_input_files('#fileIn', scn_file); await pg.wait_for_timeout(1000)
         check('scenario saves and loads back unchanged', await E('JSON.stringify(__app.scn)') == before)
 
-        # link a queue to another counter by dragging from its exit node
-        await E("__app.setView('plan'); __app.setLv('L0'); __app.fitPlan()"); await pg.wait_for_timeout(400)
+        # link a queue to another counter by dragging from its exit node (Design)
+        await E("__app.setMode('design'); __app.setView('plan'); __app.setLv('L0'); __app.fitPlan()"); await pg.wait_for_timeout(600)
         pos = await E("(()=>{const r=document.getElementById('cv').getBoundingClientRect(),P=__app.plan,g=__app.geo['Q2'],c=__app.scn.counters.find(c=>c.id==='C8');P.zoom=14;P.cx=(g.exit[0]+c.x)/2;P.cz=(g.exit[1]+c.z)/2;__app.updatePlanCam();const sx=(x,z)=>[r.left+r.width/2+(x-P.cx)*P.zoom,r.top+r.height/2+(z-P.cz)*P.zoom];return sx(g.exit[0],g.exit[1]).concat(sx(c.x,c.z))})()")
         await pg.wait_for_timeout(300)
         await pg.mouse.move(pos[0], pos[1]); await pg.mouse.down(); await pg.mouse.move((pos[0]+pos[2])/2, (pos[1]+pos[3])/2, steps=3); await pg.mouse.move(pos[2], pos[3], steps=3); await pg.mouse.up(); await pg.wait_for_timeout(600)
@@ -173,9 +222,10 @@ async def main():
         await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(500)
 
         # arrivals: carousel card, live heat map during the morning arrivals wave
+        await E("__app.setMode('sim')"); await pg.wait_for_timeout(600)
         await E("__app.select('station','B1')"); await pg.wait_for_timeout(300)
         check('baggage belt card', 'Bags onto the belt per minute' in await E("document.getElementById('selCard').textContent"))
-        await E("__app.setSel(null); __app.sim.runUntil(__app.sim.t0 + 2.2*3600)"); await pg.select_option('#heat', 'now'); await pg.wait_for_timeout(800)
+        await E("__app.setSel(null); __app.sim.runUntil(__app.sim.t0 + 3*3600)"); await pg.select_option('#heat', 'now'); await pg.wait_for_timeout(800)
         cells = await E('__app.liveHeatCells()')
         await pg.select_option('#heat', 'flow'); await E('__app.togglePlay()'); await pg.wait_for_timeout(1500); await E('__app.togglePlay()'); await pg.wait_for_timeout(400)
         cells2 = await E('__app.liveHeatCells()')
@@ -183,7 +233,8 @@ async def main():
         await pg.select_option('#heat', 'off')
         await E("__app.showTab('results')"); await pg.wait_for_timeout(900)
         txt = await E("document.getElementById('resBody').textContent")
-        check('results include arrivals, belts and door-to-exit times', 'Arriving passengers' in txt and 'Belt 1' in txt and await E('__app.sim.results().arrivals.passengers') > 100)
+        ap = await E('__app.sim.results().arrivals.passengers')
+        check('results include arrivals, belts and door-to-exit times', 'Arriving passengers' in txt and 'Belt 1' in txt and ap > 100, f"{'Arriving passengers' in txt} {'Belt 1' in txt} {ap} {await E('__app.sim.t - __app.sim.t0')}")
 
         txt = await E("document.getElementById('resBody').textContent")
         check('results show welcomers and passengers by kind', 'Welcomers' in txt and 'Passengers by kind' in txt and 'Keen shopper' in txt)
@@ -196,6 +247,7 @@ async def main():
             await pg.wait_for_timeout(1000)
             if await E('__app.lastReport.length') > 0: break
         rep = await E('__app.lastReport')
+        if not rep: print('    report toast:', await E("document.getElementById('toast').textContent"))
         check('HTML report with KPIs, charts, findings, plans and the baseline comparison', 'Key figures' in rep and '<svg' in rep and 'What to look at' in rep and 'data:image/jpeg' in rep and 'vs baseline' not in rep and 'compared with' in rep and '▲' in rep or '▼' in rep, f'{len(rep)} chars')
         open(os.path.join(tmp, 'report.html'), 'w').write(rep)
         await E("__app.scn.counters.find(c=>c.id==='C4').mode='manual'")

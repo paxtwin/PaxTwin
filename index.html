@@ -17,6 +17,7 @@
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
+body{display:flex;flex-direction:column}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 Manrope,system-ui,sans-serif;overflow:hidden}
 button,input,select,textarea{font:inherit;color:inherit}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
@@ -44,41 +45,74 @@ select.sel{height:36px;border:1px solid var(--line);border-radius:10px;backgroun
 .menu.open>div{display:block}
 .menu>div button{display:block;width:100%;text-align:left;border:0;background:transparent;padding:9px 10px;border-radius:8px;cursor:pointer}
 .menu>div button:hover{background:var(--panel)}.menu>div hr{border:0;border-top:1px solid var(--line);margin:4px 0}
+.menu>div button{display:flex;justify-content:space-between;gap:16px}.menu kbd{font:600 11px Manrope,system-ui;color:var(--mute)}
+.menu>div button:disabled{opacity:.45;cursor:default}
+.transport{display:contents}.spacer{flex:1}
+.seg.mode button[aria-pressed=true]{background:var(--yel);color:#101418}
+body.m-design .transport,body.m-design .lay,body.m-design .hud,body.m-design #heatLeg{display:none!important}
+body.m-sim .tools,body.m-sim .ruler-note{display:none!important}
+#bRight{display:none}
 </style>
 <claude-header class="top" id="top">
-  <span class="brand">Terminal flow simulator <span id="ver" class="ver" title="App version">v3.6.0</span></span>
-  <div class="seg" role="group" aria-label="View">
-    <button id="vPlan" aria-pressed="true">Plan</button><button id="vOrbit" aria-pressed="false">3D</button><button id="vWalk" aria-pressed="false">Walk</button>
+  <span class="brand">Terminal flow simulator <span id="ver" class="ver" title="App version">v4.0.0</span></span>
+  <div class="seg mode" role="group" aria-label="Workspace">
+    <button id="mDesign" aria-pressed="true" title="Design the terminal: walls, units, queues, shops (D)">Design</button><button id="mSim" aria-pressed="false" title="Set operations and run the day (S)">Simulate</button>
   </div>
-  <select class="sel" id="lvSel" title="Floor shown and edited"></select>
-  <button class="btn" id="bReset" title="Restart the day (Home)"><svg viewBox="0 0 16 16"><path d="M3 2v12M13 2 5 8l8 6z" fill="currentColor"/></svg></button>
-  <button class="btn pri" id="bPlay" title="Play / pause (Space)"><svg viewBox="0 0 16 16" id="playIco"><path d="M4 2l10 6-10 6z" fill="currentColor"/></svg><span id="playTxt">Play</span></button>
-  <select class="sel" id="speed" title="Simulation speed">
-    <option value="1">×1</option><option value="2">×2</option><option value="5">×5</option><option value="10">×10</option><option value="30" selected>×30</option><option value="60">×60</option><option value="120">×120</option><option value="300">×300</option><option value="600">×600</option>
-  </select>
-  <span class="clock" id="clock">00:00:00</span>
-  <label class="scrub"><span id="tStart">--:--</span><input type="range" id="scrub" min="0" max="1000" value="0" aria-label="Time of day"><span id="tEnd">--:--</span></label>
   <div class="menu" id="fileMenu"><button class="btn" id="bFile" aria-haspopup="true">File ▾</button>
     <div>
       <button data-act="new">New sample terminal</button>
-      <hr>
       <button data-act="openScn">Open scenario (.json)…</button>
       <button data-act="saveScn">Save scenario (.json)</button>
       <hr>
+      <button data-act="impUnd">Import floor plan underlay (.json)…</button>
       <button data-act="impQ">Import queue definitions (.json)…</button>
       <button data-act="expQ">Export queue definitions (.json)</button>
       <hr>
       <button data-act="impCsv">Import flight schedule (.csv)…</button>
       <button data-act="expCsv">Export flight schedule (.csv)</button>
       <hr>
-      <button data-act="report">Export run report (.json)</button>
+      <button data-act="html">HTML report…</button>
+      <button data-act="report">Export run data (.json)</button>
       <button data-act="summary">Copy summary for Claude</button>
     </div>
   </div>
+  <div class="menu" id="editMenu"><button class="btn" id="bEdit" aria-haspopup="true">Edit ▾</button>
+    <div>
+      <button data-act="undo">Undo <kbd>Ctrl Z</kbd></button>
+      <button data-act="redo">Redo <kbd>Ctrl Shift Z</kbd></button>
+      <hr>
+      <button data-act="dup">Duplicate <kbd>Ctrl D</kbd></button>
+      <button data-act="del">Delete <kbd>Del</kbd></button>
+      <button data-act="rot">Rotate 15° <kbd>R</kbd></button>
+      <button data-act="all">Select everything on this floor <kbd>Ctrl A</kbd></button>
+      <button data-act="none">Clear selection <kbd>Esc</kbd></button>
+      <hr>
+      <button data-act="keys">Keyboard shortcuts <kbd>?</kbd></button>
+    </div>
+  </div>
+  <div class="seg" role="group" aria-label="View">
+    <button id="vPlan" aria-pressed="true" title="Plan (1)">Plan</button><button id="vOrbit" aria-pressed="false" title="3D (2)">3D</button><button id="vWalk" aria-pressed="false" title="Walk through (3)">Walk</button>
+  </div>
+  <select class="sel" id="lvSel" title="Floor shown and edited"></select>
+  <div class="transport" id="transport">
+    <button class="btn" id="bReset" title="Restart the day (Home)"><svg viewBox="0 0 16 16"><path d="M3 2v12M13 2 5 8l8 6z" fill="currentColor"/></svg></button>
+    <button class="btn pri" id="bPlay" title="Play / pause (Space)"><svg viewBox="0 0 16 16" id="playIco"><path d="M4 2l10 6-10 6z" fill="currentColor"/></svg><span id="playTxt">Play</span></button>
+    <select class="sel" id="speed" title="Simulation speed">
+      <option value="1">×1</option><option value="2">×2</option><option value="5">×5</option><option value="10">×10</option><option value="30" selected>×30</option><option value="60">×60</option><option value="120">×120</option><option value="300">×300</option><option value="600">×600</option>
+    </select>
+    <span class="clock" id="clock">00:00:00</span>
+    <label class="scrub"><span id="tStart">--:--</span><input type="range" id="scrub" min="0" max="1000" value="0" aria-label="Time of day"><span id="tEnd">--:--</span></label>
+  </div>
+  <span class="spacer"></span>
+  <button class="btn" id="bRight" title="Show or hide the right-hand panel">Panel</button>
 </claude-header>
 
 <style>
-.app{display:grid;grid-template-columns:400px minmax(0,1fr);height:calc(100% - 57px)}
+.app{display:grid;grid-template-columns:330px minmax(0,1fr) 350px;flex:1;min-height:0;position:relative}
+body.m-sim .app{grid-template-columns:390px minmax(0,1fr) 400px}
+.side.right{border-right:0;border-left:1px solid var(--line)}
+.tabs button[hidden]{display:none}
+@media (max-width:1250px){.app,body.m-sim .app{grid-template-columns:330px minmax(0,1fr)}.side.right{position:absolute;right:0;top:0;bottom:0;width:min(380px,90vw);z-index:20;box-shadow:-12px 0 30px rgba(0,0,0,.15);display:none}body.right-on .side.right{display:flex}#bRight{display:inline-flex}}
 .side{border-right:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;min-height:0}
 .tabs{display:flex;gap:2px;padding:8px 8px 0;border-bottom:1px solid var(--line);overflow-x:auto}
 .tabs button{border:0;background:transparent;padding:8px 10px 10px;cursor:pointer;font-weight:700;color:var(--mute);border-bottom:2px solid transparent;white-space:nowrap}
@@ -125,22 +159,23 @@ td input,td select{height:28px;border:1px solid var(--line);border-radius:6px;ba
 .ti{height:32px;border:1px solid var(--line);border-radius:8px;background:var(--field);padding:0 8px;font-size:14px;width:100%}
 .del{border:0;background:transparent;cursor:pointer;color:var(--mute);font-size:16px;padding:0 4px}
 </style>
-<main class="app">
-<aside class="side">
-  <div class="tabs" role="tablist">
-    <button role="tab" data-tab="layout" aria-selected="true">Layout</button>
-    <button role="tab" data-tab="flights" aria-selected="false">Flights</button>
-    <button role="tab" data-tab="pax" aria-selected="false">Passengers</button>
-    <button role="tab" data-tab="results" aria-selected="false">Results</button>
-    <button role="tab" data-tab="opt" aria-selected="false">Optimize</button>
+<main class="app" id="app">
+<aside class="side" id="left">
+  <div class="tabs" role="tablist" aria-label="Left panel">
+    <button role="tab" data-tab="add" data-m="design" aria-selected="true">Add</button>
+    <button role="tab" data-tab="outline" data-m="design" aria-selected="false">Outline</button>
+    <button role="tab" data-tab="building" data-m="design" aria-selected="false">Building</button>
+    <button role="tab" data-tab="flights" data-m="sim" aria-selected="false">Schedule</button>
+    <button role="tab" data-tab="pax" data-m="sim" aria-selected="false">Passengers</button>
+    <button role="tab" data-tab="ops" data-m="sim" aria-selected="false">Operations</button>
   </div>
-  <div class="pane" id="p-layout"></div>
+  <div class="pane" id="p-add"></div>
+  <div class="pane" id="p-outline" hidden></div>
+  <div class="pane" id="p-building" hidden></div>
   <div class="pane" id="p-flights" hidden></div>
   <div class="pane" id="p-pax" hidden></div>
-  <div class="pane" id="p-results" hidden></div>
-  <div class="pane" id="p-opt" hidden></div>
+  <div class="pane" id="p-ops" hidden></div>
 </aside>
-
 <style>
 .stage{position:relative;min-height:0;background:light-dark(#e9ebee,#0b0e11);overflow:hidden}
 #cv{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
@@ -171,7 +206,44 @@ td input,td select{height:28px;border:1px solid var(--line);border-radius:6px;ba
 .modal.on{display:grid}
 .modal>div{background:var(--bg);border-radius:14px;padding:16px;width:min(760px,100%);max-height:90vh;display:flex;flex-direction:column;gap:10px}
 .modal textarea{width:100%;flex:1;min-height:320px;border:1px solid var(--line);border-radius:10px;padding:10px;font:12px/1.4 ui-monospace,Menlo,monospace;background:var(--field);resize:vertical}
-@media (max-width:900px){body{overflow:auto}.app{grid-template-columns:1fr;height:auto}.stage{height:70vh;order:-1}.side{border-right:0}.pane{max-height:none}}
+@media (max-width:900px){body{overflow:auto}.app,body.m-sim .app{grid-template-columns:1fr;height:auto}.stage{height:70vh;order:-1}.side{border-right:0}.pane{max-height:none}.side.right{position:static;display:flex;width:auto;box-shadow:none}#bRight{display:none}}
+#ovl{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.tools{position:absolute;left:30px;top:30px;display:flex;flex-direction:column;gap:2px;background:color-mix(in srgb,var(--bg) 94%,transparent);border:1px solid var(--line);border-radius:12px;padding:4px;z-index:6}
+.tools button{width:36px;height:36px;border:0;border-radius:8px;background:transparent;display:grid;place-items:center;cursor:pointer;color:var(--ink)}
+.tools button svg{width:18px;height:18px}
+.tools button:hover{background:var(--panel)}.tools button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.tools button[data-tool=snap][aria-pressed=true],.tools button[data-tool=grid][aria-pressed=true],.tools button[data-tool=labels][aria-pressed=true]{background:var(--panel);color:var(--acc)}
+.tools hr{border:0;border-top:1px solid var(--line);margin:3px 4px}
+.coords{position:absolute;right:12px;bottom:12px;display:flex;gap:10px;align-items:center;background:color-mix(in srgb,var(--bg) 94%,transparent);border:1px solid var(--line);border-radius:10px;padding:4px 8px;font-size:12px;font-variant-numeric:tabular-nums;color:var(--mute);z-index:6}
+.coords select{height:26px;border:1px solid var(--line);border-radius:6px;background:var(--field);font-size:12px;padding:0 4px}
+.sbar{display:inline-flex;align-items:center;gap:6px}.sbar i{display:block;height:6px;border:1.5px solid var(--ink);border-top:0}.sbar b{font-weight:700;color:var(--ink)}
+body.m-sim .coords select{display:none}
+body:not(.v-plan) .coords,body:not(.v-plan) .tools{display:none}
+.pal h4{margin:14px 0 6px;font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);display:flex;align-items:center;gap:6px}
+.pal h4:first-child{margin-top:2px}.pal h4 i{width:9px;height:9px;border-radius:2px;display:inline-block}
+.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.tile{display:flex;flex-direction:column;gap:1px;border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:7px 9px;cursor:grab;user-select:none;touch-action:none;text-align:left;font-weight:700;font-size:12.5px;line-height:1.25}
+.tile small{font-weight:500;color:var(--mute);font-size:11px}
+.tile:hover{border-color:var(--mute)}.tile:active{cursor:grabbing}
+.tile.tool{border-style:dashed;cursor:pointer}
+.ghost{position:fixed;z-index:100;pointer-events:none;background:var(--ink);color:var(--bg);border-radius:8px;padding:5px 9px;font-size:12px;font-weight:700;transform:translate(12px,12px);box-shadow:0 6px 16px rgba(0,0,0,.25)}
+.outline details{border-bottom:1px solid var(--line);padding:4px 0}.outline summary{cursor:pointer;font-weight:700;font-size:13px;padding:4px 0;display:flex;justify-content:space-between}
+.outline ul{list-style:none;margin:0;padding:0 0 4px}.outline li{display:flex;justify-content:space-between;gap:8px;padding:4px 8px;border-radius:7px;cursor:pointer;font-size:12.5px}
+.outline li:hover{background:var(--bg)}.outline li.on{background:var(--ink);color:var(--bg)}.outline li span{color:var(--mute)}.outline li.on span{color:inherit;opacity:.7}
+.ops table td{white-space:nowrap}.ops td input[type=number]{width:58px}.ops td input.h{width:88px}.ops td select{width:auto}.ops tr.sel td{background:color-mix(in srgb,var(--yel) 30%,transparent)}
+.ops .grp{display:flex;justify-content:space-between;align-items:center;margin:16px 0 6px}.ops .grp h3{margin:0}
+body.m-design .card .ops{display:none!important}body.m-sim .card .geo{display:none!important}
+.lock{font-size:12px;background:var(--panel);border-radius:8px;padding:6px 8px;color:var(--mute);margin-bottom:8px}
+.multi .row{margin-top:6px}
+body.m-sim #p-insp>h3,body.m-sim #warnList{display:none}
+.ops table{font-size:12px}.ops td{padding:3px 2px}.ops td input[type=number]{width:48px;padding:0 4px}.ops td input.h{width:78px}.ops td select{max-width:80px;padding:0 2px}.ops th{padding:4px 2px}
+.lay{left:12px;right:12px;align-items:stretch}
+.lay .box{padding:6px 8px}
+.lay .box>.row{gap:6px 10px}
+.lay label{display:inline-flex;align-items:center;gap:4px;color:var(--mute);font-weight:600}
+.lay .legend{max-width:none;margin-top:4px;gap:4px 10px;font-size:11.5px}
+#legToggle{margin-left:auto}
+.lay.noleg .legend#legend{display:none}
 </style>
 <section class="stage" id="stage">
   <canvas id="cv"></canvas>
@@ -181,20 +253,49 @@ td input,td select{height:28px;border:1px solid var(--line);border-radius:6px;ba
   <div class="follow" id="follow" aria-live="polite"></div>
   <div class="lay">
     <div class="box">
-      <div class="row"><label>Colour <select id="colorBy"><option value="natural">natural look</option><option value="area">by journey stage</option><option value="airline">by airline</option><option value="flight">by flight</option><option value="oneflight">one flight</option><option value="route">by process</option><option value="comfort">by personal space</option><option value="state">by activity</option></select></label>
+      <div class="row"><label>Colour <select id="colorBy"><option value="natural">natural look</option><option value="area">journey stage</option><option value="airline">airline</option><option value="flight">flight</option><option value="oneflight">one flight</option><option value="route">process</option><option value="comfort">personal space</option><option value="state">activity</option></select></label>
       <select id="fSel" hidden aria-label="Flight to highlight"></select>
+      <label>Heat <select id="heat"><option value="off">off</option><option value="now">people per m² now</option><option value="flow">walked, last 10 min</option><option value="over">crowding, whole day</option><option value="occ">footfall, whole day</option></select></label>
+      <button class="btn sm" id="bFollow" title="Click a passenger to ride along with them (F = random passenger)">Follow</button>
       <button class="btn sm" id="bRec" title="Record the view as a video (WebM) for presentations">● Record</button>
-      <button class="btn sm" id="bFollow" title="Click a passenger to ride along with them (F = random passenger)">Follow a passenger</button>
       <label>Graphics <select id="quality"><option value="cinematic">cinematic</option><option value="real">realistic</option><option value="fast">fast</option></select></label>
       <label>Labels <select id="labelsSel"><option value="on">on</option><option value="off">off</option></select></label>
-      <label>Heat <select id="heat"><option value="off">off</option><option value="now">people per m² now</option><option value="flow">where people walked, last 10 min</option><option value="over">crowding over the day</option><option value="occ">footfall over the day</option></select></label></div>
+      <button class="btn sm" id="legToggle" title="Show or hide the colour key">Key</button></div>
       <div class="legend" id="heatLeg" hidden style="display:none"></div>
       <div class="legend" id="legend"></div>
     </div>
   </div>
   <div class="hud" id="hud"></div>
   <div class="toast" id="toast"></div>
+  <canvas id="ovl" aria-hidden="true"></canvas>
+  <div class="tools" id="tools" role="toolbar" aria-label="Drawing tools">
+    <button data-tool="select" aria-pressed="true" title="Select and move (V) · drag empty space to box-select · Shift+click adds"><svg viewBox="0 0 16 16"><path d="M3 1.5v12l3.2-3 2.3 4.7 1.9-.9-2.3-4.6 4.4-.3z" fill="currentColor"/></svg></button>
+    <button data-tool="pan" aria-pressed="false" title="Pan (H) · or hold Space, or drag with the right button"><svg viewBox="0 0 16 16"><path d="M8 1 5.5 3.5h1.8V7.3H3.5V5.5L1 8l2.5 2.5V8.7h3.8v3.8H5.5L8 15l2.5-2.5H8.7V8.7h3.8v1.8L15 8l-2.5-2.5v1.8H8.7V3.5h1.8z" fill="currentColor"/></svg></button>
+    <button data-tool="measure" aria-pressed="false" title="Measure (M) · drag between two points · Shift keeps 45°"><svg viewBox="0 0 16 16"><path d="M1 11.5 11.5 1 15 4.5 4.5 15zM4 10l1.2 1.2M6 8l1.8 1.8M8 6l1.2 1.2M10 4l1.8 1.8" stroke="currentColor" stroke-width="1.2" fill="none"/></svg></button>
+    <hr>
+    <button data-tool="wall" aria-pressed="false" title="Draw wall (W) · click corners, double-click to finish"><svg viewBox="0 0 16 16"><path d="M2 13V3h3v7h9v3z" fill="currentColor"/></svg></button>
+    <button data-tool="queue" aria-pressed="false" title="Draw queue (Q) · click from the entry to the counters"><svg viewBox="0 0 16 16"><path d="M2 3h11v3H4v1.5h9V13H2v-1.5h9V9H2z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button>
+    <hr>
+    <button data-tool="snap" aria-pressed="true" title="Snap to grid (G)"><svg viewBox="0 0 16 16"><path d="M1 5h14M1 11h14M5 1v14M11 1v14" stroke="currentColor" stroke-width="1.1"/><circle cx="11" cy="11" r="2.2" fill="currentColor"/></svg></button>
+    <button data-tool="grid" aria-pressed="true" title="Show grid and rulers"><svg viewBox="0 0 16 16"><path d="M1 1h14v14H1zM1 6h14M1 10.5h14M6 1v14M10.5 1v14" stroke="currentColor" stroke-width="1" fill="none"/></svg></button>
+    <button data-tool="labels" aria-pressed="true" title="Show labels (L)"><svg viewBox="0 0 16 16"><path d="M2 3h12v7H8l-3 3v-3H2z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button>
+    <button data-tool="fit" aria-pressed="false" title="Fit the floor in view (0)"><svg viewBox="0 0 16 16"><path d="M1 5V1h4M11 1h4v4M15 11v4h-4M5 15H1v-4" stroke="currentColor" stroke-width="1.4" fill="none"/></svg></button>
+  </div>
+  <div class="coords" id="coords"><span id="cxz">—</span><span class="sbar" id="sbar"><i></i><b></b></span>
+    <select id="units" title="Units shown on rulers and measurements"><option value="m">m</option><option value="ft">ft</option></select>
+    <select id="snapSel" title="Grid snap"><option value="0.1">snap 0.1</option><option value="0.5">snap 0.5</option><option value="1">snap 1</option><option value="0">no snap</option></select></div>
 </section>
+<aside class="side right" id="right">
+  <div class="tabs" role="tablist" aria-label="Right panel">
+    <button role="tab" data-tab="insp" data-m="design" aria-selected="true">Inspector</button>
+    <button role="tab" data-tab="results" data-m="sim" aria-selected="false">Results</button>
+    <button role="tab" data-tab="opt" data-m="sim" aria-selected="false">Optimise</button>
+    <button role="tab" data-tab="unit" data-m="sim" aria-selected="false">Selected</button>
+  </div>
+  <div class="pane" id="p-insp"><div id="selCard"></div><h3>Spatial check</h3><div id="warnList"></div></div>
+  <div class="pane" id="p-results" hidden></div>
+  <div class="pane" id="p-opt" hidden></div>
+</aside>
 </main>
 
 <div class="modal" id="modal"><div>

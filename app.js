@@ -7,7 +7,7 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import * as GFX from './gfx.js';
 import { buildReport as buildHtmlReport } from './report.js';
-export const APP_VERSION = '3.6.0';
+export const APP_VERSION = '4.0.0';
 
 const S = window.CheckinSim;
 const $ = id => document.getElementById(id);
@@ -24,17 +24,24 @@ let scn = loadLocal() || S.defaultScenario();
 let ana = S.analyze(scn);
 let sim = null;
 let playing = false, speed = 30, view = 'plan';
-let sel = null; // {type, id}
+let sel = null; // {type, id}: the primary selection
+let multi = []; // everything selected (Shift+click, box select); sel is one of them
 let snap = 0.1;
-const undoStack = [];
+const undoStack = [], redoStack = [];
+// workspaces: 'design' (the building and what is in it) and 'sim' (operations, running the day, results)
+let mode = 'design', tool = 'select', units = 'm', showGrid = true, measure = null, marquee = null, cursorW = null, spaceDown = false;
 let colorBy = 'area', heatMode = 'off';
 const tex = { floor: null, wall: null, tile: 1.2 };
 
 function loadLocal() { try { const t = localStorage.getItem(LS_KEY); return t ? S.normalize(JSON.parse(t)) : null; } catch (e) { return null; } }
 function saveLocal() { try { localStorage.setItem(LS_KEY, JSON.stringify(scn)); } catch (e) { } }
 function toast(msg, ms) { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('on'), ms || 2600); }
-function pushUndo() { undoStack.push(JSON.stringify(scn)); if (undoStack.length > 60) undoStack.shift(); }
-function undo() { if (!undoStack.length) return toast('Nothing to undo'); scn = S.normalize(JSON.parse(undoStack.pop())); if (sel && !findObj(sel.type, sel.id)) sel = null; commit('layout', { noUndo: true }); toast('Undone'); }
+function pushUndo() { undoStack.push(JSON.stringify(scn)); if (undoStack.length > 60) undoStack.shift(); redoStack.length = 0; }
+function undo() { if (!undoStack.length) return toast('Nothing to undo'); redoStack.push(JSON.stringify(scn)); scn = S.normalize(JSON.parse(undoStack.pop())); pruneSel(); commit('layout', { noUndo: true }); renderSimPanels(); toast('Undone'); }
+function redo() { if (!redoStack.length) return toast('Nothing to redo'); undoStack.push(JSON.stringify(scn)); scn = S.normalize(JSON.parse(redoStack.pop())); pruneSel(); commit('layout', { noUndo: true }); renderSimPanels(); toast('Redone'); }
+function pruneSel() { multi = multi.filter(s => findObj(s.type, s.id)); if (sel && !findObj(sel.type, sel.id)) sel = multi[0] || null; }
+const selList = () => multi.length ? multi : (sel ? [sel] : []);
+const isSelected = s => selList().some(x => x.type === s.type && x.id === s.id);
 
 function coll(type) { return { counter: scn.counters, kiosk: scn.kiosks, queue: scn.queues, entrance: scn.entrances, exit: scn.exits, object: scn.objects, station: scn.stations, zone: scn.zones, venue: scn.venues, connector: scn.connectors, wall: scn.walls }[type]; }
 function findObj(type, id) { const c = coll(type); return c ? c.find(o => o.id === id) : null; }
@@ -575,7 +582,10 @@ function toggleLink(q, u) {
 }
 function buildSelection() {
   selGroup.traverse(o => { if (o.geometry && o.userData.ownGeo) o.geometry.dispose(); }); selGroup.clear();
-  if (!sel) return; const o = findObj(sel.type, sel.id); if (!o) return;
+  for (const s of selList()) buildSelOne(s);
+}
+function buildSelOne(sel) {
+  const o = findObj(sel.type, sel.id); if (!o) return;
   if (sel.type === 'wall') {
     const g = new THREE.BufferGeometry().setFromPoints(o.points.map(p => new THREE.Vector3(p[0], 1.3, p[1]))); const ln = new THREE.Line(g, M.selLine); ln.userData.ownGeo = true; selGroup.add(ln);
     for (const p of o.points) { const d = new THREE.Mesh(G.box, M.selFill); d.position.set(p[0], 0.05, p[1]); d.scale.set(0.7, 0.1, 0.7); selGroup.add(d); }
@@ -658,6 +668,7 @@ function partyColor(p) {
 }
 function updateDynamic() {
   if (!sim) return;
+  if (mode === 'design') { for (const k in D) D[k].count = 0; for (const k in HUM) HUM[k].mesh.count = 0; return; }
   const cnt = { s: 0, t: 0, b: 0, tb: 0, cb: 0 };
   for (const k in HUM) HUM[k].n = 0;
   const arr = { s: D.s.instanceMatrix.array, t: D.t.instanceMatrix.array, b: D.b.instanceMatrix.array, tb: D.tb.instanceMatrix.array, cb: D.cb.instanceMatrix.array };
@@ -671,14 +682,19 @@ function updateDynamic() {
     const spd = p.state === 'queue' ? (p.moving ? Math.abs(p.v || 0) : 0) : (p.state === 'ride' || p.state === 'claim' || p.state === 'await' || p.state === 'greet' || p.state === 'service' || p.state === 'dwell' || p.state === 'inside' || p.state === 'bye' || p.state === 'conn' || p.state === 'vqueue' || p.state === 'overflow') ? 0 : Math.hypot(p.vx || 0, p.vz || 0);
     const moving = spd > 0.12, amp = moving ? Math.min(0.42, 0.12 + spd * 0.24) : 0, hz = 0.55 + 0.32 * spd;
     let ci = p.id * 3;
-    sim.partyItems(p, (t, x, z, hx, hz2, it) => {
+    sim.drawItems(p, (t, x, z, hx, hz2, it) => {
       const len = Math.hypot(hx, hz2) || 1, sn = hx / len, cs = hz2 / len;
       if (t === 0) {
         const m = it.m || 0, kid = p.size >= 3 && m >= 2 && GFX.hash(p.id, m) < 0.7;
         const scale = kid ? 0.62 + 0.12 * GFX.hash(p.id, m + 9) : 0.93 + 0.12 * GFX.hash(p.id, m + 11);
-        const pose = p.seated ? 'sit' : p.trolley && m === 0 && !p.escort ? (moving ? 'push' : 'stand') : moving ? 'walk' : 'stand';
+        // each person's own state: someone on a separate seat sits, someone off to the toilets walks while the others wait
+        const mp = p.memPos && p.memPos[m], bd = p.body && p.body[m], bsp = bd ? Math.hypot(bd.vx || 0, bd.vz || 0) : 0;
+        const mMoving = mp ? (mp.walking || mp.state === 'toServer' || mp.state === 'through' || mp.state === 'regroup' || bsp > 0.3) : (moving || bsp > 0.35);
+        const sitting = mp ? !!mp.seated : p.seated;
+        const pose = sitting ? 'sit' : p.trolley && m === 0 && !p.escort ? (mMoving ? 'push' : 'stand') : mMoving ? 'walk' : 'stand';
+        const ampM = mMoving ? (amp || Math.min(0.42, 0.12 + Math.max(bsp, 0.9) * 0.24)) : 0;
         const phase = T * 2 * Math.PI * hz + p.id * 1.7 + m * 2.3;
-        drawPerson(x, pe, z, sn, cs, scale, pose === 'push' && moving ? 'push' : pose, phase, pose === 'push' ? amp * 0.8 : amp, cat || GFX.pick(NATURAL.coat, p.id, m), p.id, m);
+        drawPerson(x, pe, z, sn, cs, scale, pose, phase, pose === 'push' ? ampM * 0.8 : ampM, cat || GFX.pick(NATURAL.coat, p.id, m), p.id, m);
         return;
       }
       const k = key[t]; const i = cnt[k]; if (i >= CAP[k]) return; cnt[k]++;
@@ -723,7 +739,7 @@ function updateLiveHeat() {
   if (LIVE.lv !== activeLv) { LIVE.lv = activeLv; LIVE.acc.fill(0); LIVE.lastT = null; LIVE.mesh.position.y = elevOf(activeLv) + 0.05; }
   for (const p of sim.active) {
     if (p.state === 'gone' || p.lv !== activeLv || p.state === 'ride') continue;
-    sim.partyItems(p, (t, x, z) => { if (t !== 0) return; const i = Math.floor(x), j = Math.floor(z); if (i >= 0 && j >= 0 && i < W && j < Dd) cnt[j * W + i] += 1; });
+    sim.drawItems(p, (t, x, z) => { if (t !== 0) return; const i = Math.floor(x), j = Math.floor(z); if (i >= 0 && j >= 0 && i < W && j < Dd) cnt[j * W + i] += 1; });
   }
   // smooth over neighbouring square metres (people stand across cell edges)
   const K = [0.25, 0.5, 0.25];
@@ -770,7 +786,12 @@ function updatePlanCam() {
   camPlan.left = -W / 2 / plan.zoom; camPlan.right = W / 2 / plan.zoom; camPlan.top = H / 2 / plan.zoom; camPlan.bottom = -H / 2 / plan.zoom;
   camPlan.position.set(plan.cx, 300, plan.cz); camPlan.lookAt(plan.cx, 0, plan.cz); camPlan.updateProjectionMatrix();
 }
-function fitPlan() { const r = canvas.getBoundingClientRect(), W = r.width || 800, H = r.height || 600, hudH = 84; plan.zoom = Math.min(W / (scn.hall.w + 6), (H - hudH) / (scn.hall.d + 6)); plan.cx = scn.hall.w / 2; plan.cz = scn.hall.d / 2 + hudH / 2 / plan.zoom; updatePlanCam(); sizeLabels(); }
+function fitPlan() {
+  const r = canvas.getBoundingClientRect(), W = r.width || 800, H = r.height || 600;
+  const l = mode === 'design' ? 74 : 12, t = mode === 'design' ? 30 : 12, rt = 12, bt = mode === 'sim' ? 90 : 52; // room for the tools, rulers and HUD
+  plan.zoom = Math.max(1, Math.min((W - l - rt) / (scn.hall.w + 2), (H - t - bt) / (scn.hall.d + 2)));
+  plan.cx = scn.hall.w / 2 - (l - rt) / 2 / plan.zoom; plan.cz = scn.hall.d / 2 - (t - bt) / 2 / plan.zoom; updatePlanCam(); sizeLabels();
+}
 function updateOrbitCam() {
   const c = Math.cos(orbit.pitch), ty = orbit.ty || 0; camPersp.position.set(orbit.tx + orbit.dist * c * Math.sin(orbit.yaw), ty + orbit.dist * Math.sin(orbit.pitch), orbit.tz + orbit.dist * c * Math.cos(orbit.yaw));
   camPersp.lookAt(orbit.tx, ty, orbit.tz);
@@ -850,7 +871,7 @@ function startFollow(p) {
   followMark.visible = true; $('bFollow').textContent = 'Stop following'; renderFollow(); $('follow').classList.add('on');
 }
 function stopFollow() {
-  follow = null; followPick = false; canvas.style.cursor = ''; followMark.visible = false; $('follow').classList.remove('on'); $('bFollow').textContent = 'Follow a passenger';
+  follow = null; followPick = false; canvas.style.cursor = ''; followMark.visible = false; $('follow').classList.remove('on'); $('bFollow').textContent = 'Follow';
   if (view !== 'walk' || !$('help').textContent.includes('W A S D')) $('help').style.display = 'none';
   if (view === 'walk') { walk.pitch = -0.05; walk.y = elevOf(walk.lv); }
 }
@@ -942,6 +963,7 @@ $('follow').addEventListener('click', ev => {
 // ---------------------------------------------------------------- input
 let drag = null;
 canvas.addEventListener('contextmenu', e => e.preventDefault());
+const snapW = (w, prev, shift) => snapPt(w, prev, shift);
 canvas.addEventListener('pointerdown', ev => {
   canvas.setPointerCapture(ev.pointerId);
   const w = screenToWorld(ev);
@@ -950,34 +972,51 @@ canvas.addEventListener('pointerdown', ev => {
     drag = { mode: 'look', x: ev.clientX, y: ev.clientY }; return;
   }
   if (followPick && ev.button === 0 && view !== 'walk') { const p = pickParty(w); if (p) startFollow(p); else toast('No passenger there · click closer to someone, or press F for a random one'); return; }
-  if (view === 'orbit') { drag = { mode: ev.button === 2 || ev.shiftKey ? 'opan' : 'orbit', x: ev.clientX, y: ev.clientY, moved: 0, w }; return; }
-  if (drawMode && ev.button === 0) { drawClick(w, ev.detail >= 2); return; }
-  if (ev.button === 0 && view === 'plan') { const nq = linkNodeAt(w); if (nq) { setSel({ type: 'queue', id: nq.id }); drag = { mode: 'link', q: nq, moved: 0 }; return; } }
-  if (ev.button === 0) {
-    const hit = pick(w);
-    if (hit && hit.type === 'wall') {
-      setSel(hit); const o = findObj('wall', hit.id); pushUndo();
-      const vi = o.points.findIndex(p => Math.hypot(p[0] - w[0], p[1] - w[1]) < 0.7);
-      drag = { mode: 'wall', o, vi, start: w, orig: clone(o.points), moved: 0 }; return;
+  if (view === 'orbit') { drag = { mode: ev.button === 2 || ev.shiftKey ? 'opan' : 'orbit', x: ev.clientX, y: ev.clientY, moved: 0, w, shift: ev.shiftKey }; return; }
+  const panNow = ev.button !== 0 || spaceDown || tool === 'pan';
+  if (panNow) { drag = { mode: 'pan', x: ev.clientX, y: ev.clientY, moved: 0 }; canvas.style.cursor = 'grabbing'; return; }
+  // Simulate: the layout is locked; a click selects a unit to see how it runs, a drag pans
+  if (mode === 'sim') { drag = { mode: 'pan', x: ev.clientX, y: ev.clientY, moved: 0, click: true, w }; return; }
+  if (drawMode) { drawClick(w, ev.detail >= 2); return; }
+  if (tool === 'measure') { const p = snapW(w); measure = { a: p, b: p }; drag = { mode: 'measure', moved: 0 }; return; }
+  if (view === 'plan') { const nq = linkNodeAt(w); if (nq) { setSel({ type: 'queue', id: nq.id }); drag = { mode: 'link', q: nq, moved: 0 }; return; } }
+  const hit = pick(w);
+  if (hit && ev.shiftKey) { setSel(hit, true); return; }
+  if (hit && multi.length > 1 && isSelected(hit)) { // move everything selected together
+    pushUndo(); drag = { mode: 'gmove', start: w, items: multi.map(s => { const o = findObj(s.type, s.id); return { s, o, x: o.x, z: o.z, pts: o.points ? clone(o.points) : null }; }), moved: 0 }; return;
+  }
+  if (hit && hit.type === 'wall') {
+    setSel(hit); const o = findObj('wall', hit.id); pushUndo();
+    const vi = o.points.findIndex(p => Math.hypot(p[0] - w[0], p[1] - w[1]) < Math.max(0.5, 8 / plan.zoom));
+    drag = { mode: 'wall', o, vi, start: w, orig: clone(o.points), moved: 0 }; return;
+  }
+  if (hit && hit.type === 'queue' && S.isCustomQ(findObj('queue', hit.id))) {
+    const o = findObj('queue', hit.id); setSel(hit); pushUndo();
+    const wp = o.path.map(p => S.tf(o, p[0], p[1])), vi = wp.findIndex(p => Math.hypot(p[0] - w[0], p[1] - w[1]) < Math.max(0.45, 8 / plan.zoom));
+    if (ev.detail >= 2) { // double-click: on a corner removes it, on a lane adds one
+      if (vi >= 0) { if (o.path.length > 2) o.path.splice(vi, 1); else { undoStack.pop(); return toast('A queue needs at least two points'); } }
+      else { const l = S.toLocal(o, w[0], w[1]); let bi = 1, bd = Infinity; for (let k = 1; k < o.path.length; k++) { const a = o.path[k - 1], b = o.path[k], dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz || 1; let t = ((l[0] - a[0]) * dx + (l[1] - a[1]) * dz) / l2; t = Math.max(0, Math.min(1, t)); const d = Math.hypot(l[0] - a[0] - t * dx, l[1] - a[1] - t * dz); if (d < bd) { bd = d; bi = k; } } o.path.splice(bi, 0, [+l[0].toFixed(2), +l[1].toFixed(2)]); }
+      commit('layout', { noUndo: true }); return;
     }
-    if (hit && hit.type === 'queue' && S.isCustomQ(findObj('queue', hit.id))) {
-      const o = findObj('queue', hit.id); setSel(hit); pushUndo();
-      const wp = o.path.map(p => S.tf(o, p[0], p[1])), vi = wp.findIndex(p => Math.hypot(p[0] - w[0], p[1] - w[1]) < 0.6);
-      if (ev.detail >= 2) { // double-click: on a corner removes it, on a lane adds one
-        if (vi >= 0) { if (o.path.length > 2) o.path.splice(vi, 1); else { undoStack.pop(); return toast('A queue needs at least two points'); } }
-        else { const l = S.toLocal(o, w[0], w[1]); let bi = 1, bd = Infinity; for (let k = 1; k < o.path.length; k++) { const a = o.path[k - 1], b = o.path[k], dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz || 1; let t = ((l[0] - a[0]) * dx + (l[1] - a[1]) * dz) / l2; t = Math.max(0, Math.min(1, t)); const d = Math.hypot(l[0] - a[0] - t * dx, l[1] - a[1] - t * dz); if (d < bd) { bd = d; bi = k; } } o.path.splice(bi, 0, [+l[0].toFixed(2), +l[1].toFixed(2)]); }
-        commit('layout', { noUndo: true }); return;
-      }
-      if (vi >= 0) { drag = { mode: 'qvert', o, vi, moved: 0 }; return; }
-      drag = { mode: 'move', o, dx: w[0] - o.x, dz: w[1] - o.z, moved: 0 }; return;
-    }
-    if (hit) { setSel(hit); const o = findObj(hit.type, hit.id); pushUndo(); drag = { mode: 'move', o, dx: w[0] - o.x, dz: w[1] - o.z, moved: 0 }; return; }
-    drag = { mode: 'pan', x: ev.clientX, y: ev.clientY, moved: 0, click: true };
-  } else drag = { mode: 'pan', x: ev.clientX, y: ev.clientY, moved: 0 };
+    if (vi >= 0) { drag = { mode: 'qvert', o, vi, moved: 0 }; return; }
+    drag = { mode: 'move', o, dx: w[0] - o.x, dz: w[1] - o.z, moved: 0 }; return;
+  }
+  if (hit) { setSel(hit); const o = findObj(hit.type, hit.id); pushUndo(); drag = { mode: 'move', o, dx: w[0] - o.x, dz: w[1] - o.z, moved: 0 }; return; }
+  if (ev.pointerType === 'touch') { drag = { mode: 'pan', x: ev.clientX, y: ev.clientY, moved: 0, click: true }; return; }
+  marquee = { a: w, b: w }; drag = { mode: 'marquee', moved: 0, x: ev.clientX, y: ev.clientY };
 });
+canvas.addEventListener('pointerleave', () => { if (!drag) cursorW = null; });
 canvas.addEventListener('pointermove', ev => {
+  if (view === 'plan') cursorW = screenToWorld(ev);
   if (!drag) return;
   const dx = ev.clientX - (drag.x || 0), dy = ev.clientY - (drag.y || 0);
+  if (drag.mode === 'measure') { measure.b = snapW(screenToWorld(ev), measure.a, ev.shiftKey); drag.moved++; return; }
+  if (drag.mode === 'marquee') { marquee.b = screenToWorld(ev); drag.moved += Math.abs(dx) + Math.abs(dy); drag.x = ev.clientX; drag.y = ev.clientY; return; }
+  if (drag.mode === 'gmove') {
+    const w = screenToWorld(ev), sn = v => snap ? Math.round(v / snap) * snap : v, ddx = sn(w[0] - drag.start[0]), ddz = sn(w[1] - drag.start[1]);
+    for (const it of drag.items) { if (it.pts) it.o.points = it.pts.map(p => [+(p[0] + ddx).toFixed(2), +(p[1] + ddz).toFixed(2)]); else { it.o.x = +(it.x + ddx).toFixed(2); it.o.z = +(it.z + ddz).toFixed(2); } }
+    drag.moved++; liveLayout(); return;
+  }
   if (drag.mode === 'wall') {
     const w = screenToWorld(ev), sn = v => snap ? Math.round(v / snap) * snap : v, o = drag.o;
     if (drag.vi >= 0) o.points[drag.vi] = [+sn(w[0]).toFixed(2), +sn(w[1]).toFixed(2)];
@@ -1025,7 +1064,7 @@ function snapPt(w, prev, shift) {
 }
 function startDraw(kind) {
   if (view !== 'plan') { setView('plan'); fitPlan(); }
-  drawMode = { kind, points: [], w: kind === 'queue' ? ((QTEMPLATES[$('qTpl').value] || {}).w || 1.2) : 0 }; setSel(null);
+  drawMode = { kind, points: [], w: kind === 'queue' ? 1.2 : 0 }; setSel(null); setToolUI(kind === 'queue' ? 'queue' : 'wall');
   const h = $('help'); h.style.display = 'block'; h.textContent = kind === 'queue' ? 'Click where people join the queue, then click each corner along the lane, ending at the counters · Shift keeps 45° angles · Esc cancels' : 'Click to place the first corner · Shift keeps 45° angles · Esc cancels';
 }
 function drawClick(w, dbl) {
@@ -1036,7 +1075,7 @@ function drawClick(w, dbl) {
   drawRefresh();
 }
 function finishDraw() {
-  if (!drawMode) return; const d = drawMode; drawMode = null; drawRefresh(); $('help').style.display = 'none';
+  if (!drawMode) return; const d = drawMode; drawMode = null; drawRefresh(); $('help').style.display = 'none'; setToolUI(tool);
   if (d.points.length < 2) return toast(d.kind === 'queue' ? 'A queue needs a start and an end' : 'A wall needs at least two corners');
   if (d.kind === 'queue') {
     pushUndo(); let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (const p of d.points) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); }
@@ -1045,20 +1084,31 @@ function finishDraw() {
     // feed the counters or kiosks nearest to where the queue ends
     const end = d.points[d.points.length - 1], near = scn.counters.filter(c => lvOfO(c) === activeLv && c.mode !== 'closed').map(c => [c, Math.hypot(c.x - end[0], c.z - end[1])]).sort((a, b) => a[1] - b[1]);
     if (near.length && near[0][1] < 12) { q.kind = near[0][0].mode === 'sbd' ? 'sbd' : 'manual'; q.targets = near.filter(n => n[1] < near[0][1] + 6 && (n[0].mode === 'sbd') === (q.kind === 'sbd')).slice(0, 4).map(n => n[0].id); }
-    scn.queues.push(q); sel = { type: 'queue', id: q.id }; commit('layout', { noUndo: true });
+    scn.queues.push(q); sel = { type: 'queue', id: q.id }; multi = [sel]; commit('layout', { noUndo: true });
     return toast(q.targets.length ? `Queue drawn, feeding ${q.targets.length} counter${q.targets.length > 1 ? 's' : ''} · drag corners to adjust, double-click a lane to add a corner` : 'Queue drawn · choose what it feeds in the card on the left');
   }
   pushUndo(); const w = { id: newId('W', scn.walls), kind: d.kind, level: activeLv, points: d.points, thickness: d.kind === 'wall' ? 0.25 : 0.15 };
-  scn.walls.push(w); sel = { type: 'wall', id: w.id }; commit('layout', { noUndo: true }); toast('Wall added · drag a corner to reshape it, or the wall to move it');
+  scn.walls.push(w); sel = { type: 'wall', id: w.id }; multi = [sel]; commit('layout', { noUndo: true }); toast('Wall added · drag a corner to reshape it, or the wall to move it');
 }
-function cancelDraw() { drawMode = null; drawRefresh(); $('help').style.display = 'none'; }
+function cancelDraw() { drawMode = null; drawRefresh(); $('help').style.display = 'none'; setToolUI(tool); }
 canvas.addEventListener('mousemove', ev => { if (drawMode) { drawMode.shift = ev.shiftKey; drawRefresh(snapPt(screenToWorld(ev), drawMode.points[drawMode.points.length - 1], ev.shiftKey)); } });
 canvas.addEventListener('pointerup', ev => {
   if (!drag) return;
+  setToolUI(tool);
+  if (drag.mode === 'measure') { if (Math.hypot(measure.b[0] - measure.a[0], measure.b[1] - measure.a[1]) < 0.05) measure = null; drag = null; return; }
+  if (drag.mode === 'marquee') {
+    const m = marquee; marquee = null; drag = null;
+    if (!m || Math.hypot(m.b[0] - m.a[0], m.b[1] - m.a[1]) * plan.zoom < 5) { if (!ev.shiftKey) setSel(null); return; }
+    const x0 = Math.min(m.a[0], m.b[0]), x1 = Math.max(m.a[0], m.b[0]), z0 = Math.min(m.a[1], m.b[1]), z1 = Math.max(m.a[1], m.b[1]), got = ev.shiftKey ? selList().slice() : [];
+    for (const t of Object.keys(TYPE_NAMES)) for (const o of coll(t)) { if (t === 'connector' ? (o.from !== activeLv && o.to !== activeLv) : lvOfO(o) !== activeLv) continue; const b = boxOf({ type: t, id: o.id }); if (b && b.x0 >= x0 && b.x1 <= x1 && b.z0 >= z0 && b.z1 <= z1 && !got.some(g => g.type === t && g.id === o.id)) got.push({ type: t, id: o.id }); }
+    multi = got; sel = got[got.length - 1] || null; buildSelection(); buildLinks(); renderSelCard(); renderOutline(); if (got.length) showTab('insp'); return;
+  }
+  if (drag.mode === 'gmove') { if (drag.moved) commit('layout', { noUndo: true }); else undoStack.pop(); drag = null; return; }
+  if (drag.mode === 'pan' && drag.click && drag.moved < 4 && mode === 'sim') { setSel(pick(drag.w)); drag = null; return; }
   if (drag.mode === 'link') { const w = screenToWorld(ev), hit = w && pick(w); buildLinks(); const u = hit && (hit.type === 'counter' || hit.type === 'kiosk' || hit.type === 'station') ? findObj(hit.type, hit.id) : null; if (u) toggleLink(drag.q, u); else if (drag.moved > 2) toast('Drop the line on a counter, kiosk or station to link it'); drag = null; return; }
   if (drag.mode === 'move' || drag.mode === 'wall' || drag.mode === 'qvert') { if (drag.moved) commit('layout', { noUndo: true }); else undoStack.pop(); }
   else if (drag.mode === 'pan' && drag.click && drag.moved < 4) setSel(null);
-  else if (drag.mode === 'orbit' && drag.moved < 4) setSel(pick(drag.w));
+  else if (drag.mode === 'orbit' && drag.moved < 4) setSel(pick(drag.w), drag.shift && mode === 'design');
   drag = null;
 });
 document.addEventListener('mousemove', ev => { if (document.pointerLockElement === canvas && view === 'walk') { walk.yaw -= ev.movementX * 0.0025; walk.pitch = Math.max(-1.3, Math.min(1.3, walk.pitch - ev.movementY * 0.0025)); } });
@@ -1068,30 +1118,44 @@ canvas.addEventListener('wheel', ev => {
   else if (view === 'orbit') orbit.dist = Math.min(400, Math.max(5, orbit.dist * Math.exp(ev.deltaY * 0.0012)));
 }, { passive: false });
 let liveRaf = 0;
-function liveLayout() { if (liveRaf) return; liveRaf = requestAnimationFrame(() => { liveRaf = 0; if (drag && drag.o && sel && sel.type === 'queue') ana.geo[drag.o.id] = S.queueGeometry(drag.o); buildStatic(); renderSelCard(); }); }
+function liveLayout() { if (liveRaf) return; liveRaf = requestAnimationFrame(() => { liveRaf = 0; if (drag && drag.o && sel && sel.type === 'queue') ana.geo[drag.o.id] = S.queueGeometry(drag.o); if (drag && drag.items) for (const it of drag.items) if (it.s.type === 'queue') ana.geo[it.o.id] = S.queueGeometry(it.o); buildStatic(); renderSelCard(); }); }
 
 const typing = el => el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA');
 document.addEventListener('keydown', ev => {
   if (typing(document.activeElement)) { if (ev.key === 'Escape') document.activeElement.blur(); return; }
+  if ($('modal').classList.contains('on')) { if (ev.key === 'Escape') $('modal').classList.remove('on'); return; }
   if ((follow || followPick) && ev.key === 'Escape') { stopFollow(); return; }
-  if (ev.key === 'f' || ev.key === 'F') { if (!ev.ctrlKey && !ev.metaKey) { followRandom(); return; } }
+  const k = ev.key.toLowerCase(), mod = ev.ctrlKey || ev.metaKey;
+  if (mod && k === 'z') { ev.preventDefault(); if (ev.shiftKey) redo(); else undo(); return; }
+  if (mod && k === 'y') { ev.preventDefault(); redo(); return; }
+  if (mode === 'sim' && (k === 'f') && !mod) { followRandom(); return; }
   if (follow && view === 'walk' && /^[wasd]$/i.test(ev.key)) { stopFollow(); walk.lv = activeLv; }
   if (drawMode) { if (ev.key === 'Enter') { ev.preventDefault(); finishDraw(); } else if (ev.key === 'Escape') cancelDraw(); else if (ev.key === 'Backspace') { ev.preventDefault(); drawMode.points.pop(); drawRefresh(); } return; }
-  const k = ev.key.toLowerCase();
-  if (view === 'walk') walk.keys[k] = true;
-  if (k === ' ') { ev.preventDefault(); togglePlay(); return; }
-  if ((ev.ctrlKey || ev.metaKey) && k === 'z') { ev.preventDefault(); undo(); return; }
-  if ((ev.ctrlKey || ev.metaKey) && k === 'd') { ev.preventDefault(); duplicateSel(); return; }
+  if (view === 'walk') { walk.keys[k] = true; if (k === ' ') { ev.preventDefault(); togglePlay(); } return; }
+  if (k === '?' || (k === '/' && ev.shiftKey)) { showKeys(); return; }
+  if (!mod && !ev.altKey) {
+    if (k === '1') { setView('plan'); fitPlan(); return; } if (k === '2') { setView('orbit'); return; } if (k === '3') { setView('walk'); return; }
+    if (k === '0') { setView('plan'); fitPlan(); return; }
+    if (k === 'd' && mode !== 'design') { setMode('design'); return; } if (k === 's' && mode !== 'sim') { setMode('sim'); return; }
+  }
   if (k === 'home') { resetSim(); return; }
-  if (view === 'walk') return;
-  if (!sel) return;
-  const o = findObj(sel.type, sel.id); if (!o) return;
+  if (mode === 'sim') { if (k === ' ') { ev.preventDefault(); togglePlay(); } else if (k === 'escape') setSel(null); return; }
+  // Design
+  if (k === ' ') { ev.preventDefault(); if (!spaceDown) { spaceDown = true; canvas.style.cursor = 'grab'; } return; }
+  if (!mod && !ev.altKey) {
+    const tk = { v: 'select', h: 'pan', m: 'measure', w: 'wall', q: 'queue' }[k]; if (tk) { setTool(tk); return; }
+    if (k === 'g') { $('tools').querySelector('[data-tool=snap]').click(); return; }
+    if (k === 'l') { $('tools').querySelector('[data-tool=labels]').click(); return; }
+  }
+  if (mod && k === 'a') { ev.preventDefault(); selectAllOnFloor(); return; }
+  if (mod && k === 'd') { ev.preventDefault(); duplicateSel(); return; }
+  if (k === 'escape') { if (measure) { measure = null; return; } setSel(null); return; }
+  const L = selList(); if (!L.length) return;
   if (k === 'delete' || k === 'backspace') { ev.preventDefault(); deleteSel(); }
-  else if (k === 'r') { pushUndo(); rotateObj(o, ev.shiftKey ? -15 : 15); commit('layout', { noUndo: true }); }
-  else if (k === 'escape') setSel(null);
-  else if (k.startsWith('arrow')) { ev.preventDefault(); pushUndo(); const st = ev.shiftKey ? 1 : 0.1; if (k === 'arrowleft') o.x -= st; if (k === 'arrowright') o.x += st; if (k === 'arrowup') o.z -= st; if (k === 'arrowdown') o.z += st; o.x = +o.x.toFixed(2); o.z = +o.z.toFixed(2); commit('layout', { noUndo: true }); }
+  else if (k === 'r') rotateSel(ev.shiftKey ? -15 : 15);
+  else if (k.startsWith('arrow')) { ev.preventDefault(); pushUndo(); const st = ev.shiftKey ? 1 : 0.1; const dx = k === 'arrowleft' ? -st : k === 'arrowright' ? st : 0, dz = k === 'arrowup' ? -st : k === 'arrowdown' ? st : 0; for (const s of L) moveBy(s, dx, dz); commit('layout', { noUndo: true }); }
 });
-document.addEventListener('keyup', ev => { walk.keys[ev.key.toLowerCase()] = false; });
+document.addEventListener('keyup', ev => { walk.keys[ev.key.toLowerCase()] = false; if (ev.key === ' ' && spaceDown) { spaceDown = false; setToolUI(tool); } });
 window.addEventListener('blur', () => { walk.keys = {}; });
 
 function walkStep(dt) {
@@ -1124,7 +1188,7 @@ function resetSim(toTime) {
   buildHeatPlane(); updateDynamic(); hud(); renderResults(true);
   if (toTime && toTime > sim.t0 + 30) { // replay to where we were, in slices so the page stays responsive
     const wasPlaying = playing; playing = false; updatePlayBtn(); const me = sim;
-    const tick = () => { if (job !== replayJob || sim !== me) return; sim.runUntil(Math.min(toTime, sim.t + 900), 25); hud(); if (sim.t < toTime) { toast('Replaying to ' + S.fmtT(toTime).slice(0, 5) + '…', 800); requestAnimationFrame(tick); } else { updateHeat(); renderResults(true); if (wasPlaying) { playing = true; updatePlayBtn(); } } };
+    const tick = () => { if (job !== replayJob || sim !== me) return; sim.bodiesOn = false; sim.runUntil(Math.min(toTime, sim.t + 900), 25); sim.bodiesOn = true; hud(); if (sim.t < toTime) { toast('Replaying to ' + S.fmtT(toTime).slice(0, 5) + '…', 800); requestAnimationFrame(tick); } else { updateHeat(); renderResults(true); if (wasPlaying) { playing = true; updatePlayBtn(); } } };
     tick();
   }
 }
@@ -1138,7 +1202,7 @@ $('scrub').addEventListener('input', e => { scrubPending = +e.target.value; });
 function doScrub() {
   if (scrubPending == null || !sim) return; const v = scrubPending; scrubPending = null;
   const t = sim.t0 + v / 1000 * (sim.t1 - sim.t0);
-  if (t < sim.t) resetSim(t); else sim.runUntil(t, 400);
+  if (t < sim.t) resetSim(t); else { sim.bodiesOn = t - sim.t < 120; sim.runUntil(t, 400); sim.bodiesOn = true; }
   updateHeat();
 }
 function syncLvSel() {
@@ -1147,7 +1211,7 @@ function syncLvSel() {
   $('lvSel').style.display = scn.levels.length > 1 ? '' : 'none';
   applyLevelVis(); buildHeatPlane();
 }
-$('lvSel').onchange = e => { activeLv = e.target.value; setTimeout(buildLinks, 0); if (sel) { const o = findObj(sel.type, sel.id); if (o && (sel.type === 'connector' ? o.from !== activeLv && o.to !== activeLv : lvOfO(o) !== activeLv)) { sel = null; buildSelection(); } } applyLevelVis(); buildHeatPlane(); renderLayout(); };
+$('lvSel').onchange = e => { activeLv = e.target.value; setTimeout(buildLinks, 0); if (sel) { const o = findObj(sel.type, sel.id); if (o && (sel.type === 'connector' ? o.from !== activeLv && o.to !== activeLv : lvOfO(o) !== activeLv)) { sel = null; buildSelection(); } } multi = sel ? [sel] : []; buildSelection(); applyLevelVis(); buildHeatPlane(); renderLayout(); };
 $('vPlan').onclick = () => { setView('plan'); fitPlan(); };
 $('vOrbit').onclick = () => setView('orbit');
 $('vWalk').onclick = () => setView('walk');
@@ -1202,63 +1266,106 @@ function hud() {
 
 // ---------------------------------------------------------------- commit changes
 function commit(kind, opt) {
-  opt = opt || {};
+  opt = opt || {}; pruneSel();
   ana = S.analyze(scn); saveLocal(); computeFlightColors();
   const t = sim ? sim.t : 0;
   buildStatic();
-  resetSim(t);
-  renderLayout(); if (kind !== 'layout') { renderFlights(false); }
-  legend(); syncLvSel();
+  resetSim(mode === 'sim' ? t : 0);
+  renderLayout(); if (kind !== 'layout' && kind !== 'ops') { renderFlights(false); }
+  legend(); syncLvSel(); buildSelection(); buildLinks();
 }
-function setSel(s) { sel = s; buildSelection(); buildLinks(); applyLevelVis(); renderSelCard(); if (s) showTab('layout'); }
+function setSel(s, add) {
+  if (add && s) { if (isSelected(s)) { multi = selList().filter(x => !(x.type === s.type && x.id === s.id)); sel = multi[multi.length - 1] || null; } else { multi = selList().concat([s]); sel = s; } }
+  else { sel = s; multi = s ? [s] : []; }
+  buildSelection(); buildLinks(); applyLevelVis(); renderSelCard(); renderOutline(); markOpsRow();
+  if (sel) showTab(mode === 'design' ? 'insp' : 'unit');
+}
 function deleteSel() {
-  if (!sel) return; pushUndo(); const c = coll(sel.type); const i = c.findIndex(o => o.id === sel.id); if (i < 0) return;
-  c.splice(i, 1);
-  if (sel.type === 'counter' || sel.type === 'kiosk' || sel.type === 'station') for (const q of scn.queues) q.targets = q.targets.filter(t => t !== sel.id);
-  if (sel.type === 'station') scn.flights.forEach(f => { if (f.gate === sel.id) f.gate = ''; });
-  sel = null; commit('layout', { noUndo: true }); toast('Deleted · Ctrl+Z to undo');
+  const list = selList(); if (!list.length) return; pushUndo();
+  for (const sel of list) {
+    const c = coll(sel.type); const i = c.findIndex(o => o.id === sel.id); if (i < 0) continue;
+    c.splice(i, 1);
+    if (sel.type === 'counter' || sel.type === 'kiosk' || sel.type === 'station') for (const q of scn.queues) q.targets = q.targets.filter(t => t !== sel.id);
+    if (sel.type === 'station') scn.flights.forEach(f => { if (f.gate === sel.id) f.gate = ''; });
+  }
+  sel = null; multi = []; commit('layout', { noUndo: true }); toast((list.length > 1 ? list.length + ' items deleted' : 'Deleted') + ' · Ctrl+Z to undo');
 }
 function rotateObj(o, deg) {
   if (sel && sel.type === 'wall') { const c = o.points.reduce((a, p) => [a[0] + p[0] / o.points.length, a[1] + p[1] / o.points.length], [0, 0]), a = deg * Math.PI / 180, cs = Math.cos(a), sn = Math.sin(a); o.points = o.points.map(p => [+(c[0] + (p[0] - c[0]) * cs - (p[1] - c[1]) * sn).toFixed(2), +(c[1] + (p[0] - c[0]) * sn + (p[1] - c[1]) * cs).toFixed(2)]); return; }
   o.rot = (((o.rot || 0) + deg) % 360 + 360) % 360;
 }
 function duplicateSel() {
+  if (multi.length > 1) { // copies of everything selected, one metre down and right
+    pushUndo(); const made = [];
+    for (const s of multi) { const o = findObj(s.type, s.id); if (!o) continue; const c = coll(s.type), n = clone(o); n.id = newId(s.type === 'wall' ? 'W' : { counter: 'C', kiosk: 'K', queue: 'Q', entrance: 'E', exit: 'X', object: 'O', station: 'S', zone: 'Z', venue: 'V', connector: 'T' }[s.type], c); if (s.type === 'wall') n.points = n.points.map(p => [p[0] + 1, p[1] + 1]); else { n.x = +(n.x + 1).toFixed(2); n.z = +(n.z + 1).toFixed(2); if (n.name) n.name += ' copy'; } c.push(n); made.push({ type: s.type, id: n.id }); }
+    multi = made; sel = made[made.length - 1] || null; commit('layout', { noUndo: true }); toast(made.length + ' items duplicated'); return;
+  }
   if (!sel) return; const o = findObj(sel.type, sel.id); if (!o) return; pushUndo();
-  if (sel.type === 'wall') { const n = clone(o); n.id = newId('W', scn.walls); n.points = n.points.map(p => [p[0] + 1, p[1] + 1]); scn.walls.push(n); sel = { type: 'wall', id: n.id }; commit('layout', { noUndo: true }); return; }
+  if (sel.type === 'wall') { const n = clone(o); n.id = newId('W', scn.walls); n.points = n.points.map(p => [p[0] + 1, p[1] + 1]); scn.walls.push(n); sel = { type: 'wall', id: n.id }; multi = [sel]; commit('layout', { noUndo: true }); return; }
   const c = coll(sel.type), prefix = { counter: 'C', kiosk: 'K', queue: 'Q', entrance: 'E', exit: 'X', object: 'O', station: 'S', zone: 'Z', venue: 'V', connector: 'T' }[sel.type];
   const n = clone(o); n.id = newId(prefix, c); if (sel.type === 'counter') n.name = String(scn.counters.length + 1); else n.name = (o.name || '') + ' copy';
   const r = objRect(sel.type, o), off = sel.type === 'queue' ? (r.x1 - r.x0) + 1.5 : (r.x1 - r.x0) + 0.4; const p = S.tf(o, off, 0); n.x = +p[0].toFixed(2); n.z = +p[1].toFixed(2);
-  c.push(n); sel = { type: sel.type, id: n.id }; commit('layout', { noUndo: true });
+  c.push(n); sel = { type: sel.type, id: n.id }; multi = [sel]; commit('layout', { noUndo: true });
 }
 
 // ---------------------------------------------------------------- side panels
+const PANES = { add: 'left', outline: 'left', building: 'left', flights: 'left', pax: 'left', ops: 'left', insp: 'right', unit: 'right', results: 'right', opt: 'right' };
 function showTab(t) {
-  document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
-  for (const n of ['layout', 'flights', 'pax', 'results', 'opt']) $('p-' + n).hidden = n !== t;
+  if (t === 'layout') t = mode === 'design' ? 'add' : 'unit';
+  if (!PANES[t]) return;
+  const side = $(PANES[t]);
+  side.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
+  for (const n in PANES) if (PANES[n] === PANES[t]) { const pane = $('p-' + (n === 'unit' ? 'insp' : n)); if (pane) pane.hidden = true; }
+  $('p-' + (t === 'unit' ? 'insp' : t)).hidden = false;
+  if (PANES[t] === 'right') document.body.classList.add('right-on');
   if (t === 'results') renderResults(true);
   if (t === 'flights') renderFlights(true);
   if (t === 'opt') renderOpt();
+  if (t === 'ops') renderOps();
+  if (t === 'outline') renderOutline();
 }
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
 
 const QTEMPLATES = { s4: { name: 'Serpentine 4 × 8 m', lanes: 4, L: 8, w: 1.2 }, s6: { name: 'Serpentine 6 × 10 m', lanes: 6, L: 10, w: 1.2 }, s3: { name: 'Serpentine 3 × 6 m', lanes: 3, L: 6, w: 1.2 }, wide: { name: 'Wide lanes (pairs) 4 × 9 m', lanes: 4, L: 9, w: 1.6 }, single: { name: 'Single lane 10 m', lanes: 1, L: 10, w: 1.2 } };
-function renderLayout() {
-  const P = $('p-layout');
+// ---- design workspace: palette (Add), outline, building
+const CAT_COL = { checkin: '#257de0', queues: '#5b6672', checks: '#f47230', gates: '#6a4ce2', arrivals: '#b5179e', building: '#101418', venues: '#f2a600', props: '#00b894' };
+function paletteDef() {
+  const st = (k, extra) => { const t = S.STATION_TYPES[k]; return Object.assign({ add: 'station', tpl: k, name: t.name, size: `${t.w} × ${t.d} m` }, extra || {}); };
+  const depSt = Object.keys(S.STATION_TYPES).filter(k => S.flowOf({ kind: k }) !== 'arr' && k !== 'gate');
+  return [
+    { id: 'checkin', name: 'Check-in', items: [{ add: 'counter', name: 'Check-in counter', size: '2.4 × 1 m' }, { add: 'sbd', name: 'Self bag drop', size: '2.4 × 1 m' }, { add: 'kiosk', name: 'Bag tag kiosk', size: '0.6 × 0.6 m' }] },
+    { id: 'queues', name: 'Queues', items: Object.entries(QTEMPLATES).map(([k, t]) => ({ add: 'queue', tpl: k, name: t.name.replace(/ \d.*$/, ''), size: t.name.replace(/^[^\d]*/, '') })).concat([{ tool: 'queue', name: 'Draw a queue', size: 'click its corners' }]) },
+    { id: 'checks', name: 'Departure checks', items: depSt.map(k => st(k)) },
+    { id: 'gates', name: 'Gates and waiting', items: [st('gate'), { add: 'zone', tpl: 'schengen', name: 'Waiting area, Schengen', size: '20 × 12 m' }, { add: 'zone', tpl: 'nonschengen', name: 'Waiting area, non-Schengen', size: '20 × 12 m' }, { add: 'object', tpl: 'bench', name: 'Bench', size: '2 × 0.6 m' }] },
+    { id: 'arrivals', name: 'Arrivals', items: ['arrdoor', 'carousel', 'customs', 'oneway'].map(k => st(k)).concat([st('passport', { flow: 'arr', name: 'Passport booth, arrivals' }), st('egate', { flow: 'arr', name: 'E-gate, arrivals' }), { add: 'zone', tpl: 'meet', name: 'Welcomers area', size: '20 × 12 m' }, { add: 'exit', tpl: 'arr', name: 'Exit for arrivals', size: '4 m wide' }]) },
+    { id: 'building', name: 'Building', items: [{ tool: 'wall', name: 'Draw wall', size: 'solid' }, { tool: 'glass', name: 'Draw glass wall', size: 'floor to ceiling' }, { tool: 'window', name: 'Draw window wall', size: 'sill and head' }, { add: 'entrance', name: 'Entrance', size: '6 m wide' }, { add: 'exit', name: 'Exit to gates', size: '4 m wide' }, { add: 'connector', tpl: 'escalator:up', name: 'Escalator up', size: 'between floors' }, { add: 'connector', tpl: 'escalator:down', name: 'Escalator down', size: 'between floors' }, { add: 'connector', tpl: 'stairs', name: 'Stairs', size: 'between floors' }, { add: 'connector', tpl: 'lift', name: 'Lift', size: 'between floors' }] },
+    { id: 'venues', name: 'Shops and services', items: Object.entries(S.VENUE_TYPES).map(([k, t]) => ({ add: 'venue', tpl: k, name: t.name, size: `${t.w} × ${t.d} m` })) },
+    { id: 'props', name: 'Props', items: Object.entries(S.OBJ_TYPES).filter(([k]) => k !== 'bench').map(([k, t]) => ({ add: 'object', tpl: k, name: t.name, size: `${t.w} × ${t.d} m` })) }
+  ];
+}
+let PALETTE_DEF = null;
+function renderPalette() {
+  PALETTE_DEF = paletteDef(); let n = 0;
+  $('p-add').innerHTML = `<div class="pal">${PALETTE_DEF.map(c => `<h4><i style="background:${CAT_COL[c.id]}"></i>${esc(c.name)}</h4><div class="tiles">${c.items.map(it => { it.i = n++; return `<button class="tile ${it.tool ? 'tool' : ''}" data-pal="${it.i}" title="${it.tool ? 'Click to start drawing' : 'Drag onto the plan, or click to add it in the middle of the view'}">${esc(it.name)}<small>${esc(it.size || '')}</small></button>`; }).join('')}</div>`).join('')}
+  <p class="note" style="margin-top:14px">Drag a tile onto the plan to place it there, or click it to drop it in the middle of the view. Then drag to move, <b>R</b> rotates, arrows nudge, <b>Shift</b>+click or drag a box to select several.</p></div>`;
+}
+const palItem = i => { for (const c of PALETTE_DEF) for (const it of c.items) if (it.i === i) return it; return null; };
+const TYPE_NAMES = { counter: 'Check-in and bag drop', kiosk: 'Bag tag kiosks', queue: 'Queues', station: 'Units (checks, gates, arrivals)', zone: 'Waiting areas', venue: 'Shops and services', connector: 'Stairs, escalators, lifts', object: 'Props', wall: 'Walls', entrance: 'Entrances', exit: 'Exits' };
+function renderOutline() {
+  const el = $('p-outline'); if (!el || el.hidden) return;
+  const onLv = (t, o) => t === 'connector' ? (o.from === activeLv || o.to === activeLv) : lvOfO(o) === activeLv;
+  const open = new Set([...el.querySelectorAll('details[open]')].map(d => d.dataset.t));
+  const html = Object.keys(TYPE_NAMES).map(t => {
+    const list = coll(t).filter(o => onLv(t, o)); if (!list.length) return '';
+    const desc = o => t === 'station' ? S.STATION_TYPES[o.kind].name : t === 'venue' ? S.VENUE_TYPES[o.kind].name : t === 'object' ? (S.OBJ_TYPES[o.type] || {}).name || '' : t === 'counter' ? (o.mode === 'sbd' ? 'self bag drop' : o.mode) : t === 'wall' ? o.kind : t === 'queue' ? (S.KIND_NAMES[o.kind] || o.kind) : t === 'zone' ? o.kind : '';
+    const isOpen = open.has(t) || selList().some(s => s.type === t);
+    return `<details data-t="${t}" ${isOpen ? 'open' : ''}><summary>${esc(TYPE_NAMES[t])}<span class="note" style="margin:0">${list.length}</span></summary><ul>${list.map(o => `<li data-ot="${t}" data-oid="${esc(o.id)}" class="${isSelected({ type: t, id: o.id }) ? 'on' : ''}">${esc(o.name || o.id)}<span>${esc(desc(o))}</span></li>`).join('')}</ul></details>`;
+  }).join('');
+  el.innerHTML = `<div class="outline">${html || '<p class="note">Nothing on this floor yet. Add things from the Add tab.</p>'}</div><p class="note">Click a name to select it and bring it into view. Shift+click adds to the selection.</p>`;
+}
+function renderBuilding() {
+  const P = $('p-building');
   P.innerHTML = `
-  <h3>Add to the hall</h3>
-  <div class="row">
-    <button class="btn sm" data-add="counter">Check-in counter</button><button class="btn sm" data-add="sbd">Self bag drop</button><button class="btn sm" data-add="kiosk">Bag tag kiosk</button>
-    <button class="btn sm" data-add="entrance">Entrance</button><button class="btn sm" data-add="exit">Exit</button>
-  </div>
-  <div class="row" style="margin-top:6px"><select class="sel" id="sTpl" style="height:32px;flex:1"><optgroup label="Departures">${Object.entries(S.STATION_TYPES).filter(([k]) => !S.flowOf({ kind: k }) || S.flowOf({ kind: k }) === 'dep').map(([k, t]) => `<option value="${k}">${esc(t.name)}</option>`).join('')}</optgroup><optgroup label="Arrivals">${Object.entries(S.STATION_TYPES).filter(([k]) => S.flowOf({ kind: k }) === 'arr').map(([k, t]) => `<option value="${k}">${esc(t.name)}</option>`).join('')}</optgroup></select><button class="btn sm" data-add="station">Add unit</button><button class="btn sm" data-add="zone">Waiting area</button></div>
-  <div class="row" style="margin-top:6px"><select class="sel" id="wTpl" style="height:32px;flex:1"><option value="wall">Solid wall</option><option value="glass">Glass wall</option><option value="window">Window wall</option></select><button class="btn sm" id="bDraw">Draw wall</button></div>
-  <div class="row" style="margin-top:6px"><select class="sel" id="vTpl" style="height:32px;flex:1">${Object.entries(S.VENUE_TYPES).map(([k, t]) => `<option value="${k}">${esc(t.name)}</option>`).join('')}</select><button class="btn sm" data-add="venue">Add venue</button></div>
-  <div class="row" style="margin-top:6px"><select class="sel" id="cTpl" style="height:32px;flex:1"><option value="escalator:up">Escalator, up</option><option value="escalator:down">Escalator, down</option><option value="stairs">Stairs</option><option value="lift">Lift</option></select><button class="btn sm" data-add="connector">Add link between floors</button></div>
-  <div class="row" style="margin-top:6px"><select class="sel" id="oTpl" style="height:32px;flex:1">${Object.entries(S.OBJ_TYPES).map(([k, t]) => `<option value="${k}">${esc(t.name)} ${t.w} × ${t.d} m</option>`).join('')}</select><button class="btn sm" data-add="object">Add object</button></div>
-  <div class="row" style="margin-top:6px"><select class="sel" id="qTpl" style="height:32px;flex:1">${Object.entries(QTEMPLATES).map(([k, t]) => `<option value="${k}">${esc(t.name)}</option>`).join('')}</select><button class="btn sm" data-add="queue">Add queue</button><button class="btn sm" id="bDrawQ">Draw queue</button></div>
-  <p class="note">Click to select · drag to move · <b>R</b> rotates 15° · arrows nudge · <b>Delete</b> removes · <b>Ctrl+D</b> duplicates · <b>Ctrl+Z</b> undoes.</p>
-  <div id="selCard"></div>
-  <h3>Spatial check</h3><div id="warnList"></div>
   <h3>Floors</h3>
   ${scn.levels.map((L, i) => `<div class="card" style="padding:9px 10px;margin-bottom:6px"><div style="display:grid;grid-template-columns:minmax(0,1fr) 70px 26px;gap:6px;align-items:end">
     <label class="fld">Name<input class="ti" data-lv="${i}.name" value="${esc(L.name || L.id)}"></label><label class="fld">Height (m)<input type="number" step="0.5" data-lv="${i}.elev" value="${L.elev}"></label>${i ? `<button class="del" data-dellv="${i}" title="Remove floor">×</button>` : '<span></span>'}</div>
@@ -1272,15 +1379,18 @@ function renderLayout() {
     <label class="fld">Ceiling height (m)<input type="number" step="0.5" data-k="hall.h" data-t="num" value="${scn.hall.h}"></label>
     <label class="fld">Outer walls<select data-k="hall.facade" data-t="str"><option value="solid" ${(scn.hall.facade || 'solid') === 'solid' ? 'selected' : ''}>Solid</option><option value="glass" ${scn.hall.facade === 'glass' ? 'selected' : ''}>Glass façade</option><option value="window" ${scn.hall.facade === 'window' ? 'selected' : ''}>Windows</option></select></label>
     <label class="fld">Draw outer walls<select data-k="hall.outerWalls" data-t="bool"><option value="true" ${scn.hall.outerWalls !== false ? 'selected' : ''}>Yes</option><option value="false" ${scn.hall.outerWalls === false ? 'selected' : ''}>No, I draw my own</option></select></label>
-    <label class="fld">Snap when dragging<select id="snapSel"><option value="0.1">0.1 m</option><option value="0.5">0.5 m</option><option value="0">off</option></select></label>
+    <label class="fld">Narrowest aisle allowed (m)<input type="number" step="0.1" data-k="params.minAisle" data-t="num" value="${scn.params.minAisle}"></label>
   </div>
   <h3>Floor plan underlay</h3>
   <div class="row"><button class="btn sm" id="bUnd">Import underlay (.json)…</button><button class="btn sm" id="bFitHall">Fit hall to underlay</button>${scn.underlay ? '<button class="btn sm" id="bClrU">Remove</button>' : ''}</div>
   ${scn.underlay ? `<p class="note"><b>${esc(scn.underlay.name || 'Underlay')}</b>${scn.underlay.source ? ' · ' + esc(scn.underlay.source) : ''}. Walls and obstacles block passengers. Untick a layer to hide it; it still blocks.</p>
   <div style="display:flex;flex-direction:column;gap:4px;margin-top:6px">${scn.underlay.layers.map((L, i) => `<label class="row" style="font-size:12.5px;gap:8px"><input type="checkbox" data-ul="${i}" ${L.visible === false ? '' : 'checked'}><i style="width:10px;height:10px;border-radius:2px;background:${esc(/^#[0-9a-fA-F]{6}$/.test(L.color || '') ? L.color : '#9aa6b2')}"></i><span style="flex:1">${esc(L.name)}</span><span class="note" style="margin:0">${esc(L.role)}</span></label>`).join('')}</div>`
   : '<p class="note">Format checkin-sim-underlay/1 (JSON, metres); see the format spec. Convert a DXF with dxf_to_underlay.py, or attach it in a Claude chat and ask for an underlay.</p>'}`;
-  $('snapSel').value = String(snap);
-  renderSelCard(); renderWarnings();
+}
+function renderLayout() {
+  if (!PALETTE_DEF) renderPalette();
+  renderBuilding(); renderOutline(); renderSelCard(); renderWarnings();
+  if (mode === 'sim' && !$('p-ops').hidden) renderOps();
 }
 function renderWarnings() {
   const el = $('warnList'); if (!el) return;
@@ -1292,9 +1402,20 @@ function chipsAirlines(list, key) {
   return `<div class="chips" data-chips="${key}"><span class="chip ${all ? 'on' : ''}" data-v="*">All airlines</span>${scn.airlines.map(a => `<span class="chip ${!all && list.includes(a.code) ? 'on' : ''}" data-v="${esc(a.code)}"><i style="width:8px;height:8px;border-radius:2px;background:${esc(a.color)}"></i>${esc(a.code)}</span>`).join('')}</div>`;
 }
 function fld(label, prop, val, t, extra) { return `<label class="fld">${label}<input ${t === 'str' ? '' : 'type="number"'} data-p="${prop}" data-t="${t}" value="${esc(val)}" ${extra || ''}></label>`; }
+// which fields are operations (set in Simulate) and which are the building (set in Design)
+const OPS_P = new Set(['mode', 'positions', 'hours', 'tPax', 'tPax2', 'tBag', 'cv', 'failRate', 'tFail', 'tAfter', 'active', 'feedRate', 'maxFlights', 'dwellMin', 'dwellMax', 'spend', 'capacity', 'cycle', 'speed', 'headway', 'dispatch', 'area', 'flow', 'capOverride']);
 function renderSelCard() {
   const el = $('selCard'); if (!el) return;
-  if (!sel) { el.innerHTML = '<div class="card"><p class="note" style="margin:0">Select something in the hall to edit it. Counters, kiosks, queues, the entrance and the exit can all be moved and rotated.</p></div>'; return; }
+  const lock = mode === 'sim' ? '<div class="lock">The layout is locked while you simulate. Here you set how this unit runs. <a href="#" data-m-go="1">Switch to Design</a> to move or reshape it.</div>' : '';
+  if (multi.length > 1) {
+    const counts = {}; for (const s of multi) counts[s.type] = (counts[s.type] || 0) + 1;
+    el.innerHTML = `<div class="card multi"><h3 style="margin-top:0">${multi.length} selected</h3><p class="note" style="margin:0 0 6px">${Object.entries(counts).map(([t, n]) => n + ' ' + esc((TYPE_NAMES[t] || t).toLowerCase())).join(', ')}</p>
+      ${mode === 'design' ? `<div class="note" style="font-weight:700;margin-top:8px">Align</div><div class="row"><button class="btn sm" data-al="left">Left</button><button class="btn sm" data-al="cx">Centre</button><button class="btn sm" data-al="right">Right</button><button class="btn sm" data-al="top">Top</button><button class="btn sm" data-al="cz">Middle</button><button class="btn sm" data-al="bottom">Bottom</button></div>
+      <div class="note" style="font-weight:700;margin-top:8px">Distribute evenly</div><div class="row"><button class="btn sm" data-al="dx">Across</button><button class="btn sm" data-al="dz">Down</button><button class="btn sm" data-al="gap">Equal gaps across</button></div>
+      <div class="row" style="margin-top:10px"><button class="btn sm" data-act="dup">Duplicate</button><button class="btn sm" data-act="del">Delete</button></div><p class="note">Drag any of them to move them together. Arrows nudge them all.</p>` : lock}</div>`;
+    return;
+  }
+  if (!sel) { el.innerHTML = `<div class="card"><p class="note" style="margin:0">${mode === 'design' ? 'Select something on the plan to edit it, or drag a new item from the Add tab. Shift+click or drag a box to select several.' : 'Click a counter, kiosk, unit, queue or shop on the plan to see and change how it runs. The Operations tab on the left lists them all.'}</p></div>`; return; }
   const o = findObj(sel.type, sel.id); if (!o) { el.innerHTML = ''; return; }
   const lvOpts = cur => scn.levels.map(l => `<option value="${esc(l.id)}" ${l.id === cur ? 'selected' : ''}>${esc(l.name || l.id)}</option>`).join('');
   const pos = `<div class="grid2" style="margin-top:8px">${fld('x (m)', 'x', o.x, 'num', 'step="0.1"')}${fld('z (m)', 'z', o.z, 'num', 'step="0.1"')}${fld('Rotation (°)', 'rot', o.rot || 0, 'num', 'step="15"')}${sel.type !== 'connector' && scn.levels.length > 1 ? `<label class="fld">Floor<select data-p="level" data-t="str">${lvOpts(lvOfO(o))}</select></label>` : ''}</div>`;
@@ -1392,16 +1513,21 @@ function renderSelCard() {
       ${sel.type === 'exit' ? `<label class="fld">Used by<select data-p="flow" data-t="str"><option value="undefined">Everyone</option><option value="arr">Arriving passengers</option><option value="dep">Departures (no gates in the layout)</option></select></label>` : ''}</div>
       ${sel.type === 'exit' ? '<p class="note">Arriving passengers leave the building through the exits marked for them.</p>' : ''}`;
   }
-  el.innerHTML = `<div class="card">${body}${sel.type === 'wall' ? '' : pos}${acts}${sel.type === 'queue' ? (S.isCustomQ(o) ? '<div class="row" style="margin-top:6px"><button class="btn sm" data-act="reverse">Reverse direction</button><button class="btn sm" data-act="unshape">Back to standard serpentine</button></div>' : '<div class="row" style="margin-top:6px"><button class="btn sm" data-act="shape">Edit shape freely</button><button class="btn sm" data-act="flip">Mirror entry</button><button class="btn sm" data-act="split">Split into individual queues</button></div>') : ''}</div>`;
-  el.querySelectorAll('select[data-p]').forEach(s => { s.value = s.dataset.p === 'active' ? String(o.active !== false) : s.dataset.p === 'level' ? lvOfO(o) : String(o[s.dataset.p]); });
+  el.innerHTML = `<div class="card">${lock}${body}${sel.type === 'wall' ? '' : `<div class="geo">${pos}</div>`}<div class="geo">${acts}</div>${sel.type === 'queue' ? (S.isCustomQ(o) ? '<div class="row" style="margin-top:6px"><button class="btn sm" data-act="reverse">Reverse direction</button><button class="btn sm" data-act="unshape">Back to standard serpentine</button></div>' : '<div class="row" style="margin-top:6px"><button class="btn sm" data-act="shape">Edit shape freely</button><button class="btn sm" data-act="flip">Mirror entry</button><button class="btn sm" data-act="split">Split into individual queues</button></div>') : ''}</div>`;
+  el.querySelectorAll('select[data-p]').forEach(s => { const p = s.dataset.p; if (o[p] == null && p !== 'active' && p !== 'level' && ![...s.options].some(op => op.value === 'undefined')) return; s.value = p === 'active' ? String(o.active !== false) : p === 'level' ? lvOfO(o) : String(o[p]); });
+  // tag each field as operations or building, so each workspace shows its own
+  el.querySelectorAll('[data-p]').forEach(f => { const w = f.closest('.fld') || f; if (f.dataset.p === 'name') return; w.classList.add(OPS_P.has(f.dataset.p) ? 'ops' : 'geo'); });
+  el.querySelectorAll('[data-chips]').forEach(c => { const k = c.dataset.chips === 'airlines' ? 'ops' : 'geo'; c.classList.add(k); const h = c.previousElementSibling; if (h && h.tagName === 'H3') h.classList.add(k); });
+  el.querySelectorAll('.card > .row').forEach(r => { if (r.querySelector('[data-act]')) r.classList.add('geo'); });
+  const card = el.querySelector('.card');
+  if (mode === 'sim' && card && !card.querySelector('.ops')) card.insertAdjacentHTML('beforeend', '<p class="note">Nothing to set for operations here. It is part of the building.</p>');
 }
 function convert(v, t) {
   if (t === 'intb') return v === '' ? '' : (parseInt(v, 10) || 0); if (t === 'numb') return v === '' ? null : (parseFloat(v) || 0); if (t === 'pctb') return v === '' ? null : (parseFloat(v) || 0) / 100;
   if (t === 'num') return parseFloat(v) || 0; if (t === 'int') return parseInt(v, 10) || 0; if (t === 'pct') return (parseFloat(v) || 0) / 100; if (t === 'bool') return v === true || v === 'true'; return String(v); }
 
-$('p-layout').addEventListener('change', ev => {
+function onLayoutChange(ev) {
   const t = ev.target;
-  if (t.id === 'snapSel') { snap = +t.value; return; }
   if (t.dataset.lv) { const [i, k] = t.dataset.lv.split('.'); pushUndo(); scn.levels[+i][k] = k === 'elev' ? (+t.value || 0) : t.value; commit('layout', { noUndo: true }); return; }
   if (t.dataset.lvb) { const [i, k] = t.dataset.lvb.split('.'); pushUndo(); const L = scn.levels[+i]; L.bounds = L.bounds || { x0: 0, z0: 0, x1: scn.hall.w, z1: scn.hall.d }; L.bounds[k] = +t.value || 0; commit('layout', { noUndo: true }); return; }
   if (t.dataset.ul != null && scn.underlay) { const L = scn.underlay.layers[+t.dataset.ul]; if (L) { if (t.checked) delete L.visible; else L.visible = false; saveLocal(); buildUnderlay(); } return; }
@@ -1416,12 +1542,15 @@ $('p-layout').addEventListener('change', ev => {
     if (sel.type === 'queue') { if (t.dataset.p === 'lanes') v = Math.max(1, v); if (t.dataset.p === 'w') v = Math.max(0.6, v); if (t.dataset.p === 'L') v = Math.max(1, v); } if (t.dataset.p === 'positions') v = Math.max(1, Math.min(4, v));
     if (v === 'undefined') delete o[t.dataset.p]; else o[t.dataset.p] = v;
     if (sel.type === 'queue' && t.dataset.p === 'kind') o.targets = [];
-    commit('layout', { noUndo: true });
+    commit('layout', { noUndo: true }); if (mode === 'sim') renderOps();
   }
-});
-$('p-layout').addEventListener('click', ev => {
+}
+function onLayoutClick(ev) {
+  const li = ev.target.closest('li[data-ot]'); if (li) { const s = { type: li.dataset.ot, id: li.dataset.oid }; setSel(s, ev.shiftKey); if (!ev.shiftKey) centreOn(s); return; }
+  if (ev.target.closest('[data-m-go]')) { setMode('design'); return; }
+  if (ev.target.closest('[data-al]')) { alignSel(ev.target.closest('[data-al]').dataset.al); return; }
   const t = ev.target.closest('button,.chip,.warn'); if (!t) return;
-  if (t.dataset.add) return addObject(t.dataset.add);
+  if (t.dataset.pal != null) return;
   if (t.classList.contains('warn')) { const w = ana.warnings[+t.dataset.w]; if (w && w.ids[0]) { const id = w.ids[0]; const type = ['queue', 'kiosk', 'counter', 'entrance', 'object', 'station', 'zone', 'venue', 'connector', 'exit'].find(t => findObj(t, id)) || 'exit'; if (findObj(type, id)) setSel({ type, id }); } return; }
   if (t.classList.contains('chip') && sel) {
     const o = findObj(sel.type, sel.id), key = t.parentElement.dataset.chips, v = t.dataset.v; pushUndo();
@@ -1442,8 +1571,6 @@ $('p-layout').addEventListener('click', ev => {
     return;
   }
   if (t.id === 'bUnd') pickFile('.json,application/json', importUnderlay, 'text');
-  if (t.id === 'bDraw') startDraw($('wTpl').value);
-  if (t.id === 'bDrawQ') startDraw('queue');
   if (t.id === 'addLv') { pushUndo(); const top = scn.levels[scn.levels.length - 1]; let n = scn.levels.length; while (scn.levels.some(l => l.id === 'L' + n)) n++; scn.levels.push({ id: 'L' + n, name: 'Floor ' + n, elev: (+top.elev || 0) + 6 }); activeLv = 'L' + n; commit('layout', { noUndo: true }); toast('Floor added · it is now the floor you edit'); }
   if (t.dataset.dellv != null) {
     const L = scn.levels[+t.dataset.dellv]; const used = ['counters', 'kiosks', 'stations', 'queues', 'zones', 'objects', 'venues', 'entrances', 'exits'].some(k => scn[k].some(o => lvOfO(o) === L.id)) || scn.connectors.some(c => c.from === L.id || c.to === L.id);
@@ -1452,49 +1579,51 @@ $('p-layout').addEventListener('click', ev => {
   }
   if (t.id === 'bClrU') { pushUndo(); scn.underlay = null; commit('layout', { noUndo: true }); toast('Underlay removed · Ctrl+Z to undo'); }
   if (t.id === 'bFitHall') fitHallToUnderlay();
-});
+}
+for (const id of ['p-add', 'p-outline', 'p-building', 'p-insp']) { $(id).addEventListener('change', onLayoutChange); $(id).addEventListener('click', onLayoutClick); }
 function setPath(obj, path, v) { const k = path.split('.'); let o = obj; for (let i = 0; i < k.length - 1; i++) o = o[isNaN(k[i]) ? k[i] : +k[i]]; o[isNaN(k[k.length - 1]) ? k[k.length - 1] : +k[k.length - 1]] = v; }
 
 function viewCenter() { if (view === 'plan') return [plan.cx, plan.cz]; return [scn.hall.w / 2, scn.hall.d / 2]; }
-function addObject(kind) {
-  pushUndo(); const c = viewCenter(); let o, type;
+function addObject(kind, opt) {
+  opt = opt || {}; pushUndo(); const c = opt.at ? [+opt.at[0].toFixed(1), +opt.at[1].toFixed(1)] : viewCenter(); let o, type;
   const P = scn.params;
   if (kind === 'counter' || kind === 'sbd') {
     type = 'counter'; const sbd = kind === 'sbd';
     o = { id: newId('C', scn.counters), name: String(scn.counters.length + 1), x: c[0], z: Math.min(c[1], 1.5), rot: 0, mode: sbd ? 'sbd' : 'manual', airlines: ['*'], hours: 'auto', positions: 1, tPax: sbd ? 35 : 70, tBag: sbd ? 45 : 22, cv: 0.4, failRate: sbd ? 0.07 : 0 };
-    const last = scn.counters[scn.counters.length - 1]; if (last) { const p = S.tf(last, 2.8, 0); o.x = +p[0].toFixed(2); o.z = +p[1].toFixed(2); o.rot = last.rot; }
+    const last = scn.counters[scn.counters.length - 1]; if (last && !opt.at) { const p = S.tf(last, 2.8, 0); o.x = +p[0].toFixed(2); o.z = +p[1].toFixed(2); o.rot = last.rot; } else if (opt.at) o.z = c[1];
     scn.counters.push(o);
   } else if (kind === 'kiosk') {
     type = 'kiosk'; o = { id: newId('K', scn.kiosks), name: 'K' + (scn.kiosks.length + 1), x: c[0], z: c[1], rot: 90, active: true, tPax: 25, tBag: 22, cv: 0.35, failRate: 0.03 };
-    const last = scn.kiosks[scn.kiosks.length - 1]; if (last) { const p = S.tf(last, -1.8, 0); o.x = +p[0].toFixed(2); o.z = +p[1].toFixed(2); o.rot = last.rot; }
+    const last = scn.kiosks[scn.kiosks.length - 1]; if (last && !opt.at) { const p = S.tf(last, -1.8, 0); o.x = +p[0].toFixed(2); o.z = +p[1].toFixed(2); o.rot = last.rot; }
     scn.kiosks.push(o);
   } else if (kind === 'queue') {
-    type = 'queue'; const tp = QTEMPLATES[$('qTpl').value] || QTEMPLATES.s4;
+    type = 'queue'; const tp = QTEMPLATES[opt.tpl] || QTEMPLATES.s4;
     o = { id: newId('Q', scn.queues), name: 'Queue ' + (scn.queues.length + 1), kind: 'manual', x: +c[0].toFixed(1), z: +c[1].toFixed(1), rot: 0, L: tp.L, lanes: tp.lanes, w: tp.w, flip: false, airlines: ['*'], targets: [], capOverride: 0 };
     scn.queues.push(o);
   } else if (kind === 'station') {
-    type = 'station'; const k = $('sTpl').value, t = S.STATION_TYPES[k];
+    type = 'station'; const k = opt.tpl || 'apv', t = S.STATION_TYPES[k];
     const n = scn.stations.filter(x => x.kind === k).length + 1;
-    o = Object.assign({ id: newId('S', scn.stations), kind: k, x: +c[0].toFixed(1), z: +c[1].toFixed(1), rot: 0, active: true, hours: 'auto' }, clone(t), { name: k === 'gate' ? 'Gate ' + n : t.name + ' ' + n }); scn.stations.push(o);
+    o = Object.assign({ id: newId('S', scn.stations), kind: k, x: +c[0].toFixed(1), z: +c[1].toFixed(1), rot: 0, active: true, hours: 'auto' }, clone(t), { name: k === 'gate' ? 'Gate ' + n : t.name + ' ' + n }); if (opt.flow) o.flow = opt.flow; scn.stations.push(o);
   } else if (kind === 'zone') {
-    type = 'zone'; o = { id: newId('Z', scn.zones), name: 'Waiting area ' + (scn.zones.length + 1), kind: 'schengen', x: +c[0].toFixed(1), z: +c[1].toFixed(1), rot: 0, w: 20, d: 12 }; scn.zones.push(o);
+    type = 'zone'; o = { id: newId('Z', scn.zones), name: (opt.tpl === 'meet' ? 'Welcomers area ' : 'Waiting area ') + (scn.zones.length + 1), kind: opt.tpl || 'schengen', x: +c[0].toFixed(1), z: +c[1].toFixed(1), rot: 0, w: 20, d: 12 }; scn.zones.push(o);
   } else if (kind === 'object') {
-    type = 'object'; const k = $('oTpl').value, t = S.OBJ_TYPES[k];
+    type = 'object'; const k = opt.tpl || 'planter', t = S.OBJ_TYPES[k];
     o = { id: newId('O', scn.objects), type: k, name: t.name, x: +c[0].toFixed(1), z: +c[1].toFixed(1), rot: 0, w: t.w, d: t.d }; scn.objects.push(o);
-  } else if (kind === 'entrance') { type = 'entrance'; o = { id: newId('E', scn.entrances), name: 'Entrance ' + (scn.entrances.length + 1), x: c[0], z: scn.hall.d, rot: 0, width: 6 }; scn.entrances.push(o); }
+  } else if (kind === 'entrance') { type = 'entrance'; o = { id: newId('E', scn.entrances), name: 'Entrance ' + (scn.entrances.length + 1), x: c[0], z: opt.at ? c[1] : scn.hall.d, rot: 0, width: 6 }; scn.entrances.push(o); }
   else if (kind === 'venue') {
-    type = 'venue'; const k = $('vTpl').value, t = S.VENUE_TYPES[k];
+    type = 'venue'; const k = opt.tpl || 'shop', t = S.VENUE_TYPES[k];
     o = Object.assign(clone(t), { id: newId('V', scn.venues), kind: k, name: t.name, x: +c[0].toFixed(1), z: +c[1].toFixed(1), rot: 0, area: 'schengen', active: true }); scn.venues.push(o);
   } else if (kind === 'connector') {
-    const [k, dir] = $('cTpl').value.split(':'), t = S.CONNECTOR_TYPES[k];
-    const i = scn.levels.findIndex(l => l.id === activeLv); if (scn.levels.length < 2) { undoStack.pop(); return toast('Add a second floor first (Layout → Floors)'); }
+    const [k, dir] = (opt.tpl || 'escalator:up').split(':'), t = S.CONNECTOR_TYPES[k];
+    const i = scn.levels.findIndex(l => l.id === activeLv); if (scn.levels.length < 2) { undoStack.pop(); return toast('Add a second floor first (Building → Floors)'); }
     const from = i < scn.levels.length - 1 ? activeLv : scn.levels[i - 1].id, to = i < scn.levels.length - 1 ? scn.levels[i + 1].id : activeLv;
     type = 'connector'; o = Object.assign(clone(t), { id: newId('T', scn.connectors), kind: k, name: t.name + (k === 'escalator' ? (dir === 'up' ? ' up' : ' down') : ''), from, to, dir: dir || t.dir, x: +c[0].toFixed(1), z: +c[1].toFixed(1), rot: 0, active: true }); scn.connectors.push(o);
   }
-  else { type = 'exit'; o = { id: newId('X', scn.exits), name: 'To gates ' + (scn.exits.length + 1), x: 0, z: c[1], rot: 90, width: 4 }; scn.exits.push(o); }
+  else { type = 'exit'; o = { id: newId('X', scn.exits), name: opt.tpl === 'arr' ? 'Arrivals exit ' + (scn.exits.length + 1) : 'To gates ' + (scn.exits.length + 1), x: opt.at ? c[0] : 0, z: c[1], rot: 90, width: 4 }; if (opt.tpl === 'arr') o.flow = 'arr'; scn.exits.push(o); }
   if (type !== 'connector') o.level = activeLv;
-  sel = { type, id: o.id }; commit('layout', { noUndo: true });
-  if (type === 'queue') toast('Queue added · pick the counters it feeds in the panel');
+  sel = { type, id: o.id }; multi = [sel]; commit('layout', { noUndo: true }); showTab('insp');
+  if (type === 'queue') toast('Queue added · drag from its yellow exit node onto the counters it feeds, or pick them in the Inspector');
+  return o;
 }
 function splitQueue(q) {
   if (S.isCustomQ(q)) return toast('Draw separate queues instead'); const n = q.targets.length; if (n < 2) return toast('A queue needs at least two counters to split');
@@ -1798,7 +1927,7 @@ function runDayFast() {
   if (!sim) return; playing = false; updatePlayBtn();
   const pr = $('runProg'); pr.hidden = false; const bar = pr.firstElementChild;
   const tick = () => {
-    const tEnd = sim.t1 + 3 * 3600; sim.runUntil(Math.min(tEnd, sim.t + 3600), 150);
+    const tEnd = sim.t1 + 3 * 3600; sim.bodiesOn = false; sim.runUntil(Math.min(tEnd, sim.t + 3600), 150); sim.bodiesOn = true; // bodies only matter on screen: skip them while fast-forwarding
     bar.style.width = Math.min(100, (sim.t - sim.t0) / (sim.t1 - sim.t0) * 100) + '%'; hud();
     if (!sim.finished() && sim.t < tEnd) requestAnimationFrame(tick); else { pr.hidden = true; updateHeat(); renderResults(true); toast('Whole day simulated'); }
   };
@@ -1921,11 +2050,11 @@ function pickFile(accept, cb, as) {
   inp.click();
 }
 const menu = $('fileMenu');
-$('bFile').onclick = e => { e.stopPropagation(); menu.classList.toggle('open'); };
+$('bFile').onclick = e => { e.stopPropagation(); $('editMenu').classList.remove('open'); menu.classList.toggle('open'); };
 document.addEventListener('click', () => menu.classList.remove('open'));
 menu.querySelector('div').addEventListener('click', e => {
   const a = e.target.dataset.act; if (!a) return; menu.classList.remove('open');
-  if (a === 'new') { pushUndo(); scn = S.defaultScenario(); sel = null; commit('layout', { noUndo: true }); fitPlan(); renderPax(); toast('Mock layout loaded · Ctrl+Z to undo'); }
+  if (a === 'new') { pushUndo(); scn = S.defaultScenario(); sel = null; multi = []; commit('layout', { noUndo: true }); fitPlan(); renderPax(); toast('Mock layout loaded · Ctrl+Z to undo'); }
   if (a === 'openScn') pickFile('.json,application/json', txt => { const j = JSON.parse(txt); if (!j.counters && j.scenario) { loadScenario(j.scenario); } else loadScenario(j); }, 'text');
   if (a === 'saveScn') offerFile(slug(scn.name) + '.json', JSON.stringify(Object.assign({}, scn, { appVersion: APP_VERSION }), null, 2), 'Scenario');
   if (a === 'impQ') pickFile('.json,application/json', importQueues, 'text');
@@ -1933,6 +2062,8 @@ menu.querySelector('div').addEventListener('click', e => {
   if (a === 'impCsv') pickFile('.csv,text/csv', importCsv, 'text');
   if (a === 'expCsv') exportCsv();
   if (a === 'report') exportReport();
+  if (a === 'impUnd') pickFile('.json,application/json', importUnderlay, 'text');
+  if (a === 'html') { if (mode !== 'sim') setMode('sim'); showTab('results'); htmlReport(baseline); }
   if (a === 'summary') copySummary();
 });
 const slug = s => String(s || 'scenario').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'scenario';
@@ -2050,7 +2181,7 @@ function runFullDay(opts, other) {
   const scnRun = other || scn;
   return new Promise((resolve, reject) => {
     let w; try { w = new Worker('worker.js'); } catch (e) { w = null; }
-    const local = () => { try { const s = S.create(scnRun); s.runToEnd(); resolve(s.results(opts)); } catch (e) { reject(e); } };
+    const local = () => { try { const s = S.create(scnRun, { batch: true }); s.runToEnd(); resolve(s.results(opts)); } catch (e) { reject(e); } };
     if (!w) return setTimeout(local, 30);
     w.onmessage = e => { w.terminate(); e.data.ok ? resolve(e.data.results) : reject(new Error(e.data.error)); };
     w.onerror = () => { w.terminate(); local(); };
@@ -2262,21 +2393,266 @@ function fitHallToUnderlay() {
   commit('layout', { noUndo: true }); fitPlan(); toast(`Hall set to ${scn.hall.w} × ${scn.hall.d} m`);
 }
 
+// ---------------------------------------------------------------- workspaces: Design and Simulate
+let heatSaved = 'off';
+function setMode(m) {
+  if (m === mode) return; mode = m;
+  document.body.classList.toggle('m-design', m === 'design'); document.body.classList.toggle('m-sim', m === 'sim');
+  $('mDesign').setAttribute('aria-pressed', String(m === 'design')); $('mSim').setAttribute('aria-pressed', String(m === 'sim'));
+  document.querySelectorAll('.tabs button[data-m]').forEach(b => { b.hidden = b.dataset.m !== m; });
+  if (m === 'design') {
+    playing = false; updatePlayBtn(); if (follow || followPick) stopFollow();
+    heatSaved = heatMode; if (heatMode !== 'off') { heatMode = 'off'; buildHeatPlane(); buildLiveHeat(); }
+    showTab('add'); showTab('insp');
+  } else {
+    if (drawMode) cancelDraw(); measure = null; marquee = null; setTool('select');
+    if (multi.length > 1) { multi = sel ? [sel] : []; buildSelection(); }
+    if (heatSaved !== 'off') { heatMode = heatSaved; $('heat').value = heatMode; buildHeatPlane(); buildLiveHeat(); }
+    resetSim(); showTab('flights'); showTab(sel ? 'unit' : 'results');
+  }
+  renderSelCard(); buildLinks(); setTimeout(() => { resize(); if (view === 'plan') fitPlan(); }, 0);
+  try { localStorage.setItem('checkin-sim-mode', m); } catch (e) { }
+}
+$('mDesign').onclick = () => setMode('design');
+$('mSim').onclick = () => setMode('sim');
+$('bRight').onclick = () => document.body.classList.toggle('right-on');
+$('legToggle').onclick = () => { const l = document.querySelector('.lay'); l.classList.toggle('noleg'); try { localStorage.setItem('checkin-sim-key', l.classList.contains('noleg') ? 'off' : 'on'); } catch (e) { } };
+try { if (localStorage.getItem('checkin-sim-key') === 'off') document.querySelector('.lay').classList.add('noleg'); } catch (e) { }
+function renderSimPanels() { if (mode !== 'sim') return; if (!$('p-ops').hidden) renderOps(); if (!$('p-flights').hidden) renderFlights(false); }
+function centreOn(s) {
+  const o = findObj(s.type, s.id); if (!o) return; let c;
+  if (s.type === 'wall') c = o.points.reduce((a, p) => [a[0] + p[0] / o.points.length, a[1] + p[1] / o.points.length], [0, 0]);
+  else c = [o.x, o.z];
+  if (view === 'plan') { plan.cx = c[0]; plan.cz = c[1]; updatePlanCam(); sizeLabels(); } else if (view === 'orbit') { orbit.tx = c[0]; orbit.tz = c[1]; }
+}
+
+// ---- aligning and distributing several items
+function boxOf(s) {
+  const o = findObj(s.type, s.id); if (!o) return null;
+  const pts = s.type === 'wall' ? o.points : S.rectCorners(o, objRect(s.type, o));
+  let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (const p of pts) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[1]); z1 = Math.max(z1, p[1]); }
+  return { x0, x1, z0, z1, cx: (x0 + x1) / 2, cz: (z0 + z1) / 2 };
+}
+function moveBy(s, dx, dz) {
+  const o = findObj(s.type, s.id); if (!o) return;
+  if (s.type === 'wall') o.points = o.points.map(p => [+(p[0] + dx).toFixed(2), +(p[1] + dz).toFixed(2)]);
+  else { o.x = +(o.x + dx).toFixed(2); o.z = +(o.z + dz).toFixed(2); }
+}
+function alignSel(how) {
+  const L = selList().map(s => ({ s, b: boxOf(s) })).filter(x => x.b); if (L.length < 2) return toast('Select two or more things first');
+  pushUndo();
+  const min = k => Math.min(...L.map(x => x.b[k])), max = k => Math.max(...L.map(x => x.b[k]));
+  if (how === 'left') { const v = min('x0'); L.forEach(x => moveBy(x.s, v - x.b.x0, 0)); }
+  else if (how === 'right') { const v = max('x1'); L.forEach(x => moveBy(x.s, v - x.b.x1, 0)); }
+  else if (how === 'cx') { const v = (min('x0') + max('x1')) / 2; L.forEach(x => moveBy(x.s, v - x.b.cx, 0)); }
+  else if (how === 'top') { const v = min('z0'); L.forEach(x => moveBy(x.s, 0, v - x.b.z0)); }
+  else if (how === 'bottom') { const v = max('z1'); L.forEach(x => moveBy(x.s, 0, v - x.b.z1)); }
+  else if (how === 'cz') { const v = (min('z0') + max('z1')) / 2; L.forEach(x => moveBy(x.s, 0, v - x.b.cz)); }
+  else if (how === 'dx' || how === 'dz') {
+    const k = how === 'dx' ? 'cx' : 'cz'; L.sort((a, b) => a.b[k] - b.b[k]); const a = L[0].b[k], b = L[L.length - 1].b[k], st = (b - a) / (L.length - 1);
+    L.forEach((x, i) => moveBy(x.s, k === 'cx' ? a + i * st - x.b.cx : 0, k === 'cz' ? a + i * st - x.b.cz : 0));
+  } else if (how === 'gap') {
+    L.sort((a, b) => a.b.x0 - b.b.x0); const tot = L.reduce((t, x) => t + x.b.x1 - x.b.x0, 0), span = L[L.length - 1].b.x1 - L[0].b.x0, gap = (span - tot) / (L.length - 1);
+    let at = L[0].b.x0; L.forEach(x => { moveBy(x.s, at - x.b.x0, 0); at += x.b.x1 - x.b.x0 + gap; });
+  }
+  commit('layout', { noUndo: true });
+}
+function selectAllOnFloor() {
+  const out = []; for (const t of Object.keys(TYPE_NAMES)) for (const o of coll(t)) if (t === 'connector' ? (o.from === activeLv || o.to === activeLv) : lvOfO(o) === activeLv) out.push({ type: t, id: o.id });
+  multi = out; sel = out[out.length - 1] || null; buildSelection(); buildLinks(); renderSelCard(); renderOutline(); toast(out.length + ' selected');
+}
+
+// ---- palette: drag a tile onto the plan, or click it
+let palDrag = null;
+$('p-add').addEventListener('pointerdown', ev => {
+  const t = ev.target.closest('.tile'); if (!t || mode !== 'design') return; const it = palItem(+t.dataset.pal); if (!it) return;
+  ev.preventDefault(); palDrag = { it, x: ev.clientX, y: ev.clientY, moved: false, ghost: null, id: ev.pointerId };
+});
+document.addEventListener('pointermove', ev => {
+  if (!palDrag) return;
+  if (!palDrag.moved && Math.hypot(ev.clientX - palDrag.x, ev.clientY - palDrag.y) > 6 && !palDrag.it.tool) { palDrag.moved = true; const g = document.createElement('div'); g.className = 'ghost'; g.textContent = palDrag.it.name + (palDrag.it.size ? ' · ' + palDrag.it.size : ''); document.body.appendChild(g); palDrag.ghost = g; }
+  if (palDrag.ghost) { palDrag.ghost.style.left = ev.clientX + 'px'; palDrag.ghost.style.top = ev.clientY + 'px'; const r = canvas.getBoundingClientRect(), over = ev.clientX > r.left && ev.clientX < r.right && ev.clientY > r.top && ev.clientY < r.bottom; palDrag.ghost.style.opacity = over ? 1 : 0.6; if (over) cursorW = screenToWorld(ev); }
+});
+document.addEventListener('pointerup', ev => {
+  if (!palDrag) return; const d = palDrag; palDrag = null; if (d.ghost) d.ghost.remove();
+  const it = d.it;
+  if (it.tool) { startDraw(it.tool === 'queue' ? 'queue' : it.tool); return; }
+  let at = null;
+  if (d.moved) { const r = canvas.getBoundingClientRect(); if (!(ev.clientX > r.left && ev.clientX < r.right && ev.clientY > r.top && ev.clientY < r.bottom)) return; const w = screenToWorld(ev); if (!w) return; at = snap ? [Math.round(w[0] / snap) * snap, Math.round(w[1] / snap) * snap] : w; }
+  addObject(it.add, { tpl: it.tpl, flow: it.flow, at });
+});
+
+// ---- canvas tools
+function setToolUI(t) { document.querySelectorAll('.tools button[data-tool]').forEach(b => { const k = b.dataset.tool; if (k === 'snap') b.setAttribute('aria-pressed', String(!!snap)); else if (k === 'grid') b.setAttribute('aria-pressed', String(showGrid)); else if (k === 'labels') b.setAttribute('aria-pressed', String(showLabels)); else if (k !== 'fit') b.setAttribute('aria-pressed', String(k === t)); }); canvas.style.cursor = t === 'pan' ? 'grab' : t === 'measure' || t === 'wall' || t === 'queue' ? 'crosshair' : ''; }
+function setTool(t) {
+  if (t === 'wall' || t === 'queue') { if (mode !== 'design') return; startDraw(t); return; }
+  if (drawMode) cancelDraw();
+  tool = t; if (t !== 'measure') measure = null; setToolUI(t);
+}
+let lastSnap = 0.1;
+$('tools').addEventListener('click', ev => {
+  const b = ev.target.closest('button[data-tool]'); if (!b) return; const k = b.dataset.tool;
+  if (k === 'snap') { if (snap) { lastSnap = snap; snap = 0; } else snap = lastSnap || 0.1; $('snapSel').value = String(snap); setToolUI(tool); return; }
+  if (k === 'grid') { showGrid = !showGrid; setToolUI(tool); return; }
+  if (k === 'labels') { showLabels = !showLabels; $('labelsSel').value = showLabels ? 'on' : 'off'; try { localStorage.setItem('checkin-sim-labels', showLabels ? 'on' : 'off'); } catch (er) { } sizeLabels(); setToolUI(tool); return; }
+  if (k === 'fit') { if (view !== 'plan') setView('plan'); fitPlan(); return; }
+  setTool(k);
+});
+$('snapSel').onchange = e => { snap = +e.target.value; if (snap) lastSnap = snap; setToolUI(tool); };
+$('units').onchange = e => { units = e.target.value; try { localStorage.setItem('checkin-sim-units', units); } catch (er) { } };
+try { const u = localStorage.getItem('checkin-sim-units'); if (u === 'ft') { units = 'ft'; $('units').value = 'ft'; } } catch (e) { }
+
+// ---- overlay: grid, rulers, scale bar, dimensions, measuring, box select
+const ovl = $('ovl'), og = ovl.getContext('2d');
+const UF = () => units === 'ft' ? 0.3048 : 1;
+function fmtLen(m) { const v = m / UF(); return (Math.abs(v) < 10 ? v.toFixed(2) : Math.abs(v) < 100 ? v.toFixed(1) : Math.round(v)) + ' ' + units; }
+function w2s(x, z, W, H) { return [W / 2 + (x - plan.cx) * plan.zoom, H / 2 + (z - plan.cz) * plan.zoom]; }
+function pill(x, y, text, bg, fg) {
+  og.font = '600 11px Manrope, system-ui, sans-serif'; const w = og.measureText(text).width + 10;
+  og.fillStyle = bg || '#101418'; og.beginPath(); og.roundRect(x - w / 2, y - 9, w, 18, 5); og.fill(); og.fillStyle = fg || '#fff'; og.textAlign = 'center'; og.textBaseline = 'middle'; og.fillText(text, x, y + 0.5);
+}
+function dimLine(a, b, off, text) { // dimension line between two screen points, offset to one side
+  const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy); if (l < 24) return; const nx = -dy / l * off, ny = dx / l * off;
+  const A = [a[0] + nx, a[1] + ny], B = [b[0] + nx, b[1] + ny];
+  og.strokeStyle = '#b08900'; og.lineWidth = 1; og.beginPath(); og.moveTo(a[0], a[1]); og.lineTo(A[0] + nx * 0.25, A[1] + ny * 0.25); og.moveTo(b[0], b[1]); og.lineTo(B[0] + nx * 0.25, B[1] + ny * 0.25); og.moveTo(A[0], A[1]); og.lineTo(B[0], B[1]); og.stroke();
+  for (const [P, s] of [[A, 1], [B, -1]]) { og.beginPath(); og.moveTo(P[0], P[1]); og.lineTo(P[0] + s * dx / l * 7 + nx / off * 3, P[1] + s * dy / l * 7 + ny / off * 3); og.lineTo(P[0] + s * dx / l * 7 - nx / off * 3, P[1] + s * dy / l * 7 - ny / off * 3); og.closePath(); og.fillStyle = '#b08900'; og.fill(); }
+  pill((A[0] + B[0]) / 2, (A[1] + B[1]) / 2, text, '#b08900');
+}
+function drawOverlay() {
+  const r = ovl.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1), W = r.width, H = r.height;
+  if (ovl.width !== Math.round(W * dpr) || ovl.height !== Math.round(H * dpr)) { ovl.width = Math.round(W * dpr); ovl.height = Math.round(H * dpr); }
+  og.setTransform(dpr, 0, 0, dpr, 0, 0); og.clearRect(0, 0, W, H);
+  document.body.classList.toggle('v-plan', view === 'plan');
+  if (view !== 'plan') return;
+  const z = plan.zoom, uf = UF();
+  // scale bar and cursor position (both workspaces)
+  const nice = [0.5, 1, 2, 5, 10, 20, 25, 50, 100, 200, 500]; let L = nice[nice.length - 1]; for (const n of nice) if (n * uf * z >= 60) { L = n; break; }
+  const sb = $('sbar'); sb.firstChild.style.width = Math.round(L * uf * z) + 'px'; sb.lastChild.textContent = L + ' ' + units;
+  $('cxz').textContent = cursorW ? `x ${fmtLen(cursorW[0])} · z ${fmtLen(cursorW[1])}` : '';
+  if (mode !== 'design') return;
+  const lv = scn.levels.find(l => l.id === activeLv), B = (lv && lv.bounds) || { x0: 0, z0: 0, x1: scn.hall.w, z1: scn.hall.d };
+  const ladder = [[0.1, 1], [0.5, 2.5], [1, 5], [5, 25], [10, 50], [50, 250]]; let st = ladder[ladder.length - 1]; for (const s of ladder) if (s[0] * uf * z >= 7) { st = s; break; }
+  const mi = st[0] * uf, ma = st[1] * uf;
+  if (showGrid) {
+    const a = w2s(B.x0, B.z0, W, H), b = w2s(B.x1, B.z1, W, H);
+    og.save(); og.beginPath(); og.rect(a[0], a[1], b[0] - a[0], b[1] - a[1]); og.clip();
+    for (const [step, alpha] of [[mi, 0.07], [ma, 0.17]]) {
+      og.strokeStyle = `rgba(16,20,24,${alpha})`; og.lineWidth = 1; og.beginPath();
+      for (let x = Math.ceil(B.x0 / step) * step; x <= B.x1 + 1e-6; x += step) { const sx = Math.round(w2s(x, 0, W, H)[0]) + 0.5; og.moveTo(sx, a[1]); og.lineTo(sx, b[1]); }
+      for (let zz = Math.ceil(B.z0 / step) * step; zz <= B.z1 + 1e-6; zz += step) { const sy = Math.round(w2s(0, zz, W, H)[1]) + 0.5; og.moveTo(a[0], sy); og.lineTo(b[0], sy); }
+      og.stroke();
+    }
+    og.restore();
+  }
+  // selection dimensions
+  const list = selList();
+  if (list.length === 1 && !drag) {
+    const s = list[0], o = findObj(s.type, s.id);
+    if (o && s.type === 'wall') { for (let k = 1; k < o.points.length; k++) dimLine(w2s(o.points[k - 1][0], o.points[k - 1][1], W, H), w2s(o.points[k][0], o.points[k][1], W, H), 16, fmtLen(Math.hypot(o.points[k][0] - o.points[k - 1][0], o.points[k][1] - o.points[k - 1][1]))); }
+    else if (o && !(s.type === 'queue' && S.isCustomQ(o))) {
+      const rr = objRect(s.type, o), cs = S.rectCorners(o, rr).map(p => w2s(p[0], p[1], W, H)), c = w2s(o.x, o.z, W, H);
+      const side = (p, q) => { const mx = (p[0] + q[0]) / 2 - c[0], my = (p[1] + q[1]) / 2 - c[1], dx = q[0] - p[0], dy = q[1] - p[1]; return (-dy * mx + dx * my) > 0 ? 18 : -18; };
+      dimLine(cs[0], cs[1], side(cs[0], cs[1]), fmtLen(rr.x1 - rr.x0)); dimLine(cs[1], cs[2], side(cs[1], cs[2]), fmtLen(rr.z1 - rr.z0));
+    }
+  } else if (list.length > 1 && !drag) {
+    let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (const s of list) { const b = boxOf(s); if (!b) continue; x0 = Math.min(x0, b.x0); x1 = Math.max(x1, b.x1); z0 = Math.min(z0, b.z0); z1 = Math.max(z1, b.z1); }
+    const a = w2s(x0, z0, W, H), b = w2s(x1, z1, W, H); og.setLineDash([5, 4]); og.strokeStyle = '#b08900'; og.strokeRect(a[0] - 4, a[1] - 4, b[0] - a[0] + 8, b[1] - a[1] + 8); og.setLineDash([]);
+    dimLine([a[0] - 4, a[1] - 4], [b[0] + 4, a[1] - 4], -14, fmtLen(x1 - x0)); dimLine([b[0] + 4, a[1] - 4], [b[0] + 4, b[1] + 4], -14, fmtLen(z1 - z0));
+  }
+  // measuring
+  if (measure) {
+    const a = w2s(measure.a[0], measure.a[1], W, H), b = w2s(measure.b[0], measure.b[1], W, H), d = Math.hypot(measure.b[0] - measure.a[0], measure.b[1] - measure.a[1]);
+    og.strokeStyle = '#d32f2f'; og.lineWidth = 2; og.beginPath(); og.moveTo(a[0], a[1]); og.lineTo(b[0], b[1]); og.stroke();
+    for (const P of [a, b]) { og.beginPath(); og.arc(P[0], P[1], 3.5, 0, 7); og.fillStyle = '#d32f2f'; og.fill(); }
+    pill((a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - 14, `${fmtLen(d)}  (Δx ${fmtLen(Math.abs(measure.b[0] - measure.a[0]))}, Δz ${fmtLen(Math.abs(measure.b[1] - measure.a[1]))})`, '#d32f2f');
+  }
+  if (marquee) { const a = w2s(marquee.a[0], marquee.a[1], W, H), b = w2s(marquee.b[0], marquee.b[1], W, H); og.fillStyle = 'rgba(29,78,216,.08)'; og.strokeStyle = 'rgba(29,78,216,.8)'; og.setLineDash([4, 3]); og.fillRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); og.strokeRect(a[0] + 0.5, a[1] + 0.5, b[0] - a[0], b[1] - a[1]); og.setLineDash([]); }
+  // rulers
+  if (showGrid) {
+    const R = 20; og.fillStyle = 'rgba(255,255,255,.94)'; og.fillRect(0, 0, W, R); og.fillRect(0, 0, R, H);
+    og.strokeStyle = 'rgba(16,20,24,.35)'; og.fillStyle = '#5b6672'; og.font = '600 10px Manrope, system-ui, sans-serif'; og.lineWidth = 1;
+    let lab = ma; while (lab * z < 56) lab *= 2;
+    const x0 = plan.cx - W / 2 / z, x1 = plan.cx + W / 2 / z, z0w = plan.cz - H / 2 / z, z1w = plan.cz + H / 2 / z;
+    og.beginPath();
+    for (let x = Math.ceil(x0 / mi) * mi; x <= x1; x += mi) { const sx = Math.round(w2s(x, 0, W, H)[0]) + 0.5, isM = Math.abs(x / ma - Math.round(x / ma)) < 1e-6; og.moveTo(sx, R); og.lineTo(sx, R - (isM ? 9 : 4)); }
+    for (let zz = Math.ceil(z0w / mi) * mi; zz <= z1w; zz += mi) { const sy = Math.round(w2s(0, zz, W, H)[1]) + 0.5, isM = Math.abs(zz / ma - Math.round(zz / ma)) < 1e-6; og.moveTo(R, sy); og.lineTo(R - (isM ? 9 : 4), sy); }
+    og.stroke();
+    og.textBaseline = 'top'; og.textAlign = 'left';
+    for (let x = Math.ceil(x0 / lab) * lab; x <= x1; x += lab) { const sx = w2s(x, 0, W, H)[0]; if (sx > R + 2) og.fillText(String(+(x / uf).toFixed(1)), sx + 3, 2); }
+    og.save(); og.rotate(-Math.PI / 2);
+    for (let zz = Math.ceil(z0w / lab) * lab; zz <= z1w; zz += lab) { const sy = w2s(0, zz, W, H)[1]; if (sy > R + 2) og.fillText(String(+(zz / uf).toFixed(1)), -sy + 3, 2); }
+    og.restore();
+    if (cursorW) { const c = w2s(cursorW[0], cursorW[1], W, H); og.strokeStyle = '#d32f2f'; og.beginPath(); og.moveTo(c[0] + 0.5, 0); og.lineTo(c[0] + 0.5, R); og.moveTo(0, c[1] + 0.5); og.lineTo(R, c[1] + 0.5); og.stroke(); }
+    og.fillStyle = '#101418'; og.fillRect(0, 0, R, R); og.fillStyle = '#fff'; og.textAlign = 'center'; og.textBaseline = 'middle'; og.fillText(units, R / 2, R / 2 + 0.5);
+  }
+}
+
+// ---- operations table (Simulate): every unit's opening, staffing and timings in one place
+function opsIn(o, type, p, t, v, cls, extra) { return `<input ${t === 'str' ? '' : 'type="number"'} class="${cls || ''}" data-o="${type}|${esc(o.id)}|${p}|${t}" value="${esc(v)}" ${extra || ''}>`; }
+function opsChk(o, type, p) { return `<input type="checkbox" data-o="${type}|${esc(o.id)}|${p}|bool" ${o[p] !== false ? 'checked' : ''}>`; }
+function renderOps() {
+  const el = $('p-ops'); if (!el) return;
+  const row = (type, o, cells) => `<tr data-ot="${type}" data-oid="${esc(o.id)}"><td><a href="#" data-loc="1">${esc(o.name || o.id)}</a></td>${cells.map(c => `<td${c.n ? ' class="n"' : ''}>${c.h != null ? c.h : c}</td>`).join('')}</tr>`;
+  const grp = (title, key, head, rows, bulk) => rows.length ? `<div class="grp"><h3>${esc(title)} <span class="note" style="font-weight:500">${rows.length}</span></h3>${bulk ? `<span class="row"><button class="btn sm" data-bulk="${key}|on">Open all</button><button class="btn sm" data-bulk="${key}|off">Close all</button></span>` : ''}</div><div class="scroll"><table><thead><tr><th>Name</th>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '';
+  const pct = v => Math.round((v || 0) * 100);
+  let html = '<p class="note" style="margin-top:0">How each unit runs today. Hours: <b>auto</b> follows the flights, or a span like 05:00-11:30. Times in seconds. Click a name to find it on the plan.</p>';
+  html += grp('Check-in counters and self bag drops', 'counter', ['Mode', 'Pos.', 'Hours', 's/pax', 's/bag', 'Fail %'], scn.counters.map(o => row('counter', o, [`<select data-o="counter|${esc(o.id)}|mode|str"><option value="manual" ${o.mode === 'manual' ? 'selected' : ''}>Agent</option><option value="sbd" ${o.mode === 'sbd' ? 'selected' : ''}>SBD</option><option value="closed" ${o.mode === 'closed' ? 'selected' : ''}>Closed</option></select>`, opsIn(o, 'counter', 'positions', 'int', o.positions, '', 'min="1" max="4"'), opsIn(o, 'counter', 'hours', 'str', o.hours, 'h'), opsIn(o, 'counter', 'tPax', 'num', o.tPax), opsIn(o, 'counter', 'tBag', 'num', o.tBag), opsIn(o, 'counter', 'failRate', 'pct', pct(o.failRate))])));
+  html += grp('Bag tag kiosks', 'kiosk', ['On', 's/pax', 's/tag', 'Fail %'], scn.kiosks.map(o => row('kiosk', o, [opsChk(o, 'kiosk', 'active'), opsIn(o, 'kiosk', 'tPax', 'num', o.tPax), opsIn(o, 'kiosk', 'tBag', 'num', o.tBag), opsIn(o, 'kiosk', 'failRate', 'pct', pct(o.failRate))])), true);
+  const kinds = [...new Set(scn.stations.map(o => o.kind + (o.flow === 'arr' ? ':arr' : '')))];
+  for (const k of kinds) {
+    const [kind, fl] = k.split(':'), list = scn.stations.filter(o => o.kind === kind && ((o.flow === 'arr') === (fl === 'arr'))), T = S.STATION_TYPES[kind];
+    const hasT = kind !== 'arrdoor' && kind !== 'carousel', isGate = kind === 'gate';
+    html += grp(T.name + (fl === 'arr' ? ' (arrivals)' : list.length > 1 ? 's' : ''), 'station:' + k, hasT ? ['On', isGate ? 'Scanners' : 'Pos.', 'Hours', 's/pax', 'Problem %'] : ['On', kind === 'carousel' ? 'Bags/min' : 'Stand'], list.map(o => row('station', o, hasT ? [opsChk(o, 'station', 'active'), opsIn(o, 'station', 'positions', 'int', o.positions, '', 'min="1" max="4"'), opsIn(o, 'station', 'hours', 'str', o.hours || 'auto', 'h'), opsIn(o, 'station', 'tPax', 'num', o.tPax), opsIn(o, 'station', 'failRate', 'pct', pct(o.failRate))] : [opsChk(o, 'station', 'active'), kind === 'carousel' ? opsIn(o, 'station', 'feedRate', 'num', o.feedRate) : `<select data-o="station|${esc(o.id)}|mode|str"><option value="bridge" ${o.mode !== 'bus' ? 'selected' : ''}>Bridge</option><option value="bus" ${o.mode === 'bus' ? 'selected' : ''}>Bus</option></select>`])), true);
+  }
+  html += grp('Queues', 'queue', ['Next party goes to', 'Cap. override'], scn.queues.map(o => row('queue', o, [`<select data-o="queue|${esc(o.id)}|dispatch|str">${Object.entries(S.DISPATCH).map(([k, l]) => `<option value="${k}" ${(o.dispatch || 'free') === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`, opsIn(o, 'queue', 'capOverride', 'int', o.capOverride || 0)])));
+  html += grp('Shops, food, toilets, lounges', 'venue', ['Open', 'Capacity', 'Spend €'], scn.venues.map(o => row('venue', o, [opsChk(o, 'venue', 'active'), opsIn(o, 'venue', 'capacity', 'int', o.capacity), o.kind === 'shop' || o.kind === 'food' ? opsIn(o, 'venue', 'spend', 'num', o.spend) : ''])), true);
+  html += grp('Stairs, escalators, lifts', 'connector', ['In service'], scn.connectors.map(o => row('connector', o, [opsChk(o, 'connector', 'active')])), true);
+  el.innerHTML = `<div class="ops">${html}</div>`; markOpsRow();
+}
+function markOpsRow() { const el = $('p-ops'); if (!el || el.hidden) return; el.querySelectorAll('tr[data-oid]').forEach(tr => tr.classList.toggle('sel', isSelected({ type: tr.dataset.ot, id: tr.dataset.oid }))); }
+$('p-ops').addEventListener('change', ev => {
+  const t = ev.target; if (!t.dataset.o) return; const [type, id, p, ty] = t.dataset.o.split('|'), o = findObj(type, id); if (!o) return;
+  pushUndo(); let v = ty === 'bool' ? t.checked : convert(t.value, ty); if (p === 'positions') v = Math.max(1, Math.min(4, v)); o[p] = v;
+  commit('ops', { noUndo: true });
+});
+$('p-ops').addEventListener('click', ev => {
+  const b = ev.target.closest('[data-bulk]');
+  if (b) { const [key, on] = b.dataset.bulk.split('|'), [type, k] = key.split(':'); const list = type === 'station' ? scn.stations.filter(o => o.kind + (o.flow === 'arr' ? ':arr' : '') === key.slice(8)) : coll(type); pushUndo(); list.forEach(o => { o.active = on === 'on'; }); commit('ops', { noUndo: true }); renderOps(); return; }
+  const a = ev.target.closest('a[data-loc]'); if (a) { ev.preventDefault(); const tr = a.closest('tr'), s = { type: tr.dataset.ot, id: tr.dataset.oid }; const o = findObj(s.type, s.id); if (o && s.type !== 'connector') { activeLv = lvOfO(o); syncLvSel(); } setSel(s); centreOn(s); }
+});
+
+// ---- Edit menu and shortcuts
+const editMenu = $('editMenu');
+$('bEdit').onclick = e => { e.stopPropagation(); $('fileMenu').classList.remove('open'); editMenu.classList.toggle('open'); editMenu.querySelectorAll('button[data-act]').forEach(b => { const a = b.dataset.act; b.disabled = (a === 'undo' && !undoStack.length) || (a === 'redo' && !redoStack.length) || (['dup', 'del', 'rot', 'all'].includes(a) && mode !== 'design') || (['dup', 'del', 'rot', 'none'].includes(a) && !selList().length); }); };
+document.addEventListener('click', () => editMenu.classList.remove('open'));
+editMenu.querySelector('div').addEventListener('click', e => {
+  const b = e.target.closest('button[data-act]'); if (!b || b.disabled) return; const a = b.dataset.act; editMenu.classList.remove('open');
+  if (a === 'undo') undo(); if (a === 'redo') redo(); if (a === 'dup') duplicateSel(); if (a === 'del') deleteSel(); if (a === 'all') selectAllOnFloor(); if (a === 'none') setSel(null); if (a === 'keys') showKeys();
+  if (a === 'rot') rotateSel(15);
+});
+function rotateSel(deg) { const L = selList(); if (!L.length || mode !== 'design') return; pushUndo(); for (const s of L) { const o = findObj(s.type, s.id); if (o) { const keep = sel; sel = s; rotateObj(o, deg); sel = keep; } } commit('layout', { noUndo: true }); }
+function showKeys() {
+  $('mTitle').textContent = 'Keyboard shortcuts'; $('mNote').textContent = ''; $('mSave').hidden = true;
+  $('mText').value = ['Workspaces    D  Design      S  Simulate (not in Walk view)', 'Views         1  Plan        2  3D        3  Walk        0  Fit floor', '', 'Design tools  V  Select      H  Pan (or hold Space, or right-drag)', '              M  Measure     W  Draw wall      Q  Draw queue', '              G  Snap to grid on/off', '', 'Selection     Shift+click  add or remove     drag on empty space  box select', '              Ctrl+A  everything on this floor     Esc  clear', '              Arrows  nudge 0.1 m (Shift: 1 m)     R  rotate 15° (Shift: back)', '              Ctrl+D  duplicate     Delete  remove', '', 'Edit          Ctrl+Z  undo     Ctrl+Shift+Z or Ctrl+Y  redo', '', 'Simulate      Space  play/pause     Home  restart the day     F  follow a random passenger', 'Walk view     W A S D  move     Shift  run     Esc  release the mouse'].join('\n');
+  $('modal').classList.add('on');
+}
+
 // ---------------------------------------------------------------- main loop
 let last = performance.now(), lastHud = 0, lastRes = 0, lastHeat = 0;
 function frame(now) {
   const dtR = Math.min(0.1, (now - last) / 1000); last = now;
   doScrub();
-  if (playing && sim) {
+  if (playing && sim && mode === 'sim') {
     sim.runUntil(sim.t + dtR * speed, 30);
     if (sim.finished()) { playing = false; updatePlayBtn(); toast('Day finished · see Results'); renderResults(true); }
   }
   if (follow) followStep(dtR);
   if (view === 'walk') { if (!follow) walkStep(dtR); updateWalkCam(); } else if (view === 'orbit') updateOrbitCam();
   updateDynamic();
+  drawOverlay();
   if (isCine() && composer) { aoCam.copy(camPersp); aoCam.layers.set(0); composer.render(); } else renderer.render(scene, view === 'plan' ? camPlan : camPersp); frames++;
   if (now - lastHud > 200) { hud(); lastHud = now; if (follow) renderFollow(); }
-  if (now - lastRes > 1500) { lastRes = now; if (!$('p-results').hidden) renderResults(); if (sel && sel.type === 'queue' && playing) { const c = $('selCard'); if (c && !c.contains(document.activeElement)) renderSelCard(); } }
+  if (now - lastRes > 1500) { lastRes = now; if (mode === 'sim' && !$('p-results').hidden) renderResults(); if (sel && sel.type === 'queue' && playing) { const c = $('selCard'); if (c && !c.contains(document.activeElement)) renderSelCard(); } }
   if (heatMode !== 'off' && now - lastHeat > (heatMode === 'now' || heatMode === 'flow' ? 250 : 1000)) { lastHeat = now; if (heatMode === 'now' || heatMode === 'flow') updateLiveHeat(); else updateHeat(); }
   requestAnimationFrame(frame);
 }
@@ -2287,5 +2663,6 @@ resize(); fitPlan();
 buildStatic(); resetSim();
 applyQuality(); buildStatic(); computeFlightColors();
 renderLayout(); renderFlights(false); renderPax(); legend(); syncLvSel();
+{ let m0 = 'design'; try { m0 = localStorage.getItem('checkin-sim-mode') || 'design'; } catch (e) { } mode = ''; setMode(m0 === 'sim' ? 'sim' : 'design'); setToolUI('select'); }
 requestAnimationFrame(frame);
-window.__app = { get frames() { return frames; }, htmlReport, keepBaseline, get lastReport() { return lastReportHtml; }, get recorded() { return recorded; }, toggleRecord, liveHeatCells() { if (!LIVE.mesh) return -1; let n = 0; const d = LIVE.tex.image.data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; }, get geo() { return ana.geo; }, get composer() { return composer; }, get follow() { return follow; }, startFollow, followRandom, stopFollow, findParty, setQuality, drawQueue(points) { startDraw('queue'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, get flightCol() { return flightCol; }, get ana() { return ana; }, select(type, id) { setSel({ type, id }); }, drawWall(points, kind) { pushUndo(); const w = { id: newId('W', scn.walls), kind: kind || 'wall', level: activeLv, points, thickness: 0.2 }; scn.walls.push(w); commit('layout', { noUndo: true }); return w.id; }, version: APP_VERSION, setLv(l) { activeLv = l; syncLvSel(); renderLayout(); }, get sim() { return sim; }, get scn() { return scn; }, updatePlanCam, sizeLabels, setSel, setView, togglePlay, fitPlan, plan, orbit, walk, runDayFast, renderResults, showTab };
+window.__app = { get frames() { return frames; }, htmlReport, keepBaseline, get lastReport() { return lastReportHtml; }, get recorded() { return recorded; }, toggleRecord, liveHeatCells() { if (!LIVE.mesh) return -1; let n = 0; const d = LIVE.tex.image.data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; }, get geo() { return ana.geo; }, get composer() { return composer; }, get follow() { return follow; }, startFollow, followRandom, stopFollow, findParty, setQuality, drawQueue(points) { startDraw('queue'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, get flightCol() { return flightCol; }, get ana() { return ana; }, select(type, id) { setSel({ type, id }); }, drawWall(points, kind) { pushUndo(); const w = { id: newId('W', scn.walls), kind: kind || 'wall', level: activeLv, points, thickness: 0.2 }; scn.walls.push(w); commit('layout', { noUndo: true }); return w.id; }, version: APP_VERSION, setLv(l) { activeLv = l; syncLvSel(); renderLayout(); }, get sim() { return sim; }, get scn() { return scn; }, updatePlanCam, sizeLabels, setSel, setView, togglePlay, fitPlan, plan, orbit, walk, runDayFast, renderResults, showTab, setMode, get mode() { return mode; }, addObject, get multi() { return multi; }, get selList() { return selList(); }, setTool, get tool() { return tool; }, alignSel, selectAllOnFloor, undo, redo, get measure() { return measure; }, renderOps, get units() { return units; } };

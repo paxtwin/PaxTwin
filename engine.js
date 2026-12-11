@@ -3,7 +3,7 @@
    Units: metres, seconds. World: x along entrance wall (0..hall.w), z depth (0 = counter wall .. hall.d = entrance wall). */
 (function (root) {
   'use strict';
-  const VERSION = '3.6';
+  const VERSION = '4.0';
   const DEG = Math.PI / 180;
 
   // ---------- small helpers ----------
@@ -50,7 +50,7 @@
   // process units other than counters and bag tag kiosks; people pass THROUGH them (service side = local +z, far side = local -z)
   const STATION_TYPES = {
     apv: { name: 'APV gate', w: 1.0, d: 1.8, tPax: 7, tPax2: 0, cv: 0.3, failRate: 0.04, tFail: 25, tAfter: 0, positions: 1 },
-    security: { name: 'Security lane', w: 3.2, d: 9, tPax: 22, tPax2: 0, cv: 0.5, failRate: 0.12, tFail: 90, tAfter: 40, positions: 1 },
+    security: { name: 'Security lane', w: 3.2, d: 9, tPax: 22, tPax2: 0, cv: 0.5, failRate: 0.1, tFail: 60, tAfter: 40, positions: 1 },
     egate: { name: 'E-gate (ABC)', w: 1.0, d: 2.6, tPax: 16, tPax2: 0, cv: 0.3, failRate: 0.08, tFail: 0, tAfter: 0, positions: 1 },
     'passport-eu': { name: 'Passport booth, EU only', w: 2.4, d: 2.4, tPax: 30, tPax2: 0, cv: 0.4, failRate: 0.01, tFail: 120, tAfter: 0, positions: 1 },
     passport: { name: 'Passport booth, all', w: 2.4, d: 2.4, tPax: 35, tPax2: 75, cv: 0.5, failRate: 0.02, tFail: 120, tAfter: 0, positions: 1 },
@@ -70,6 +70,10 @@
     anxious: { name: 'Nervous flyer', shop: 0.3, food: 0.5, toilet: 1.5, spend: 0.7, dwell: 0.7 },
     family: { name: 'Family with children', shop: 0.8, food: 1.5, toilet: 1.9, spend: 1.3, dwell: 1.1 }
   };
+  // checks everyone passes on their own (a family still keeps together before and after)
+  const INDIV = { apv: 1, security: 1, egate: 1, passport: 1, 'passport-eu': 1, board: 1, oneway: 1 };
+  // how much someone standing minds a spot: best 0.6–2 m from a wall, column or barrier (the "edge effect"), worst in the open
+  function edgeScore(d) { return d < 0.5 ? 3 : d <= 2 ? 0 : Math.min(6, (d - 2) * 0.8); }
   const ARR_ONLY = { arrdoor: 1, oneway: 1, carousel: 1, customs: 1 }; // station kinds that only ever serve arriving passengers
   const flowOf = o => ARR_ONLY[o.kind] ? 'arr' : (o.flow === 'arr' ? 'arr' : 'dep');
   const NO_QUEUE = { arrdoor: 1, carousel: 1 }; // stations no queue feeds
@@ -283,8 +287,8 @@
   function formation(p, perRow) {
     const items = []; let cur = 0;
     if (p.trolley) {
-      items.push({ ds: 0.55, lat: 0, t: 2 });
-      for (let b = 0; b < Math.min(p.bags, 4); b++) items.push({ ds: 0.35 + (b % 2) * 0.4, lat: (b < 2 ? 0 : 0.02), t: 4, h: 0.45 + Math.floor(b / 2) * 0.3 });
+      items.push({ ds: 0.55, lat: 0, t: 2, o: 0 });
+      for (let b = 0; b < Math.min(p.bags, 4); b++) items.push({ ds: 0.35 + (b % 2) * 0.4, lat: (b < 2 ? 0 : 0.02), t: 4, h: 0.45 + Math.floor(b / 2) * 0.3, o: 0 });
       cur = 1.1;
     }
     const rows = Math.ceil(p.size / perRow);
@@ -296,8 +300,8 @@
       for (let c = 0; c < inRow; c++, m++) {
         const lat = inRow === 2 ? (c - 0.5) * 0.56 : 0;
         items.push({ ds: dsRow, lat, t: 0, m });
-        if (p.mem[m].bp) items.push({ ds: dsRow + 0.2, lat, t: 3 });
-        if (p.mem[m].cabin && !p.mem[m].bags) items.push({ ds: dsRow + 0.32, lat: lat + (inRow === 2 ? (c ? 0.12 : -0.12) : 0.2), t: 5 });
+        if (p.mem[m].bp) items.push({ ds: dsRow + 0.2, lat, t: 3, o: m });
+        if (p.mem[m].cabin && !p.mem[m].bags) items.push({ ds: dsRow + 0.32, lat: lat + (inRow === 2 ? (c ? 0.12 : -0.12) : 0.2), t: 5, o: m });
         if (!p.trolley && p.mem[m].bags > 0) hasCase = true;
       }
       cur = dsRow + 0.25;
@@ -305,7 +309,7 @@
         let mm = m - inRow;
         for (let c = 0; c < inRow; c++, mm++) {
           const nb = p.trolley ? 0 : p.mem[mm].bags;
-          for (let b = 0; b < nb; b++) items.push({ ds: cur + 0.2, lat: (inRow === 2 ? (c - 0.5) * 0.56 : 0) + (nb === 2 ? (b - 0.5) * 0.3 : 0), t: 1 });
+          for (let b = 0; b < nb; b++) items.push({ ds: cur + 0.2, lat: (inRow === 2 ? (c - 0.5) * 0.56 : 0) + (nb === 2 ? (b - 0.5) * 0.3 : 0), t: 1, o: mm });
         }
         cur += 0.45;
       }
@@ -560,6 +564,18 @@
   }
   Grid.prototype.idx = function (x, z) { const i = Math.floor(x / CELL), j = Math.floor(z / CELL); if (i < 0 || j < 0 || i >= this.cols || j >= this.rows) return -1; return j * this.cols + i; };
   Grid.prototype.isBlocked = function (x, z) { const k = this.idx(x, z); return k < 0 || this.blocked[k] === 1; };
+  // distance from each free cell to the nearest wall, obstacle, unit or queue belt (in metres), for choosing where people like to stand
+  Grid.prototype.edgeDist = function (x, z) {
+    if (!this.edge) {
+      const n = this.cols * this.rows, e = new Uint8Array(n).fill(255), q = new Int32Array(n); let h = 0, t = 0;
+      for (let k = 0; k < n; k++) if (this.blocked[k]) { e[k] = 0; q[t++] = k; }
+      while (h < t) { const k = q[h++], i = k % this.cols, j = (k / this.cols) | 0, d = e[k] + 1; if (d > 60) continue;
+        if (i > 0 && e[k - 1] > d) { e[k - 1] = d; q[t++] = k - 1; } if (i < this.cols - 1 && e[k + 1] > d) { e[k + 1] = d; q[t++] = k + 1; }
+        if (j > 0 && e[k - this.cols] > d) { e[k - this.cols] = d; q[t++] = k - this.cols; } if (j < this.rows - 1 && e[k + this.cols] > d) { e[k + this.cols] = d; q[t++] = k + this.cols; } }
+      this.edge = e;
+    }
+    const k = this.idx(x, z); return k < 0 ? 0 : this.edge[k] * CELL;
+  };
   Grid.prototype.isHard = function (x, z) { const k = this.idx(x, z); return k < 0 || this.hard[k] === 1; };
   Grid.prototype.nearestFree = function (x, z) {
     let k = this.idx(Math.min(this.W - 0.01, Math.max(0.01, x)), Math.min(this.D - 0.01, Math.max(0.01, z)));
@@ -770,6 +786,7 @@
     const P = this.P = scn.params;
     this.rnd = mulberry32((P.seed | 0) || 1);
     this.batch = !!opts.batch;
+    this.bodiesOn = opts.bodies != null ? !!opts.bodies : !this.batch; // per-person bodies for drawing and comfort (off in batch runs: they don't change the results)
     const A = this.ana = analyze(scn);
     this.grid = A.grid; this.grids = A.grids;
     this.levels = scn.levels; this.lvIndex = {}; this.elev = {}; scn.levels.forEach((l, i) => { this.lvIndex[l.id] = i; this.elev[l.id] = +l.elev || 0; });
@@ -1084,7 +1101,7 @@
       let pt;
       if (this.meetZones.length) { const z = this.meetZones[Math.floor(rnd() * this.meetZones.length)]; pt = tf(z, (rnd() - 0.5) * (z.w - 1), (rnd() - 0.5) * (z.d - 1)); }
       else { const e = this.arrExitPts[Math.floor(rnd() * this.arrExitPts.length)]; pt = [e[0] + (rnd() - 0.5) * 10, e[1] - 3 - rnd() * 6]; }
-      if (!g.isBlocked(pt[0], pt[1])) return pt;
+      if (!g.isBlocked(pt[0], pt[1]) && (k > 20 || edgeScore(g.edgeDist(pt[0], pt[1])) < 1 || rnd() < 0.25)) return pt;
     }
     return this.arrExitPts[0];
   };
@@ -1230,6 +1247,7 @@
       if (g.isBlocked(x, z) || !this.clearOfQueues(x, z, e.lv, 1.2)) continue;
       let clash = false; for (const p of this.active) if (p.escort && p !== e && p.spot && Math.hypot(p.spot[0] - x, p.spot[1] - z) < 1.3) { clash = true; break; }
       if (clash) continue;
+      if (k < 30 && edgeScore(g.edgeDist(x, z)) > 1.5 && rnd() < 0.8) continue; // they'd rather stand by a wall, pillar or bench than in the open
       e.spot = [x, z]; e.goal = 'wait'; e.state = 'walk'; return;
     }
     e.goal = 'follow'; e.state = 'walk';
@@ -1405,13 +1423,26 @@
     const bq = this.queues.find(q => q.kind === 'board' && q.targets.indexOf(g) >= 0);
     p.nav = bq ? bq.field : this.fieldExit; p.navPt = bq ? bq.g.entry : [gx, gz]; p.spotLv = glv;
     let spot = null;
-    if (zn && p.size <= 2 && this.rnd() < (this.P.seatShare || 0)) {
-      // one seat each; a pair needs two seats side by side on one bench
-      const free = this.seats.filter(st => !st.by && st.lv === glv && (p.size === 1 || (st.next && !st.next.by)) && inRect(zn.o, zn.r, st.x, st.z));
+    if (zn && p.size <= 4 && this.rnd() < (this.P.seatShare || 0)) {
+      // one seat each, side by side on one bench if they can; a group that doesn't mind splits up over seats close to each other
+      const inZone = st => !st.by && st.lv === glv && inRect(zn.o, zn.r, st.x, st.z);
+      const run = st => { const r = [st]; let c = st; while (r.length < p.size && c.next && !c.next.by) { c = c.next; r.push(c); } return r.length === p.size ? r : null; };
+      const free = this.seats.filter(st => inZone(st) && run(st));
+      let got = null;
       if (free.length) {
-        free.sort((a, b) => Math.hypot(a.x - gx, a.z - gz) - Math.hypot(b.x - gx, b.z - gz)); const st = free[Math.floor(this.rnd() * Math.min(free.length, 10))];
-        st.by = p; p.seat = st; spot = [st.x, st.z];
-        if (p.size === 2) { st.next.by = p; p.seat2 = st.next; spot = [(st.x + st.next.x) / 2, (st.z + st.next.z) / 2]; }
+        // people leave a seat free between themselves and a stranger when they can (the buffer seat), so a seat next to someone scores worse
+        const taken = this.seats.filter(st => st.by && st.lv === glv && inZone(Object.assign({}, st, { by: null })));
+        const nb = r => { let k = 0; for (const t of taken) for (const e of [r[0], r[r.length - 1]]) if (Math.hypot(t.x - e.x, t.z - e.z) < 0.75) k++; return k; };
+        const sc = free.map(st => { const r = run(st); return { st, v: Math.hypot(st.x - gx, st.z - gz) + 8 * nb(r) }; }).sort((a, b) => a.v - b.v);
+        got = run(sc[Math.floor(this.rnd() * Math.min(sc.length, 6))].st);
+      }
+      else if (p.size > 1 && this.rnd() < (p.persona === 'family' ? 0.35 : 0.75)) {
+        const any = this.seats.filter(inZone).sort((a, b) => Math.hypot(a.x - gx, a.z - gz) - Math.hypot(b.x - gx, b.z - gz));
+        if (any.length >= p.size) { const first = any[Math.floor(this.rnd() * Math.min(any.length, 6))]; const near = any.filter(st => st !== first && Math.hypot(st.x - first.x, st.z - first.z) < 6).sort((a, b) => Math.hypot(a.x - first.x, a.z - first.z) - Math.hypot(b.x - first.x, b.z - first.z)); if (near.length >= p.size - 1) got = [first].concat(near.slice(0, p.size - 1)); }
+      }
+      if (got) {
+        got.forEach(st => { st.by = p; }); p.seat = got[0]; p.seats = got; if (got.length >= 2) p.seat2 = got[1];
+        spot = [got[0].x, got[0].z]; if (got.length === 2 && got[0].next === got[1]) spot = [(got[0].x + got[1].x) / 2, (got[0].z + got[1].z) / 2];
       }
     }
     if (!spot) {
@@ -1421,14 +1452,14 @@
         if (zn) { const l = [(this.rnd() - 0.5) * zn.o.w, (this.rnd() - 0.5) * zn.o.d]; const w = tf(zn.o, l[0], l[1]); x = w[0]; z = w[1]; }
         else { x = gx + (this.rnd() - 0.5) * 16; z = gz + (this.rnd() - 0.5) * 16; }
         if (gr.isBlocked(x, z) || !this.clearOfQueues(x, z, glv, 0.6)) continue;
-        const d = Math.hypot(x - gx, z - gz) * (0.6 + this.rnd());
+        const d = Math.hypot(x - gx, z - gz) * (0.6 + this.rnd()) + 3 * edgeScore(gr.edgeDist(x, z)); // near a wall, pillar or bench rather than in the open
         if (d < bestD) { bestD = d; spot = [x, z]; }
       }
       if (!spot) spot = [p.navPt[0], p.navPt[1]];
     }
     p.spot = spot; p.state = 'walk'; p.goal = 'spot'; p.q = null;
   };
-  Sim.prototype.freeSeatP = function (p) { const had = !!p.seat; if (p.seat) { p.seat.by = null; p.seat = null; } if (p.seat2) { p.seat2.by = null; p.seat2 = null; } p.seated = false; if (had) this.stepOut(p); };
+  Sim.prototype.freeSeatP = function (p) { const had = !!p.seat; if (p.seats) { for (const st of p.seats) if (st.by === p) st.by = null; p.seats = null; } if (p.seat) { p.seat.by = null; p.seat = null; } if (p.seat2) { p.seat2.by = null; p.seat2 = null; } p.seated = false; if (!p.trip) p.memPos = null; if (had) this.stepOut(p); };
   Sim.prototype.stepOut = function (p) { // stand up from a bench onto free floor
     const g = this.G(p.lv); if (!g.isBlocked(p.x, p.z)) return;
     const k = g.nearestFree(p.x, p.z); if (k >= 0) { p.x = (k % g.cols + 0.5) * CELL; p.z = (((k / g.cols) | 0) + 0.5) * CELL; }
@@ -1436,14 +1467,22 @@
   Sim.prototype.arriveSpot = function (p) {
     p.state = 'dwell'; p.vx = p.vz = 0;
     if (p.seat) { p.seated = true; p.x = p.spot[0]; p.z = p.spot[1]; const a = (p.seat.o.rot || 0) * DEG; p.hx = Math.sin(a); p.hz = Math.cos(a); }
+    if (p.seats && p.seats.length > 1) { p.memPos = {}; p.seats.forEach((st, m) => { const a = (st.o.rot || 0) * DEG; p.memPos[m] = { x: st.x, z: st.z, hx: Math.sin(a), hz: Math.cos(a), seated: true }; }); } // each on their own seat
     p.until = this.goTime(p);
     if (p.cur && p.cur.kind === 'wait' && p.cur.tArr == null) p.cur.tArr = this.t;
   };
   Sim.prototype.stepDwell = function (p) {
+    if (p.trip) { this.stepTrip(p); if (p.trip) return; } // someone went off on their own: the others wait for them
     if (this.t < p.until) {
       if (!p.lounge && p.persona && this.t - (p.needT || 0) >= 300) { // every five minutes of waiting: anything they now want to do?
         const h = (this.t - (p.needT || this.t)) / 3600; p.needT = this.t;
-        const v = this.checkNeeds(p, h, 1); if (v.length) { this.freeSeatP(p); p.visits = v; this.nextVisit(p); }
+        const v = this.checkNeeds(p, h, 1);
+        if (v.length) {
+          // in a group, often just one of them goes (to the toilets, to fetch coffee, to look round the shop) and comes back
+          const solo = { toilet: 0.8, food: 0.45, shop: 0.4 }[v[0].kind] || 0;
+          if (p.size > 1 && this.rnd() < solo) this.startTrip(p, v[0]);
+          else { this.freeSeatP(p); p.visits = v; this.nextVisit(p); }
+        }
       }
       return;
     }
@@ -1452,12 +1491,53 @@
     if (p.hold) { p.hold = false; p.stage--; } // rejected at the gate: go back into the boarding queue
     this.nextStage(p);
   };
+  // ---- one member of a waiting group goes somewhere alone and comes back
+  Sim.prototype.startTrip = function (p, v) {
+    const m = p.size > 2 && v.kind === 'food' ? 0 : Math.floor(this.rnd() * Math.min(p.size, p.persona === 'family' ? 2 : p.size)); // children don't go alone
+    const home = p.memPos && p.memPos[m] ? Object.assign({}, p.memPos[m]) : null;
+    let x = p.x, z = p.z; if (home) { x = home.x; z = home.z; } else { const it = p.formF.items.find(i => i.t === 0 && i.m === m); if (it) { x = p.x - p.hx * (it.ds - 0.5) - p.hz * it.lat; z = p.z - p.hz * (it.ds - 0.5) + p.hx * it.lat; } }
+    p.memPos = p.memPos || {};
+    p.trip = { m, v, state: 'go', home: home || { x, z, hx: p.hx, hz: p.hz }, pos: { x, z, hx: p.hx, hz: p.hz, walking: true } };
+    p.memPos[m] = p.trip.pos; // the others keep their seat for them (a bag or coat on it)
+  };
+  Sim.prototype.stepTrip = function (p) {
+    const tr = p.trip, v = tr.v, pos = tr.pos, dt = this.P.dt, sp = p.speed * 0.95, g = this.G(p.lv);
+    const step = (tx, tz) => { const dx = tx - pos.x, dz = tz - pos.z, d = Math.hypot(dx, dz); if (d < 0.05) return true; pos.hx = dx / d; pos.hz = dz / d; const st = Math.min(d, sp * dt); pos.x += dx / d * st; pos.z += dz / d * st; return d < 0.6; };
+    const hurry = this.t >= p.until - 60; // boarding call: back now
+    if (tr.state === 'go') {
+      const f = this.fld(v.field, p), k = g.idx(pos.x, pos.z), d = Math.hypot(v.door[0] - pos.x, v.door[1] - pos.z);
+      if (hurry) { tr.state = 'back'; return; }
+      if (d < 0.9) { tr.state = 'door'; return; }
+      if (f && k >= 0 && f.dist[k] < Infinity && d > 2.5 && (f.dir[2 * k] || f.dir[2 * k + 1])) { pos.hx = f.dir[2 * k]; pos.hz = f.dir[2 * k + 1]; pos.x += pos.hx * sp * dt; pos.z += pos.hz * sp * dt; if (g.isBlocked(pos.x, pos.z)) { pos.x -= pos.hx * sp * dt; pos.z -= pos.hz * sp * dt; } }
+      else step(v.door[0], v.door[1]);
+    } else if (tr.state === 'door') {
+      if (hurry) { tr.state = 'back'; return; }
+      if (v.inside + 1 > v.o.capacity) return; // waits outside until there is room
+      v.inside += 1; v.peak = Math.max(v.peak, v.inside); v.visits += 1; const per = PERSONAS[p.persona] || PERSONAS.leisure, spent = (v.o.spend || 0) * per.spend * (0.6 + 0.8 * this.rnd()); v.spend += spent;
+      const ps = this.personaStat(p); ps.visits[v.kind] = (ps.visits[v.kind] || 0) + 1; ps.spend += spent; p.need = p.need || {}; p.need[v.kind] = (p.need[v.kind] || 0);
+      const o = v.o, ip = tf(o, (this.rnd() - 0.5) * Math.max(0.5, o.w - 2), (this.rnd() - 0.5) * Math.max(0.5, o.d - 2)); pos.x = ip[0]; pos.z = ip[1]; pos.walking = false;
+      tr.state = 'in'; tr.until = this.t + 60 * (v.kind === 'toilet' ? o.dwellMin + (o.dwellMax - o.dwellMin) * this.rnd() : v.kind === 'food' ? 3 + 4 * this.rnd() : (o.dwellMin + (o.dwellMax - o.dwellMin) * this.rnd()) * per.dwell * 0.8);
+    } else if (tr.state === 'in') {
+      if (this.t < tr.until && !hurry) return;
+      v.inside -= 1; pos.x = v.door[0]; pos.z = v.door[1]; pos.walking = true; tr.state = 'back';
+    } else if (tr.state === 'back') {
+      if (!tr.path) { tr.path = g.astar(pos.x, pos.z, tr.home.x, tr.home.z, 30000) || [[tr.home.x, tr.home.z]]; tr.pi = 0; }
+      while (tr.pi < tr.path.length - 1 && Math.hypot(tr.path[tr.pi][0] - pos.x, tr.path[tr.pi][1] - pos.z) < 0.5) tr.pi++;
+      const tgt = tr.path[Math.min(tr.pi, tr.path.length - 1)];
+      if (step(tgt[0], tgt[1]) && tr.pi >= tr.path.length - 1) { // back with the others
+        if (p.memPos) { if (tr.home && tr.home.seated) p.memPos[tr.m] = tr.home; else delete p.memPos[tr.m]; }
+        p.trip = null; if (p.memPos && !Object.keys(p.memPos).length) p.memPos = null;
+      }
+    }
+  };
   Sim.prototype.removeFromQueue = function (p) {
     const q = p.q; if (!q) return;
     let i = q.list.indexOf(p); if (i >= 0) q.list.splice(i, 1);
     i = q.overflow.indexOf(p); if (i >= 0) { q.overflow.splice(i, 1); q.overflow.forEach((o, k) => { o.oslot = k; }); }
   };
   Sim.prototype.missFlight = function (p) {
+    if (p.trip) { if (p.trip.state === 'in') p.trip.v.inside -= 1; p.trip = null; }
+    if (p.jobs) { for (const j of p.jobs) if (j.s.party === j) j.s.party = null; p.jobs = null; p.memPos = null; if (p.splitQ && p.splitQ.split) p.splitQ.split = p.splitQ.split.filter(x => x !== p); }
     this.removeFromQueue(p); this.freeSeatP(p);
     if (p.state === 'inside' && p.venue) { p.venue.inside -= p.size; p.venue = null; }
     if (p.state === 'vqueue' && p.venue) { const i = p.venue.queue.indexOf(p); if (i >= 0) p.venue.queue.splice(i, 1); }
@@ -1511,13 +1591,15 @@
         case 'conn': this.stepConnWait(p); break;
         case 'ride': this.stepRide(p); break;
         case 'claim': if (t >= p.until) this.pickUpBags(p); break;
+        case 'split': this.stepSplit(p, dt); break;
         case 'await': this.stepAwait(p); break;
         case 'greet': if (t >= p.until) { p.state = 'walk'; p.goal = 'exit'; } break;
       }
       // flight closed while still on the way: missed (those already being scanned or walking through the gate still go)
-      if (missCheck && !p.escort && !p.arr && p.state !== 'gone' && !p.board && p.state !== 'service' && p.state !== 'toServer' && !((p.state === 'queue' || p.state === 'overflow') && p.cur && p.cur.kind === 'board')) { const T = this.ft[p.f]; if (T && this.gateOf[p.f] && t > T.close + 120) this.missFlight(p); }
+      if (missCheck && !p.escort && !p.arr && p.state !== 'gone' && !p.board && p.state !== 'service' && p.state !== 'toServer' && p.state !== 'split' && !((p.state === 'queue' || p.state === 'overflow') && p.cur && p.cur.kind === 'board')) { const T = this.ft[p.f]; if (T && this.gateOf[p.f] && t > T.close + 120) this.missFlight(p); }
     }
     if (this.removed) { this.active = this.active.filter(p => p.state !== 'gone'); this.removed = false; }
+    if (this.bodiesOn) this.stepBodies(dt);
     for (const s of this.servers) if (s.party) s.res.busy += dt;
     // samples
     if (t - this.lastSample >= 60) this.sample();
@@ -1557,14 +1639,41 @@
     q.overPaxSec += opax * dt; if (opax > 0) q.fullSec += dt;
   };
 
+  // a free unit for the next party (or person), by the queue's rule
+  Sim.prototype.pickServer = function (q, p) {
+    let best = null, bd = Infinity; const pol = q.dispatch, free = [];
+    for (let ti = 0; ti < q.targets.length; ti++) {
+      const r = q.targets[ti];
+      if (!r.openNow) continue;
+      if (!this.targetFits(r, q.kind, p) || r.mode === 'closed') continue;
+      for (const s of r.servers) {
+        if (s.party) continue; const d = Math.hypot(s.x - q.g.exit[0], s.z - q.g.exit[1]);
+        const score = pol === 'nearest' ? d : pol === 'order' ? ti * 100 + s.i : pol === 'random' ? 0 : (s.freeAt == null ? -1e9 : s.freeAt) + d * 0.01;
+        if (pol === 'random') free.push(s); else if (score < bd) { bd = score; best = s; }
+      }
+    }
+    if (pol === 'random' && free.length) best = free[Math.floor(this.rnd() * free.length)];
+    return best;
+  };
   Sim.prototype.dispatch = function (q) {
     let guard = 0;
+    // members of parties going through one by one get the next free units first
+    if (q.split && q.split.length) { for (const p of q.split) this.dispatchMembers(q, p); q.split = q.split.filter(p => p.pending && p.pending.length); if (q.split.length) return; }
     while (q.list.length && guard++ < 8) {
       const p = q.list[0];
       if (p.s < q.g.len - 0.6) return; // not at the head position yet
       let best = null, bd = Infinity;
       const T = q.kind === 'board' ? this.ft[p.f] : null;
       if (T && this.t < T.start) return; // boarding not started: early birds wait at the head of the line
+      // APV, security, passport, e-gates, one-way gates, boarding: everyone goes through on their own, then the group gathers again
+      if (INDIV[q.kind] && p.size > 1 && !(T && T.strict && T.model !== 'free' && this.t < this.groupCall(p) - 30)) {
+        if (!this.pickServer(q, p)) return;
+        q.list.shift(); p.state = 'split'; p.pending = []; for (let m = 0; m < p.size; m++) p.pending.push(m); p.jobs = []; p.memPos = {}; p.splitQ = q; p.regroup = null;
+        const ex = q.g.exit, h = pathAt(q.g, q.g.len); p.x = ex[0]; p.z = ex[1]; p.hx = h[2]; p.hz = h[3];
+        p.cur.tDisp = this.t; (q.split || (q.split = [])).push(p);
+        this.dispatchMembers(q, p);
+        if (p.pending.length) return; else { q.split = q.split.filter(x => x !== p); continue; }
+      }
       const pol = q.dispatch, free = [];
       for (let ti = 0; ti < q.targets.length; ti++) {
         const r = q.targets[ti];
@@ -1585,6 +1694,67 @@
       const h = pathAt(q.g, q.g.len); p.hx = h[2]; p.hz = h[3];
       p.cur.tDisp = this.t; p.cur.res = best.res.id;
     }
+  };
+
+  // ---- one person at a time through a unit (individual checks); the group waits for each other beyond it
+  Sim.prototype.dispatchMembers = function (q, p) {
+    const h = pathAt(q.g, q.g.len);
+    while (p.pending.length) {
+      const s = this.pickServer(q, p); if (!s) break;
+      const m = p.pending.shift(), k = p.jobs.length;
+      const job = { p, m, s, state: 'toServer', x: q.g.exit[0] - h[2] * 0.5 * k, z: q.g.exit[1] - h[3] * 0.5 * k, hx: h[2], hz: h[3] };
+      s.party = job; p.jobs.push(job); p.memPos[m] = job;
+      if (!p.cur.res) p.cur.res = s.res.id;
+    }
+    // those still waiting stand at the head of the line, one behind the other
+    p.pending.forEach((m, i) => { p.memPos[m] = { x: q.g.exit[0] - h[2] * (0.55 * i), z: q.g.exit[1] - h[3] * (0.55 * i), hx: h[2], hz: h[3] }; });
+  };
+  Sim.prototype.stepSplit = function (p, dt) {
+    const v = Math.min(this.P.walkSpeed, p.speed) * 0.9, rnd = this.rnd;
+    const moveTo = (j, tx, tz, sp) => { const dx = tx - j.x, dz = tz - j.z, d = Math.hypot(dx, dz); if (d > 0.02) { j.hx = dx / d; j.hz = dz / d; } if (d <= sp * dt + 0.05) { j.x = tx; j.z = tz; return true; } j.x += dx / d * sp * dt; j.z += dz / d * sp * dt; return false; };
+    let done = 0;
+    for (const j of p.jobs) {
+      const s = j.s, r = s.res, o = r.o;
+      if (j.state === 'toServer') {
+        if (moveTo(j, s.x, s.z, v)) {
+          j.state = 'service'; const a = (o.rot || 0) * DEG; j.hx = Math.sin(a); j.hz = -Math.cos(a);
+          let base = (o.kind === 'passport' && !p.eu && o.tPax2 ? o.tPax2 : o.tPax) || 0;
+          let dur = lognorm(rnd, Math.max(2, base), o.cv || 0);
+          if ((o.failRate || 0) > 0 && rnd() < o.failRate) { dur += o.kind === 'egate' ? (o.tFail || 25) : (o.tFail || 0); p.failed = p.failed || o.kind === 'security'; }
+          j.until = this.t + dur; if (p.cur.tStart == null) p.cur.tStart = this.t;
+        }
+      } else if (j.state === 'service') {
+        if (this.t >= j.until) { s.party = null; s.freeAt = this.t; r.pax += 1; if (j === p.jobs[0]) r.served++; j.state = 'through'; }
+      } else if (j.state === 'through') {
+        if (moveTo(j, s.tx, s.tz, v * 0.9)) {
+          if (o.kind === 'gate') { j.state = 'gone'; p.memPos[j.m] = { x: s.tx, z: s.tz, hx: j.hx, hz: j.hz, hidden: true }; continue; } // on board
+          if (!p.regroup) { const ax = s.tx - s.x, az = s.tz - s.z, l = Math.hypot(ax, az) || 1; p.regroup = this.edgeNear(r.lv, s.tx + ax / l * 2.2, s.tz + az / l * 2.2, 3); }
+          j.state = (o.tAfter || 0) > 0 ? 'repack' : 'regroup'; j.until = this.t + (o.tAfter || 0) * (0.5 + rnd()) * (p.bags || p.mem[j.m].bp ? 1 : 0.6) / Math.max(1, p.size * 0.6);
+        }
+      } else if (j.state === 'repack') { if (this.t >= j.until) j.state = 'regroup'; }
+      else if (j.state === 'regroup') { const k = p.jobs.indexOf(j), a = k * 2.1; if (moveTo(j, p.regroup[0] + Math.cos(a) * 0.55, p.regroup[1] + Math.sin(a) * 0.55, v * 0.8)) j.state = 'waiting'; }
+      if (j.state === 'waiting' || j.state === 'gone') done++;
+    }
+    if (p.pending.length || done < p.size) return;
+    // everyone is through: the party moves on together
+    const cur = p.cur; cur.tEnd = this.t; cur.dur = this.t - (cur.tStart || this.t); p.rec.push(cur); p.cur = null; p.jobs = null; p.memPos = null; p.splitQ = null;
+    if (cur.kind === 'board') {
+      p.state = 'gone'; p.boarded = true; p.tExit = this.t; this.removed = true; this.done.push(p);
+      const fs = this.flightStats[p.f]; if (fs) { fs.boarded += p.size; if (fs.first == null) fs.first = this.t; fs.last = this.t; }
+      return;
+    }
+    p.x = p.regroup[0]; p.z = p.regroup[1]; p.state = 'walk'; this.nextStage(p);
+  };
+  // a free standing point near (x, z), preferring to be close to a wall, column or barrier rather than in the open
+  Sim.prototype.edgeNear = function (lv, x, z, r) {
+    const g = this.G(lv); let best = null, bs = Infinity;
+    for (let k = 0; k < 16; k++) {
+      const a = k * 2.399, rr = r * Math.sqrt((k + 0.5) / 16), px = x + Math.cos(a) * rr, pz = z + Math.sin(a) * rr;
+      if (g.isBlocked(px, pz)) continue;
+      const sc = Math.hypot(px - x, pz - z) * 0.5 + edgeScore(g.edgeDist(px, pz));
+      if (sc < bs) { bs = sc; best = [px, pz]; }
+    }
+    return best || (g.isBlocked(x, z) ? (() => { const k = g.nearestFree(x, z); return k >= 0 ? [(k % g.cols + 0.5) * CELL, (((k / g.cols) | 0) + 0.5) * CELL] : [x, z]; })() : [x, z]);
   };
 
   Sim.prototype.stepToServer = function (p, dt) {
@@ -1745,7 +1915,7 @@
       const k = g.nearestFree(p.x, p.z); if (k >= 0) { const nx = (k % g.cols + 0.5) * CELL, nz = (((k / g.cols) | 0) + 0.5) * CELL; if (Math.hypot(nx - p.x, nz - p.z) < 3) { p.x = nx; p.z = nz; } }
     }
     // separation from nearby parties on the same floor
-    let sx = 0, sz = 0;
+    let sx = 0, sz = 0, kr = 0;
     const cs = this.hashCell, ci = (p.x / cs) | 0, cj = (p.z / cs) | 0, act = this.active, nx = this.hnext, off = (p.li || 0) * this.hcols * this.hrows;
     const rp = 0.45 + 0.15 * (p.size - 1) + (p.trolley ? 0.25 : 0);
     for (let j = cj - 1; j <= cj + 1; j++) for (let i = ci - 1; i <= ci + 1; i++) {
@@ -1755,12 +1925,15 @@
         const ex = p.x - q.x, ez = p.z - q.z, d = Math.hypot(ex, ez) || 0.01;
         const rq = 0.45 + 0.15 * (q.size - 1) + (q.trolley ? 0.25 : 0), R = rp + rq + 0.35;
         if (d < R) { const f = (R - d) / R; sx += ex / d * f; sz += ez / d * f; }
+        // someone coming the other way within a few metres: both drift to their right, so opposing streams form lanes
+        if (d < 4 && (q.vx * dx + q.vz * dz) < -0.3 && (ex * dx + ez * dz) < 0) { kr += (4 - d) / 4; }
       }
     }
     const sp = p.speed;
-    // someone standing right in the way: step round them instead of pushing head-on
+    if (kr > 0) { const k = Math.min(1, kr) * 0.35; sx += -dz * k; sz += dx * k; }
+    // someone standing right in the way: step round them, mostly on the right
     const sl = Math.hypot(sx, sz);
-    if (sl > 0.05 && (sx * dx + sz * dz) < -0.3 * sl) { const sg = (p.id & 1) ? 1 : -1; sx += -dz * sg * sl * 0.9; sz += dx * sg * sl * 0.9; }
+    if (sl > 0.05 && (sx * dx + sz * dz) < -0.3 * sl) { const sg = (p.id % 5) ? 1 : -1; sx += -dz * sg * sl * 0.9; sz += dx * sg * sl * 0.9; }
     if (p.sideUntil > this.t) { const a = p.sideAng, c = Math.cos(a), s2 = Math.sin(a); const rx = dx * c - dz * s2, rz = dx * s2 + dz * c; dx = rx; dz = rz; }
     let vx = dx * sp + sx * 1.6, vz = dz * sp + sz * 1.6;
     const vl = Math.hypot(vx, vz); if (vl > sp * 1.1) { vx *= sp * 1.1 / vl; vz *= sp * 1.1 / vl; }
@@ -1865,18 +2038,110 @@
       for (const it of f.items) { const a = pathAt(g, p.s - it.ds); cb(it.t, a[0] - a[3] * it.lat, a[1] + a[2] * it.lat, a[2], a[3], it); }
       return;
     }
-    const f = p.formF, hx = p.hx, hz = p.hz;
+    const f = p.formF, hx = p.hx, hz = p.hz, mp = p.memPos;
     const off = (p.state === 'service' || p.state === 'toServer') ? 0.55 : (p.state === 'walk' ? 0.3 : 0.5);
-    for (const it of f.items) { const ds = it.ds - off; cb(it.t, p.x - hx * ds - hz * it.lat, p.z - hz * ds + hx * it.lat, hx, hz, it); }
+    if (!mp) { for (const it of f.items) { const ds = it.ds - off; cb(it.t, p.x - hx * ds - hz * it.lat, p.z - hz * ds + hx * it.lat, hx, hz, it); } return; }
+    // some members are somewhere of their own (at a booth, on a separate seat, at the toilets): their person and what they carry are drawn there
+    const me = f.me || (f.me = (() => { const o = {}; for (const it of f.items) if (it.t === 0) o[it.m] = it; return o; })());
+    for (const it of f.items) {
+      const m = it.t === 0 ? it.m : it.o, q = m != null ? mp[m] : null;
+      if (q && q.hidden) continue;
+      if (q) { const b = me[m], ds = it.ds - b.ds, lat = it.lat - b.lat; cb(it.t, q.x - q.hx * ds - q.hz * lat, q.z - q.hz * ds + q.hx * lat, q.hx, q.hz, it); }
+      else { const ds = it.ds - off; cb(it.t, p.x - hx * ds - hz * it.lat, p.z - hz * ds + hx * it.lat, hx, hz, it); }
+    }
   };
 
+  // ---------- bodies: each person as an individual on top of the party model
+  // The party model decides where a group is heading and where each member should be; the body layer moves each person
+  // there while keeping a personal distance from strangers (about 0.75 m), a closer one inside their own group (0.45 m)
+  // and in queues (0.5 m), sliding along walls rather than through them. Walking groups go side by side when there is
+  // room, a three walk in a shallow V with the middle one a little behind, and fall into single file when it is crowded.
+  const PIN = { service: 1, ride: 1, claim: 1, conn: 1, vqueue: 1, toServer: 1, through: 1, greet: 1, bye: 1 };
+  const BODY_R = { stranger: 0.75, group: 0.45, queue: 0.5 };
+  Sim.prototype.stepBodies = function (dt) {
+    const H = this.bHash || (this.bHash = new Map()), list = [], LN = this.bLvN || (this.bLvN = {});
+    // 1. where each person should be
+    for (const p of this.active) {
+      if (p.state === 'gone') { continue; }
+      const bs = p.body || (p.body = []), mp = p.memPos, lv = p.lv;
+      if (p.state === 'ride') { bs.length = 0; continue; }
+      const walkF = p.state === 'walk' && !mp && !p.trolley && p.size >= 2 && p.size <= 4 && !p.escort;
+      this.partyItems(p, (t, x, z, hx, hz, it) => {
+        if (t !== 0) return; const m = it.m || 0;
+        let b = bs[m]; const q = mp && mp[m];
+        if (q && q.hidden) { bs[m] = null; return; }
+        if (!b) b = bs[m] = { x, z, hx, hz, vx: 0, vz: 0, lv, ox: 0, oz: 0 };
+        b.tx = x; b.tz = z; b.thx = hx; b.thz = hz; b.dx0 = x; b.dz0 = z;
+        b.pin = !!PIN[p.state] || p.seated || !!(q && (q.seated || q.state === 'service' || q.state === 'toServer' || q.state === 'gone')) || (p.trip && p.trip.m === m && p.trip.state === 'in');
+        b.q = p.state === 'queue' || p.state === 'overflow' || (q && !q.state && !q.seated && p.state === 'split');
+        if (b.lv !== lv) { b.lv = lv; b.x = x; b.z = z; }
+        b.ln = LN[lv] != null ? LN[lv] : (LN[lv] = Object.keys(LN).length);
+        b.p = p; b.m = m; list.push(b);
+      });
+      if (walkF) { // walking formation
+        const hx = p.hx, hz = p.hz, n = p.size, crowd = p.crowd || 0;
+        for (let m = 0; m < n; m++) {
+          const b = bs[m]; if (!b) continue; let ds, lat;
+          if (crowd >= 5) { ds = m * 0.8; lat = 0; }                           // single file
+          else if (n <= 3 || crowd >= 3) { const k = Math.min(n, 3); const c = m % k; lat = (c - (k - 1) / 2) * 0.62; ds = (k === 3 && c === 1 ? 0.22 : 0) + Math.floor(m / k) * 0.75; } // abreast, V for three
+          else { lat = ((m % 2) - 0.5) * 0.62; ds = Math.floor(m / 2) * 0.75; } // four: two pairs
+          b.tx = p.x - hx * (ds - 0.05) - hz * lat; b.tz = p.z - hz * (ds - 0.05) + hx * lat;
+        }
+      }
+    }
+    // 2. hash of where they are now
+    H.clear();
+    for (const b of list) { const k = (b.ln * 4096 + Math.floor(b.x) + 64) * 4096 + Math.floor(b.z) + 64; const a = H.get(k); if (a) a.push(b); else H.set(k, [b]); }
+    // 3. move: towards the target, away from people too close, along walls
+    const tau = 0.45, maxN = 7;
+    for (const b of list) {
+      const p = b.p;
+      const ex = b.tx - b.x, ez = b.tz - b.z, ed = Math.hypot(ex, ez);
+      if (b.pin || ed > 2.0) { b.x = b.tx; b.z = b.tz; b.hx = b.thx; b.hz = b.thz; b.vx = b.vz = 0; }
+      else {
+        let vx = ex / tau, vz = ez / tau, crowd = 0;
+        const ci = Math.floor(b.x), cj = Math.floor(b.z);
+        for (let i = ci - 1; i <= ci + 1; i++) for (let j = cj - 1; j <= cj + 1; j++) {
+          const a = H.get((b.ln * 4096 + i + 64) * 4096 + j + 64); if (!a) continue;
+          for (const o of a) {
+            if (o === b) continue;
+            const dx = b.x - o.x, dz = b.z - o.z, d = Math.hypot(dx, dz);
+            const op = o.p, same = op === p || p.host === op || op.host === p || (p.meet && p.meet === op.meet);
+            if (!same && d < 2.5) crowd++;
+            const R = same ? BODY_R.group : (b.q && o.q) ? BODY_R.queue : BODY_R.stranger;
+            if (d < R && d > 1e-4) { const f = 1.6 * (R - d) / R * (o.pin ? 1.4 : 1); vx += dx / d * f; vz += dz / d * f; }
+            else if (d <= 1e-4) { vx += (p.id % 2 ? 0.3 : -0.3); }
+          }
+        }
+        if (b.m === 0) p.crowd = Math.min(maxN, crowd);
+        const vmax = (p.speed || 1.3) * 1.5 + 0.3, vl = Math.hypot(vx, vz); if (vl > vmax) { vx *= vmax / vl; vz *= vmax / vl; }
+        let nx = b.x + vx * dt, nz = b.z + vz * dt; const g = this.G(b.lv);
+        if (!b.q && !g.isBlocked(b.tx, b.tz) && g.isBlocked(nx, nz)) { if (!g.isBlocked(nx, b.z)) nz = b.z; else if (!g.isBlocked(b.x, nz)) nx = b.x; else { nx = b.x; nz = b.z; } }
+        b.vx = (nx - b.x) / dt; b.vz = (nz - b.z) / dt; b.x = nx; b.z = nz;
+        const sp = Math.hypot(b.vx, b.vz);
+        if (sp > 0.25 && !b.q) { const w = Math.min(1, sp / 0.8) * 0.6; let hx = b.thx * (1 - w) + b.vx / sp * w, hz = b.thz * (1 - w) + b.vz / sp * w; const l = Math.hypot(hx, hz) || 1; b.hx = hx / l; b.hz = hz / l; }
+        else { b.hx = b.thx; b.hz = b.thz; }
+      }
+      b.ox = b.x - b.dx0; b.oz = b.z - b.dz0;
+    }
+  };
+  // what to draw for a party: like partyItems, but each person at their body and their luggage moved with them
+  Sim.prototype.drawItems = function (p, cb) {
+    const bs = p.body;
+    if (!this.bodiesOn || !bs || !bs.length) return this.partyItems(p, cb);
+    this.partyItems(p, (t, x, z, hx, hz, it) => {
+      if (t === 0) { const b = bs[it.m || 0]; if (b) return cb(0, b.x, b.z, b.hx, b.hz, it); return cb(t, x, z, hx, hz, it); }
+      const b = it.o != null ? bs[it.o] : null;
+      if (b) cb(t, x + b.ox, z + b.oz, hx, hz, it); else cb(t, x, z, hx, hz, it);
+    });
+  };
   Sim.prototype.comfortSample = function (interval) {
     // nearest stranger distance for each person; density per 2 m cell
     const pts = [], owner = [], inq = [];
     for (const p of this.active) {
       if (p.state === 'gone') continue; p.near = 9;
       if (p.state === 'ride') continue;
-      this.partyItems(p, (t, x, z) => { if (t === 0) { pts.push(x, z); owner.push(p); inq.push(p.state === 'queue' || p.state === 'overflow'); } });
+      this.drawItems(p, (t, x, z) => { if (t === 0) { pts.push(x, z); owner.push(p); inq.push(p.state === 'queue' || p.state === 'overflow'); } });
     }
     const n = owner.length; if (!n) return;
     const cs = 1, hc = Math.ceil(this.scn.hall.w / cs) + 1, hr = Math.ceil(this.scn.hall.d / cs) + 1;

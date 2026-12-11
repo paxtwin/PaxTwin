@@ -1,5 +1,29 @@
 # Changelog
 
+## v4.0.0 — 2026-12-11
+Two workspaces instead of one mixed panel.
+- **Design**: the building and what is in it. Left: Add (palette of everything you can place, by category: check-in, queues, departure checks, gates and waiting, arrivals, building, shops and services, props), Outline (everything on the floor, by type; click to find it), Building (floors, hall, underlay). Right: Inspector (only the building fields: size, position, rotation, floor, links) and the spatial check.
+- Drag a tile from the palette onto the plan to place it exactly there, or click it to drop it mid-view.
+- Canvas tools: select (V), pan (H, or hold Space, or right-drag), measure (M), draw wall (W), draw queue (Q), snap on/off (G) with 0.1 / 0.5 / 1 m steps, grid and rulers, labels (L), fit (0).
+- Grid with 1 m and 5 m lines (coarser when zoomed out), rulers along the top and left with a cursor mark, scale bar, cursor position, metres or feet.
+- Live dimensions on the selected item (width and depth, or each wall segment), and the overall size of a multi-selection.
+- Several at once: Shift+click, box select, Ctrl+A for the floor; move together, align left/centre/right/top/middle/bottom, distribute evenly or with equal gaps, duplicate, delete, nudge, rotate.
+- Redo (Ctrl+Shift+Z / Ctrl+Y). Edit menu. Keyboard shortcut sheet (?).
+- **Simulate**: operations and running the day. Left: Schedule, Passengers (behaviour, targets, run settings), Operations (new: every counter, kiosk, unit, queue, shop and lift in one table with mode, open/closed, positions, hours, process times, problem rates; open or close a whole group at once). Right: Results, Optimise, Selected (the operations fields of whatever you click). The layout is locked while simulating.
+- Play controls, colouring, heat maps, follow and record only appear in Simulate. People are hidden while designing.
+- File menu tidied: scenario, underlay, queue definitions, schedule, HTML report, run data, summary for Claude.
+
+People behave as individuals inside their groups.
+- APV gates, security, passport booths, e-gates and boarding: each member goes through on their own, at the next free lane or booth, then waits for the others a couple of metres beyond, by a wall if there is one, and the group carries on together. Check-in counters, bag drop and kiosks stay one transaction per party.
+- Security problems (extra checks) are per person now; defaults 10 % with 60 s.
+- While a group waits airside, often just one of them goes off to the toilets, to fetch coffee or to look round the shop, and comes back. The others keep their seat. Children don't go alone. On the boarding call they come straight back.
+- Seats: groups of up to four look for seats side by side; if there are none, most split over free seats close together (families less often). People prefer a seat with a free seat between them and a stranger.
+- Personal space: every person has a body. Strangers keep about 0.75 m apart, members of a group about 0.45 m, people in a queue lane about 0.5 m; bodies slide along walls instead of through them.
+- Walking groups go side by side when there is room, three in a shallow V with the middle one slightly behind, and fall into single file when it is crowded.
+- Keep right: people coming the other way drift to their right, so opposing streams form lanes; stepping round someone standing in the way is mostly on the right.
+- Edges: people who stand and wait (well-wishers, welcomers, groups regrouping after a check, people without a seat) prefer spots by a wall, column, barrier or bench to the middle of the hall.
+- Fast runs (whole day, optimiser, HTML report, replay) skip the body layer, which only changes what you see, so they are as quick as before.
+
 ## v3.6.0 — 2026-12-11
 - Welcomers: friends and family come to meet arriving parties, timed by when they expect them out, wait in a "Welcomers" area, greet them and leave together. Share met, group size, how early they come and greeting time are settings (all arrivals, per airline, per flight).
 - Arrival settings now follow the same airline → flight pattern as departures: blank on the airline = the value for all arrivals, a flight's ⚙ overrides both.
