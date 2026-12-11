@@ -3,7 +3,7 @@
    Units: metres, seconds. World: x along entrance wall (0..hall.w), z depth (0 = counter wall .. hall.d = entrance wall). */
 (function (root) {
   'use strict';
-  const VERSION = '4.1';
+  const VERSION = '4.2';
   const DEG = Math.PI / 180;
 
   // ---------- small helpers ----------
@@ -813,6 +813,8 @@
     this.batch = !!opts.batch;
     // every person has a body that walks, keeps their distance and holds up their group: part of the model, in every run
     // (detail 'groups' leaves it out for quick screening; the results then differ a little)
+    // passenger types: built-in multipliers, overridden by the scenario's (e.g. from the experts' parameter sheet)
+    this.PERS = {}; for (const k in PERSONAS) this.PERS[k] = Object.assign({}, PERSONAS[k], ((scn.params || {}).personas || {})[k] || {});
     this.bodiesOn = opts.bodies != null ? !!opts.bodies : (scn.params || {}).detail !== 'groups';
     const A = this.ana = analyze(scn);
     this.grid = A.grid; this.grids = A.grids;
@@ -1215,7 +1217,7 @@
   // the longer passengers have before boarding, the likelier they go for a coffee, to the shops or to the toilets
   // (a constant chance per hour of waiting, times the persona's appetite; toilets become more pressing the longer since they arrived)
   Sim.prototype.checkNeeds = function (p, hours, max) {
-    const P = this.P, per = PERSONAS[p.persona] || PERSONAS.leisure, T = this.ft[p.f], area = T && T.schengen ? 'schengen' : 'nonschengen', rnd = this.rnd;
+    const P = this.P, per = this.PERS[p.persona] || this.PERS.leisure, T = this.ft[p.f], area = T && T.schengen ? 'schengen' : 'nonschengen', rnd = this.rnd;
     const spare = (this.goTime(p) - this.t) / 60 - 8; if (spare < 6) return [];
     p.need = p.need || {}; const out = [];
     const sinceIn = (this.t - p.tArr) / 3600;
@@ -1525,7 +1527,7 @@
     this.enterVenue(p, v);
   };
   Sim.prototype.enterVenue = function (p, v) {
-    const per = PERSONAS[p.persona] || PERSONAS.leisure, spent = (v.o.spend || 0) * p.size * per.spend * (0.6 + 0.8 * this.rnd());
+    const per = this.PERS[p.persona] || this.PERS.leisure, spent = (v.o.spend || 0) * p.size * per.spend * (0.6 + 0.8 * this.rnd());
     v.inside += p.size; v.peak = Math.max(v.peak, v.inside); v.visits += p.size; v.spend += spent;
     const ps = this.personaStat(p); ps.visits[v.kind] = (ps.visits[v.kind] || 0) + p.size; ps.spend += spent;
     const o = v.o, ip = tf(o, (this.rnd() - 0.5) * Math.max(0.5, o.w - 2), (this.rnd() - 0.5) * Math.max(0.5, o.d - 2));
@@ -1646,7 +1648,7 @@
     } else if (tr.state === 'door') {
       if (hurry) { tr.state = 'back'; return; }
       if (v.inside + 1 > v.o.capacity) return; // waits outside until there is room
-      v.inside += 1; v.peak = Math.max(v.peak, v.inside); v.visits += 1; const per = PERSONAS[p.persona] || PERSONAS.leisure, spent = (v.o.spend || 0) * per.spend * (0.6 + 0.8 * this.rnd()); v.spend += spent;
+      v.inside += 1; v.peak = Math.max(v.peak, v.inside); v.visits += 1; const per = this.PERS[p.persona] || this.PERS.leisure, spent = (v.o.spend || 0) * per.spend * (0.6 + 0.8 * this.rnd()); v.spend += spent;
       const ps = this.personaStat(p); ps.visits[v.kind] = (ps.visits[v.kind] || 0) + 1; ps.spend += spent; p.need = p.need || {}; p.need[v.kind] = (p.need[v.kind] || 0);
       const o = v.o, ip = tf(o, (this.rnd() - 0.5) * Math.max(0.5, o.w - 2), (this.rnd() - 0.5) * Math.max(0.5, o.d - 2)); pos.x = ip[0]; pos.z = ip[1]; pos.walking = false;
       tr.state = 'in'; tr.until = this.t + 60 * (v.kind === 'toilet' ? o.dwellMin + (o.dwellMax - o.dwellMin) * this.rnd() : v.kind === 'food' ? 3 + 4 * this.rnd() : (o.dwellMin + (o.dwellMax - o.dwellMin) * this.rnd()) * per.dwell * 0.8);

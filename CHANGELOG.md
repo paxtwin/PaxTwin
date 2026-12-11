@@ -1,5 +1,12 @@
 # Changelog
 
+## v4.2.0 — 2026-12-11
+- Technical drawings of a layout (File → Technical drawing): a scaled plan on A4–A1 (1:50 to 1:1000, or fitted), with a frame, coordinate ticks from a datum you choose, a title block (title, project, floor, scale, date, drawn by, drawing no.), scale bar, legend and plan arrow. Walls at true thickness, desks and units with their sizes, queue belts and numbered posts, IN/OUT arrows, and dimensions: overall size of each queue, lane width, lanes × length, belt length, posts and capacity, and the coordinates of each queue's first post.
+- Second and third sheets: bill of materials for queue barriers (belt metres and posts per queue and in total), a schedule of units with centre coordinates, size and rotation, and the coordinates of every belt post from the datum.
+- Saved as a printable page (print or save as PDF at 100 % for a true scale), SVG, CAD (DXF R12 in metres on separate layers, with the post coordinates as CSV, zipped) or CSV alone. Area: the selected items, what is in view, or the whole floor.
+- Parameters from the experts' spreadsheet: File → Import parameters from experts (.xlsx) reads every filled "Our value" cell (global settings, unit process times and breakdowns, venues, passenger-type multipliers, targets, per-airline settings), applies them, lists what changed and what was not used; one Ctrl+Z undoes the import.
+- Passenger-type multipliers can now be set per scenario.
+
 ## v4.1.0 — 2026-12-11
 Every person, in every run.
 - Each passenger is their own instance from the entrance to the aircraft or the exit: their own body, walking pace, personal space and toilet need. A group walks at the pace of its slowest member and only as fast as its members get through the crowd, so crowding now slows people down in the results, not only on screen.

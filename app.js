@@ -7,7 +7,8 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import * as GFX from './gfx.js';
 import { buildReport as buildHtmlReport, opsSection } from './report.js';
-export const APP_VERSION = '4.1.0';
+import * as DRW from './drawing.js';
+export const APP_VERSION = '4.2.0';
 
 const S = window.CheckinSim;
 const $ = id => document.getElementById(id);
@@ -2083,7 +2084,7 @@ $('mClose').onclick = () => $('modal').classList.remove('on');
 $('mCopy').onclick = async () => { try { await navigator.clipboard.writeText($('mText').value); toast('Copied'); } catch (e) { $('mText').select(); toast('Select all and copy with Ctrl+C'); } };
 function pickFile(accept, cb, as) {
   const inp = $('fileIn'); inp.value = ''; inp.accept = accept;
-  inp.onchange = () => { const f = inp.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => { try { cb(rd.result, f.name); } catch (e) { toast('Could not read ' + f.name + ': ' + e.message, 5000); } }; if (as === 'url') rd.readAsDataURL(f); else rd.readAsText(f); };
+  inp.onchange = () => { const f = inp.files[0]; if (!f) return; const rd = new FileReader(); rd.onload = () => { try { cb(rd.result, f.name); } catch (e) { toast('Could not read ' + f.name + ': ' + e.message, 5000); } }; if (as === 'url') rd.readAsDataURL(f); else if (as === 'buffer') rd.readAsArrayBuffer(f); else rd.readAsText(f); };
   inp.click();
 }
 const menu = $('fileMenu');
@@ -2100,6 +2101,8 @@ menu.querySelector('div').addEventListener('click', e => {
   if (a === 'expCsv') exportCsv();
   if (a === 'report') exportReport();
   if (a === 'impUnd') pickFile('.json,application/json', importUnderlay, 'text');
+  if (a === 'drawing') openDrawing();
+  if (a === 'impPar') pickFile('.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', (buf, name) => importParams(buf, name).catch(e => toast('Could not read ' + name + ': ' + e.message, 6000)), 'buffer');
   if (a === 'html') { if (mode !== 'sim') setMode('sim'); showTab('results'); htmlReport(baseline); }
   if (a === 'summary') copySummary();
 });
@@ -2430,6 +2433,83 @@ function fitHallToUnderlay() {
   commit('layout', { noUndo: true }); fitPlan(); toast(`Hall set to ${scn.hall.w} × ${scn.hall.d} m`);
 }
 
+
+// ---------------------------------------------------------------- technical drawing of the layout
+const drV = () => ({ area: $('drArea').value, paper: $('drPaper').value, scale: +$('drScale').value, title: $('drTitle').value, number: $('drNo').value, author: $('drBy').value, datum: [+$('drDx').value || 0, +$('drDy').value || 0], dims: $('drDims').checked, unitDims: $('drUnitDims').checked, postNumbers: $('drPostNo').checked });
+let drCache = null;
+function drBuild() {
+  const v = drV(), G = DRW.collect(scn, S, activeLv);
+  let area;
+  if (v.area === 'sel' && selList().length) area = DRW.areaOf(G, selList(), 2.5);
+  else if (v.area === 'view' && view === 'plan') { const r = canvas.getBoundingClientRect(); area = { x0: plan.cx - r.width / 2 / plan.zoom, x1: plan.cx + r.width / 2 / plan.zoom, z0: plan.cz - r.height / 2 / plan.zoom, z1: plan.cz + r.height / 2 / plan.zoom }; }
+  else area = DRW.areaOf(G, null);
+  const opts = Object.assign({}, v, { project: scn.name || 'Terminal', date: new Date().toLocaleDateString('en-GB'), generator: 'Terminal flow simulator v' + APP_VERSION });
+  const Lw = DRW.layoutSheet(area, opts);
+  drCache = { G, area, opts, Lw };
+  return drCache;
+}
+function drPreview() {
+  const { G, area, opts, Lw } = drBuild(), { svg, posts } = DRW.drawingSVG(G, area, opts, Lw);
+  $('drPrev').innerHTML = svg;
+  const nq = G.queues.filter(q => q.posts.some(p => p[0] >= area.x0 && p[0] <= area.x1 && p[1] >= area.z0 && p[1] <= area.z1)).length;
+  $('drNote').textContent = `Scale 1:${Lw.scale} on ${opts.paper}. ${nq} queue${nq === 1 ? '' : 's'} in the area. Datum: plan point (${opts.datum[0]}; ${opts.datum[1]}) m.`;
+}
+function openDrawing() {
+  if (view !== 'plan') setView('plan');
+  $('drArea').value = selList().length ? 'sel' : 'floor';
+  if (!$('drTitle').dataset.touched) $('drTitle').value = (selList().length === 1 ? (findObj(sel.type, sel.id) || {}).name || 'Queue layout' : 'Queue layout') + ' · ' + ((scn.levels.find(l => l.id === activeLv) || {}).name || '');
+  $('drawModal').classList.add('on'); drPreview();
+}
+$('drClose').onclick = () => $('drawModal').classList.remove('open', 'on');
+$('drawModal').addEventListener('change', e => { if (e.target.id === 'drTitle') e.target.dataset.touched = '1'; drPreview(); });
+$('drawModal').addEventListener('input', e => { if (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') { clearTimeout(drPreview.t); drPreview.t = setTimeout(drPreview, 300); } });
+$('drDatumArea').onclick = () => { const a = drBuild().area; $('drDx').value = a.x0.toFixed(2); $('drDy').value = a.z1.toFixed(2); drPreview(); };
+$('drDatumSel').onclick = () => { if (!sel) return toast('Select something on the plan first'); const o = findObj(sel.type, sel.id); const p = o.points ? o.points[0] : [o.x, o.z]; $('drDx').value = (+p[0]).toFixed(2); $('drDy').value = (+p[1]).toFixed(2); drPreview(); };
+const drName = ext => slug((drCache ? drCache.opts.title : 'layout') || 'layout') + '.' + ext;
+$('drHtml').onclick = () => { const c = drBuild(); saveFile(drName('html'), DRW.drawingHTML(c.G, c.area, c.opts), 'text/html'); toast('Open the file and print it at 100 % (actual size), or save it as PDF', 5000); };
+$('drSvg').onclick = () => { const c = drBuild(); saveFile(drName('svg'), DRW.drawingSVG(c.G, c.area, c.opts, c.Lw).svg, 'image/svg+xml'); };
+$('drDxf').onclick = () => { const c = drBuild(); saveFile(drName('zip'), DRW.zipFiles([{ name: drName('dxf'), data: DRW.drawingDXF(c.G, c.area, c.opts) }, { name: drName('csv').replace(/\.csv$/, '-posts.csv'), data: DRW.postsCSV(c.G, c.area, c.opts.datum) }]), 'application/zip'); };
+$('drCsv').onclick = () => { const c = drBuild(); saveFile(drName('csv'), DRW.postsCSV(c.G, c.area, c.opts.datum), 'text/csv'); };
+
+// ---------------------------------------------------------------- parameters back from the experts' spreadsheet
+const XLSX_URL = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/xlsx.mjs';
+async function importParams(buf, name) {
+  const XLSX = await import(XLSX_URL), wb = XLSX.read(new Uint8Array(buf), { type: 'array' });
+  const rows = n => wb.Sheets[n] ? XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: null }) : [];
+  const yes = v => typeof v === 'boolean' ? v : /^(y|yes|true|1|da)$/i.test(String(v).trim());
+  const P = scn.params, out = [], skip = [], fmt = v => typeof v === 'number' ? +v.toFixed(4) : v;
+  pushUndo();
+  const setUnits = (list, prop, val, label) => { if (!list.length) { skip.push(label + ' (none in the layout)'); return; } let n = 0; for (const o of list) if (o[prop] !== val) { o[prop] = val; n++; } out.push(`${label} = ${fmt(val)} (${list.length} unit${list.length > 1 ? 's' : ''}${n < list.length ? ', ' + (list.length - n) + ' already' : ''})`); };
+  for (const sh of ['Global', 'Units', 'Venues', 'Targets']) for (const r of rows(sh).slice(1)) {
+    const key = r[0], v = r[5]; if (typeof key !== 'string' || v == null || v === '') continue;
+    const k = key.split('.');
+    if (k[0] === 'groupDist') { const i = +k[1] - 1; P.groupDist = (P.groupDist || []).slice(); P.groupDist[i] = +v; out.push(`Parties of ${k[1]} = ${fmt(+v)}`); }
+    else if (k[0] === 'personaMix') { P.personaMix = Object.assign({}, P.personaMix, { [k[1]]: +v }); out.push(`${key} = ${fmt(+v)}`); }
+    else if (k[0] === 'targets') { P.targets = Object.assign({}, P.targets, { [k[1]]: +v }); out.push(`Target ${k[1]} = ${fmt(+v)} min`); }
+    else if (k[0] === 'persona') { P.personas = P.personas || {}; P.personas[k[1]] = Object.assign({}, P.personas[k[1]], { [k[2]]: +v }); out.push(`${key} = ${fmt(+v)}`); }
+    else if (k[0] === 'venue') setUnits(scn.venues.filter(o => o.kind === k[1]), k[2], +v, `${k[1]} ${k[2]}`);
+    else if (k[0] === 'unit') {
+      const prop = k[k.length - 1], kind = k.slice(1, -1).join('.');
+      const list = kind === 'counter.manual' ? scn.counters.filter(o => o.mode === 'manual') : kind === 'counter.sbd' ? scn.counters.filter(o => o.mode === 'sbd') : kind === 'kiosk' ? scn.kiosks : scn.stations.filter(o => o.kind === kind);
+      setUnits(list, prop, +v, `${kind} ${prop}`);
+    }
+    else if (key in P) { P[key] = typeof P[key] === 'boolean' ? yes(v) : typeof P[key] === 'number' ? +v : v; out.push(`${key} = ${fmt(P[key])}`); }
+    else skip.push(key);
+  }
+  const AL = rows('Airlines');
+  if (AL.length > 2) {
+    const codes = AL[1].slice(4, 10);
+    codes.forEach((code, j) => {
+      if (code == null || code === '') return; const a = scn.airlines.find(x => String(x.code).toUpperCase() === String(code).trim().toUpperCase()); if (!a) { skip.push('airline ' + code + ' (not in the schedule)'); return; }
+      for (const r of AL.slice(2)) { const key = r[0], v = r[4 + j]; if (typeof key !== 'string' || v == null || v === '') continue; a[key] = key === 'sbd' || key === 'strict' ? yes(v) : typeof v === 'number' ? v : String(v).trim().toLowerCase(); out.push(`Airline ${a.code}: ${key} = ${fmt(a[key])}`); }
+    });
+  }
+  if (!out.length) { undoStack.pop(); toast('No values filled in in ' + name + ' (the yellow "Our value" cells are empty)', 6000); return; }
+  commit('data', { noUndo: true }); renderPax(); renderSimPanels();
+  $('mTitle').textContent = `Imported ${out.length} value${out.length > 1 ? 's' : ''} from ${name}`; $('mNote').textContent = 'Ctrl+Z undoes the whole import.' + (skip.length ? ' Not used: ' + skip.join(', ') + '.' : '');
+  $('mText').value = out.join('\n'); $('mSave').hidden = true; $('modal').classList.add('on');
+}
+
 // ---------------------------------------------------------------- workspaces: Design and Simulate
 let heatSaved = 'off';
 function setMode(m) {
@@ -2718,4 +2798,4 @@ applyQuality(); buildStatic(); computeFlightColors();
 renderLayout(); renderFlights(false); renderPax(); legend(); syncLvSel();
 { let m0 = 'design'; try { m0 = localStorage.getItem('checkin-sim-mode') || 'design'; } catch (e) { } mode = ''; setMode(m0 === 'sim' ? 'sim' : 'design'); setToolUI('select'); }
 requestAnimationFrame(frame);
-window.__app = { get frames() { return frames; }, htmlReport, keepBaseline, get lastReport() { return lastReportHtml; }, get recorded() { return recorded; }, toggleRecord, liveHeatCells() { if (!LIVE.mesh) return -1; let n = 0; const d = LIVE.tex.image.data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; }, get geo() { return ana.geo; }, get composer() { return composer; }, get follow() { return follow; }, startFollow, followRandom, stopFollow, findParty, setQuality, drawQueue(points) { startDraw('queue'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, get flightCol() { return flightCol; }, get ana() { return ana; }, select(type, id) { setSel({ type, id }); }, drawWall(points, kind) { pushUndo(); const w = { id: newId('W', scn.walls), kind: kind || 'wall', level: activeLv, points, thickness: 0.2 }; scn.walls.push(w); commit('layout', { noUndo: true }); return w.id; }, version: APP_VERSION, setLv(l) { activeLv = l; syncLvSel(); renderLayout(); }, get sim() { return sim; }, get scn() { return scn; }, updatePlanCam, sizeLabels, setSel, setView, togglePlay, fitPlan, plan, orbit, walk, runDayFast, renderResults, showTab, setMode, get mode() { return mode; }, addObject, get multi() { return multi; }, get selList() { return selList(); }, setTool, get tool() { return tool; }, alignSel, selectAllOnFloor, undo, redo, get measure() { return measure; }, renderOps, get units() { return units; } };
+window.__app = { get frames() { return frames; }, htmlReport, keepBaseline, get lastReport() { return lastReportHtml; }, get recorded() { return recorded; }, toggleRecord, liveHeatCells() { if (!LIVE.mesh) return -1; let n = 0; const d = LIVE.tex.image.data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; }, get geo() { return ana.geo; }, get composer() { return composer; }, get follow() { return follow; }, startFollow, followRandom, stopFollow, findParty, setQuality, drawQueue(points) { startDraw('queue'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, get flightCol() { return flightCol; }, get ana() { return ana; }, select(type, id) { setSel({ type, id }); }, drawWall(points, kind) { pushUndo(); const w = { id: newId('W', scn.walls), kind: kind || 'wall', level: activeLv, points, thickness: 0.2 }; scn.walls.push(w); commit('layout', { noUndo: true }); return w.id; }, version: APP_VERSION, setLv(l) { activeLv = l; syncLvSel(); renderLayout(); }, get sim() { return sim; }, get scn() { return scn; }, updatePlanCam, sizeLabels, setSel, setView, togglePlay, fitPlan, plan, orbit, walk, runDayFast, renderResults, showTab, setMode, openDrawing, importParams, DRW, get mode() { return mode; }, addObject, get multi() { return multi; }, get selList() { return selList(); }, setTool, get tool() { return tool; }, alignSel, selectAllOnFloor, undo, redo, get measure() { return measure; }, renderOps, get units() { return units; } };

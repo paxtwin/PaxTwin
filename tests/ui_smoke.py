@@ -36,6 +36,7 @@ async def main():
             if 'three.module.js' in u: await r.fulfill(path=THREE, content_type='application/javascript')
             elif '/three@' in u and '/examples/jsm/' in u:
                 rel = u.split('/examples/jsm/')[1]; await r.fulfill(path=os.path.join(os.path.dirname(os.path.dirname(THREE)), 'examples/jsm', rel), content_type='application/javascript')
+            elif 'xlsx.mjs' in u: await r.fulfill(path=os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(THREE))), 'xlsx/xlsx.mjs'), content_type='application/javascript')
             elif 'fonts.g' in u: await r.abort()
             else: await r.continue_()
         await pg.route('**/*', route)
@@ -226,6 +227,25 @@ async def main():
         await pg.mouse.move(pos[0], pos[1]); await pg.mouse.down(); await pg.mouse.move((pos[0]+pos[2])/2, (pos[1]+pos[3])/2, steps=3); await pg.mouse.move(pos[2], pos[3], steps=3); await pg.mouse.up(); await pg.wait_for_timeout(600)
         check('drag from a queue node links it to a counter', 'C8' in await E("__app.scn.queues.find(q=>q.id==='Q2').targets"), str(await E("__app.scn.queues.find(q=>q.id==='Q2').targets")))
         await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(500)
+
+        # technical drawing of the check-in queues
+        await E("__app.setMode('design'); __app.setView('plan'); __app.setLv('L0'); __app.fitPlan()"); await pg.wait_for_timeout(500)
+        await E("__app.select('queue','Q4')"); await E("__app.openDrawing()"); await pg.wait_for_timeout(600)
+        prev = await E("document.querySelectorAll('#drPrev svg circle').length")
+        await pg.select_option('#drScale', '100'); await pg.wait_for_timeout(400)
+        note = await E("document.getElementById('drNote').textContent")
+        html = await E("""(()=>{const D=__app.DRW,S=__app.S||window.CheckinSim,G=D.collect(__app.scn,S,'L0'),a=D.areaOf(G,[{type:'queue',id:'Q4'}],2),o={paper:'A3',scale:100,datum:[0,0],title:'T'};return [D.drawingHTML(G,a,o).length, D.drawingHTML(G,a,o).includes('Bill of materials'), D.drawingDXF(G,a,o).startsWith('0\\r\\nSECTION'), D.postsCSV(G,a,[0,0]).split('\\n').length]})()""")
+        check('technical drawing: scaled plan with posts, 1:100, printable page with bill of materials, DXF and post coordinates', prev >= 20 and '1:100' in note and html[1] and html[2] and html[3] > 20, f'{prev} posts drawn, {note}, {html}')
+        await pg.click('#drClose')
+
+        # parameters back from the experts' spreadsheet
+        xl = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures', 'params-filled.xlsx')
+        if os.path.exists(xl):
+            await pg.click('#bFile'); await pg.click('button[data-act=impPar]'); await pg.set_input_files('#fileIn', xl); await pg.wait_for_timeout(1500)
+            got = await E("[__app.scn.params.showMean, __app.scn.counters.find(c=>c.mode==='manual').tPax, __app.scn.params.targets.security, (__app.scn.airlines.find(a=>a.code==='C')||{}).ciDesks, (__app.scn.params.personas||{}).shopper && __app.scn.params.personas.shopper.shop]")
+            check('expert spreadsheet imports: global, unit, target, airline and passenger-type values', got == [105, 80, 12, 3, 2.0], str(got))
+            await E("document.getElementById('modal').classList.remove('on')"); await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(600)
+            check('undo removes the whole import', await E("__app.scn.params.showMean") == 120)
 
         # arrivals: carousel card, live heat map during the morning arrivals wave
         await E("__app.setMode('sim')"); await pg.wait_for_timeout(600)
