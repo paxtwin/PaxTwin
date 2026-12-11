@@ -1,5 +1,10 @@
 # Changelog
 
+## v5.1.0 — 2026-12-11
+- **Exit paths are preferred routes, not rails.** A share of passengers keeps to a drawn exit path (default 75 %), some of them cut across after a random point (default 15 % of those), and the rest take their own shortest way. Defaults under Passengers → Exit paths; each path can set its own shares in its card (blank = default). Who does what is fixed per passenger (from a hash, no random draws), so changing a path doesn't change who the passengers are.
+- Results, the HTML report and the summary for Claude show per path how many followed it, left it part-way or went their own way; the path card shows the running count.
+- Experts' spreadsheet: `exitPathFollow`, `exitPathLeave`.
+
 ## v5.0.0 — 2026-12-11
 A desktop app, a module system and the foundation for a central server. The web version keeps working as before.
 

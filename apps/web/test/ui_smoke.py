@@ -252,6 +252,8 @@ async def main():
         pid = await E("__app.drawPath([[172,4.2],[128,4.2],[118,10]])"); await pg.wait_for_timeout(300)
         pu = await E("(__app.scn.paths.find(p=>p.id===%r)||{}).units" % pid)
         check('exit path: drawn behind the desks, picks up the nearby desks, card lets you set where it leads', bool(pid) and pu and len(pu) >= 2 and await E("!!document.querySelector('#selCard select[data-p=next]')"), f'{pid} {pu}')
+        await pg.fill('#selCard input[data-p=follow]', '60'); await pg.dispatch_event('#selCard input[data-p=follow]', 'change'); await pg.wait_for_timeout(200)
+        check('exit path: share who follow it is set per path', abs((await E("__app.scn.paths.find(p=>p.id===%r).follow" % pid) or 0) - 0.6) < 1e-9)
         dd = await E("""(()=>{const D=__app.DRW,S=window.CheckinSim,G=D.collect(__app.scn,S,'L0'),a=D.areaOf(G,[{type:'queue',id:'Q1'}],12),o={paper:'A3',scale:200,datum:[0,0],title:'T'};const svg=D.drawingSVG(G,a,o,D.layoutSheet(a,o)).svg,dxf=D.drawingDXF(G,a,o);return [svg.includes('12.00')||svg.includes('12 000')||svg.includes('12000'), dxf.includes('DIMS'), dxf.includes('EXIT_PATHS')]})()""")
         check('custom dimension and exit path printed on the drawing and in the DXF layers', all(dd), str(dd))
 

@@ -3,7 +3,7 @@
    Units: metres, seconds. World: x along entrance wall (0..hall.w), z depth (0 = counter wall .. hall.d = entrance wall). */
 (function (root) {
   'use strict';
-  const VERSION = '5.0';
+  const VERSION = '5.1';
   const DEG = Math.PI / 180;
 
   // ---------- small helpers ----------
@@ -491,7 +491,7 @@
       ],
       flights, arrivals,
       params: {
-        seed: 7, dt: 0.25, demandScale: 1, detail: 'people', femaleShare: 0.5, toiletFemaleFactor: 1.5,
+        seed: 7, dt: 0.25, demandScale: 1, detail: 'people', femaleShare: 0.5, toiletFemaleFactor: 1.5, exitPathFollow: 0.75, exitPathLeave: 0.15,
         breakdowns: true, helpPax: 120, staffDelay: 5, staffClose: 10, sbdGiveUp: 8,
         showMean: 120, showSd: 30, ciOpen: 150, ciClose: 40,
         groupDist: [0.52, 0.28, 0.09, 0.08, 0.03],
@@ -916,7 +916,8 @@
     });
     this.qById = {}; this.queues.forEach(q => { this.qById[q.id] = q; q.alloc = q.targets.some(r => r.alloc); });
     // exit paths: the way people should take after a desk, kiosk or unit (behind the desks, round a queue, to the corridor)
-    this.exitPaths = {}; for (const w of scn.paths || []) for (const u of w.units || []) (this.exitPaths[u] || (this.exitPaths[u] = [])).push({ pts: w.points.map(p => [+p[0], +p[1]]), lv: lvOf(w), next: w.next || '' });
+    this.exitPaths = {}; for (const w of scn.paths || []) for (const u of w.units || []) (this.exitPaths[u] || (this.exitPaths[u] = [])).push({ id: w.id, pts: w.points.map(p => [+p[0], +p[1]]), lv: lvOf(w), next: w.next || '', follow: w.follow, leave: w.leave });
+    this.pathStat = {}; for (const w of scn.paths || []) this.pathStat[w.id] = { id: w.id, name: w.name || w.id, offered: 0, followed: 0, shortcut: 0, leftEarly: 0 };
     // stairs, escalators, lifts
     this.conns = scn.connectors.filter(c => c.active !== false && this.grids[c.from] && this.grids[c.to] && c.from !== c.to).map(c => ({ o: c, pts: connectorPts(c), wait: { up: [], down: [] }, next: { up: 0, down: 0 }, dep: { up: this.t0, down: this.t0 + (c.cycle || 0) / 2 }, riders: { up: 0, down: 0 }, waits: [] }));
     // flow fields (computed on first use, per floor, and separately for people who must take a lift)
@@ -1699,7 +1700,17 @@
     const w = list.find(x => x.lv === p.lv && (!x.next || x.next === next || (x.next === 'checks' && next !== 'exit'))); if (!w) return;
     let bi = 1, bd = Infinity;
     for (let k = 1; k < w.pts.length; k++) { const a = w.pts[k - 1], b = w.pts[k], dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz || 1; let t = ((p.x - a[0]) * dx + (p.z - a[1]) * dz) / l2; t = Math.max(0, Math.min(1, t)); const d = Math.hypot(a[0] + t * dx - p.x, a[1] + t * dz - p.z); if (d < bd) { bd = d; bi = k; } }
-    p.xpath = { pts: w.pts, i: bi, lv: w.lv, until: this.t + 600 };
+    // a preferred path, not a rail: some take their own shortcut, some follow it part of the way and then cut across.
+    // Decided from a hash of who they are and which path, so it draws no random numbers and changes nothing else.
+    const P = this.P, st = this.pathStat[w.id], u = k => mix32(hashStr('xp' + k + p.id + '.' + w.id)) / 4294967296;
+    const follow = w.follow != null && w.follow !== '' ? +w.follow : (P.exitPathFollow != null ? +P.exitPathFollow : 1);
+    const leave = w.leave != null && w.leave !== '' ? +w.leave : (P.exitPathLeave != null ? +P.exitPathLeave : 0);
+    if (st) st.offered += p.size;
+    if (u('f') >= follow) { if (st) st.shortcut += p.size; return; }
+    let end = w.pts.length;
+    if (u('l') < leave && w.pts.length - bi >= 2) { end = bi + 1 + Math.floor(u('e') * (w.pts.length - 1 - bi)); if (st) st.leftEarly += p.size; } // cut across after a random waypoint
+    else if (st) st.followed += p.size;
+    p.xpath = { pts: w.pts, i: bi, end, lv: w.lv, until: this.t + 600 };
     if (this.pathUse) this.pathUse[unitId] = (this.pathUse[unitId] || 0) + 1; else this.pathUse = { [unitId]: 1 };
   };
   // let in whoever waits outside the toilets and now fits on their side, in order of arrival per side
@@ -2111,7 +2122,7 @@
     if (p.xpath) { // the unit's exit path first
       const xp = p.xpath;
       if (xp.lv !== p.lv || this.t > xp.until || p.stuckN >= 4) p.xpath = null;
-      else { while (xp.i < xp.pts.length && Math.hypot(xp.pts[xp.i][0] - p.x, xp.pts[xp.i][1] - p.z) < 0.9) xp.i++; if (xp.i < xp.pts.length) { tx = xp.pts[xp.i][0]; tz = xp.pts[xp.i][1]; near = Infinity; } else p.xpath = null; }
+      else { while (xp.i < xp.pts.length && Math.hypot(xp.pts[xp.i][0] - p.x, xp.pts[xp.i][1] - p.z) < 0.9) xp.i++; if (xp.i < (xp.end || xp.pts.length)) { tx = xp.pts[xp.i][0]; tz = xp.pts[xp.i][1]; near = Infinity; } else p.xpath = null; }
     }
     if (p.rescue) { // following a planned path out of a dead end
       if (!same || this.t > p.rescueUntil || (goal !== 'queue' && goal !== 'exit')) p.rescue = null;
@@ -2489,6 +2500,7 @@
       peakByArea: { landside: Math.max(0, ...this.samples.landside), checks: Math.max(0, ...this.samples.checks), airside: Math.max(0, ...this.samples.airside), arrivals: Math.max(0, ...this.samples.arrivals) },
       venues: this.venues.map(v => ({ id: v.o.id, name: v.o.name, kind: v.kind, level: v.lv, capacity: v.o.capacity, visitors: v.visits, peakInside: v.peak, turnedAway: v.full, spend: Math.round(v.spend), queueMeanMin: +mean(v.waits).toFixed(1), queueMaxMin: +Math.max(0, ...v.waits).toFixed(1),
         ...(v.kind === 'toilet' ? { ladies: { capacity: v.o.capF, peakInside: v.peakF, queueMeanMin: +mean(v.waitsF).toFixed(1), queueMaxMin: +Math.max(0, ...v.waitsF).toFixed(1) }, gents: { capacity: v.o.capM, peakInside: v.peakM, queueMeanMin: +mean(v.waitsM).toFixed(1), queueMaxMin: +Math.max(0, ...v.waitsM).toFixed(1) } } : {}) })),
+      exitPaths: Object.values(this.pathStat || {}).map(x => Object.assign({}, x, { followedPct: x.offered ? Math.round(100 * x.followed / x.offered) : 0 })),
       connectors: this.conns.map(c => ({ id: c.o.id, name: c.o.name, kind: c.o.kind, from: c.o.from, to: c.o.to, ridersUp: c.riders.up, ridersDown: c.riders.down, meanWaitS: +mean(c.waits).toFixed(1), maxWaitS: +Math.max(0, ...c.waits).toFixed(1) })),
       goodbyes: this.byes || 0,
       zones: this.zones.map(z => ({ id: z.o.id, name: z.o.name, kind: z.o.kind, level: z.lv, seats: this.seats.filter(st => st.lv === z.lv && inRect(z.o, z.r, st.x, st.z)).length, peakPax: z.peak, peakSeated: z.peakSeated })),

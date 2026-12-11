@@ -44,7 +44,7 @@ test('toilets: with no ladies\' places women wait and nobody is let in on the wr
 
 test('exit paths: parties leaving the desks follow the drawn path, and only to where it goes', () => {
   const scn = fast(); const desks = scn.counters.filter(c => c.mode === 'manual').map(c => c.id);
-  scn.paths = [{ id: 'P1', name: 'Behind the desks', level: 'L0', points: [[172, 4.2], [128, 4.2], [118, 10], [104, 16]], units: desks, next: '' }];
+  scn.paths = [{ id: 'P1', name: 'Behind the desks', level: 'L0', points: [[172, 4.2], [128, 4.2], [118, 10], [104, 16]], units: desks, next: '' }]; scn.params.exitPathFollow = 1; scn.params.exitPathLeave = 0;
   const pts = scn.paths[0].points, segD = (x, z) => { let best = 1e9; for (let i = 0; i < pts.length - 1; i++) { const [ax, az] = pts[i], [bx, bz] = pts[i + 1], dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz))); best = Math.min(best, Math.hypot(x - ax - t * dx, z - az - t * dz)); } return best; };
   const sim = S.create(scn, {}); let seen = 0, near = 0;
   while (sim.t < S.hm('09:00')) { sim.runUntil(sim.t + 20, 1e9); for (const p of sim.active) if (p.xpath) { seen++; if (segD(p.x, p.z) < 2) near++; } }
@@ -56,6 +56,22 @@ test('exit paths: parties leaving the desks follow the drawn path, and only to w
   const sim2 = S.create(s2, {}); sim2.runUntil(S.hm('08:00'), 1e9);
   assert.equal(Object.values(sim2.pathUse || {}).reduce((a, b) => a + b, 0), 0);
   const R = sim.results(); assert.ok(R.missedFlight <= 12, `missed ${R.missedFlight}`);
+});
+
+test('exit paths are preferred, not compulsory: shares follow, leave part-way, take their own way; per-path setting wins', () => {
+  const run = (setup, until = '08:00') => { const scn = fast(); const desks = scn.counters.filter(c => c.mode === 'manual').map(c => c.id);
+    scn.paths = [{ id: 'P1', name: 'Behind', level: 'L0', points: [[172, 4.2], [128, 4.2], [118, 10], [104, 16]], units: desks, next: '' }]; setup(scn);
+    const sim = S.create(scn, {}); let on = 0; while (sim.t < S.hm(until)) { sim.runUntil(sim.t + 20, 1e9); for (const p of sim.active) if (p.xpath) on++; }
+    return { st: sim.results().exitPaths[0], on }; };
+  const a = run(s => { s.params.exitPathFollow = 0.75; s.params.exitPathLeave = 0.2; });
+  const kept = (a.st.followed + a.st.leftEarly) / a.st.offered;
+  assert.ok(a.st.offered > 300 && Math.abs(kept - 0.75) < 0.06, `followed share ${kept}`);
+  assert.ok(a.st.leftEarly > 0 && a.st.leftEarly < 0.25 * (a.st.followed + a.st.leftEarly), `left part-way ${a.st.leftEarly}`);
+  assert.equal(a.st.offered, a.st.followed + a.st.leftEarly + a.st.shortcut);
+  const none = run(s => { s.params.exitPathFollow = 0.75; s.paths[0].follow = 0; });
+  assert.equal(none.on, 0, 'a path set to 0 % is used by nobody'); assert.equal(none.st.followed + none.st.leftEarly, 0);
+  const all = run(s => { s.params.exitPathFollow = 0.2; s.paths[0].follow = 1; s.paths[0].leave = 0; });
+  assert.equal(all.st.shortcut, 0); assert.equal(all.st.leftEarly, 0); assert.ok(all.on > a.on);
 });
 
 test('dimensions and exit paths survive normalising and are dropped when broken', () => {
