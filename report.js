@@ -50,6 +50,11 @@ function findings(R) {
   const A = R.arrivals; if (A && A.carousels) for (const c of A.carousels) if (c.p95WaitForBagsMin > 15) P('warn', `${c.name}: passengers wait up to ${c.p95WaitForBagsMin} min for bags (95%)`, `${c.flights} flights, ${c.bags} bags, up to ${c.mostFlightsAtOnce} flights at once. Faster unloading or another belt.`);
   for (const v of R.venues || []) { if (v.kind === 'toilet' && v.queueMaxMin > 5) P('warn', `${v.name}: queue up to ${v.queueMaxMin} min`, `Peak ${v.peakInside} of ${v.capacity} places in use.`); if (v.turnedAway > 0 && v.kind !== 'toilet') P('info', `${v.name} turned away ${v.turnedAway} people when full`, 'Lost visits: more space or a second outlet.'); }
   for (const z of R.zones || []) if (z.seats && z.peakPax > z.seats) P('info', `${z.name}: ${z.peakPax} people waiting at the peak, ${z.seats} seats`, 'Some wait standing at peak times.');
+  const O = R.operations; if (O) {
+    if (O.deskShortfall.length) P('bad', `Not enough check-in desks for ${O.deskShortfall.length} flight${O.deskShortfall.length > 1 ? 's' : ''}`, O.deskShortfall.map(x => `${x.flight}: ${x.got} of ${x.want}`).join(', ') + '. Add desks to the pool or fewer desks per flight.');
+    const B = O.breakdowns; if (B.whileOpen) P(B.downMin > 120 ? 'warn' : 'info', `${B.whileOpen} equipment breakdowns while in use, ${B.downMin} machine-minutes down`, (B.byUnit.slice(0, 4).map(u => `${u.name} ${u.count}× ${u.downMin} min`).join(', ')) + `. ${B.passengersHelped} passengers finished by staff${B.sentToDesk ? `, ${B.sentToDesk} sent to a staffed desk` : ''}.`);
+    for (const st of O.staffing) if (st.maxOpen >= st.units && st.units > 1) P('warn', `On-demand lanes (${st.id}) all open at the peak`, `All ${st.units} lanes were needed at some point; there is no spare lane to open.`);
+  }
   if (!out.length) P('ok', 'Every check is within its target', 'No unit is overloaded and no queue spills outside its lanes.');
   const rank = { bad: 0, warn: 1, info: 2, ok: 3 }; return out.sort((a, b) => rank[a.level] - rank[b.level]);
 }
@@ -94,6 +99,61 @@ const utilColor = u => u >= 85 ? C.bad : u >= 60 ? C.warn : u < 25 ? '#8aa4c8' :
 
 // ---------------------------------------------------------------- tables
 function table(head, rows, num) { return `<div class="tw"><table><thead><tr>${head.map((h, i) => `<th${num && num[i] ? ' class="n"' : ''}>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((c, i) => `<td${num && num[i] ? ' class="n"' : ''}>${c && c.html != null ? c.html : esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`; }
+
+// ---------------------------------------------------------------- operations: desks and gates over the day, lanes opened on demand, breakdowns
+function gantt(rows, t0, t1, colorOf, title, W = 920) {
+  const rh = 17, pl = W < 600 ? 92 : 110, pt = 20, H = pt + rows.length * rh + 24, x = t => pl + (W - pl - 10) * (t - t0) / Math.max(1, t1 - t0);
+  let s = '';
+  const hs = W < 600 ? 7200 : 3600;
+  for (let h = Math.ceil(t0 / 3600) * 3600; h <= t1; h += 3600) s += `<line x1="${x(h)}" x2="${x(h)}" y1="${pt - 4}" y2="${H - 22}" stroke="${C.grid}"/>` + (h % hs === 0 || hs === 3600 ? `<text x="${x(h)}" y="${H - 8}" text-anchor="middle" font-size="11" fill="${C.mute}">${hhmm(h)}</text>` : '');
+  rows.forEach((r, i) => {
+    const y = pt + i * rh; s += `<text x="${pl - 8}" y="${y + rh / 2 + 4}" text-anchor="end" font-size="11" fill="${C.ink}">${esc(r.label)}</text>`;
+    for (const b of r.bars) {
+      const xa = x(Math.max(t0, b.t0)), xb = x(Math.min(t1, b.t1)), w = Math.max(2, xb - xa);
+      s += `<rect x="${xa.toFixed(1)}" y="${y + 2}" width="${w.toFixed(1)}" height="${rh - 4}" rx="3" fill="${b.color || colorOf(b)}"><title>${esc(r.label)}: ${esc(b.tip || b.label || '')}</title></rect>`;
+      if (w > 34 && b.label) s += `<text x="${(xa + 4).toFixed(1)}" y="${y + rh / 2 + 4}" font-size="10" font-weight="600" fill="#fff">${esc(b.label)}</text>`;
+    }
+  });
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(title || 'Timeline')}">${s}</svg>`;
+}
+function stepChart(series, t0, t1, unit, W = 920) {
+  const H = W < 600 ? 160 : 200, pl = 44, pt = 24, pb = 26; const mx = Math.max(1, ...series.flatMap(s => s.steps.map(p => p.open))) + 0.5;
+  const x = t => pl + (W - pl - 10) * (t - t0) / Math.max(1, t1 - t0), y = v => pt + (H - pt - pb) * (1 - v / mx);
+  let s = axisY(W, H, pl, pt, pb, mx, unit);
+  for (let h = Math.ceil(t0 / 3600) * 3600; h <= t1; h += W < 600 ? 7200 : 3600) s += `<text x="${x(h)}" y="${H - 6}" text-anchor="middle" font-size="11" fill="${C.mute}">${hhmm(h)}</text>`;
+  for (const se of series) { let d = '', prev = null; for (const p of se.steps) { const xx = x(p.t).toFixed(1); d += prev == null ? `M${xx},${y(p.open).toFixed(1)}` : `H${xx}V${y(p.open).toFixed(1)}`; prev = p.open; } if (prev != null) d += `H${x(t1).toFixed(1)}`; s += `<path d="${d}" fill="none" stroke="${se.color}" stroke-width="2"/>`; }
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Lanes open over the day">${s}</svg>` + (series.length > 1 ? legend(series) : '');
+}
+export function opsSection(R, scn, opts = {}) {
+  const O = R.operations; if (!O) return '';
+  const al = {}; (scn.airlines || []).forEach(a => { al[a.code] = a.color; }); const fl = {}; (scn.flights || []).forEach(f => { fl[f.id] = f; });
+  const colF = b => al[(fl[b.flight] || {}).airline] || C.dep;
+  const all = O.deskAllocation.flatMap(d => d.slots).concat(O.gateAllocation.flatMap(g => g.slots)).concat(O.breakdowns.events.map(e => ({ t0: e.t0, t1: e.t1 }))).concat(O.staffing.flatMap(s => s.steps.map(p => ({ t0: p.t, t1: p.t }))));
+  if (!all.length) return '';
+  const t0 = opts.t0 != null ? opts.t0 : Math.min(...all.map(b => b.t0)) - 900, t1 = opts.t1 != null ? opts.t1 : Math.max(...all.map(b => b.t1)) + 900;
+  const H = opts.h || 'h2';
+  let out = '';
+  const rows = O.deskAllocation.map(d => ({ label: 'Desk ' + d.name, bars: d.slots.map(b => ({ t0: b.t0, t1: b.t1, flight: b.flight, label: b.flight, tip: `${b.flight} ${b.from}–${b.to}` })) }))
+    .concat(O.gateAllocation.filter(g => g.slots.length).map(g => ({ label: g.name, bars: g.slots.map(b => ({ t0: b.t0, t1: b.t1, flight: b.flight, label: b.flight, tip: `${b.flight} boarding ${b.from}–${b.to}` })) })));
+  if (rows.length) out += `<${H}>Desks and gates by flight</${H}><p class="note">Check-in desks given to each flight (airlines set to “given to each flight”) and gates, coloured by airline. Hover a bar for times.</p><div class="card">${gantt(rows, t0, t1, colF, 'Desk and gate allocation', opts.W)}</div>`;
+  if (O.deskShortfall.length) out += `<p class="note" style="color:${C.bad}">Not enough free desks for: ${O.deskShortfall.map(x => `${esc(x.flight)} (${x.got} of ${x.want})`).join(', ')}.</p>`;
+  if (O.staffing.length) {
+    const nm = { security: 'Security', apv: 'APV', passport: 'Passport', 'passport-eu': 'Passport EU', egate: 'E-gates', oneway: 'One-way gates' };
+    const ser = O.staffing.map((st, i) => ({ name: (nm[st.kind] || st.kind) + ' (' + st.id + ')', color: C.series[i % C.series.length], steps: st.steps }));
+    out += `<${H}>Lanes opened on demand</${H}><p class="note">How many lanes a supervisor had open through the day, opening one when the expected wait passed 70% of the target and closing one after a quiet spell.</p><div class="card">${stepChart(ser, t0, t1, 'lanes open', opts.W)}</div>
+    ${table(['Queue', 'Lanes', 'Most open', 'Changes', 'Lane hours'], O.staffing.map(st => [(nm[st.kind] || st.kind) + ' · ' + st.id, st.units, st.maxOpen, st.changes, fmt(st.laneHours)]), [0, 1, 1, 1, 1])}`;
+  }
+  const B = O.breakdowns;
+  out += `<${H}>Equipment breakdowns</${H}>`;
+  if (!B.count) out += `<p class="note">No breakdowns in this run${scn.params && scn.params.breakdowns === false ? ' (switched off in Operations)' : ''}.</p>`;
+  else {
+    const units = B.byUnit; const ev = B.events;
+    const brows = units.map(u => ({ label: u.name, bars: ev.filter(e => e.unit === u.name).map(e => ({ t0: e.t0, t1: e.t1, color: e.open ? C.bad : '#c9ced6', label: e.min + "'", tip: `${e.from}–${e.to}, ${e.min} min${e.open ? '' : ' (while closed)'}` })) }));
+    out += `<p class="note">${B.count} breakdowns, ${B.whileOpen} while in use, ${B.downMin} machine-minutes out of order. ${B.passengersHelped} passengers were caught mid-transaction and finished by staff${B.sentToDesk ? `; ${B.sentToDesk} were sent from a dead bag drop bank to a staffed desk` : ''}. Red: broke while open; grey: while closed.</p><div class="card">${gantt(brows, t0, t1, () => C.bad, 'Breakdowns', opts.W)}</div>
+    ${table(['Unit', 'Kind', 'Breakdowns', 'Minutes down'], units.map(u => [u.name, u.kind, u.count, u.downMin]), [0, 0, 1, 1])}`;
+  }
+  return out;
+}
 
 export function buildReport({ scn, R, base, images, version, generated }) {
   const K = kpis(R, scn), KB = base ? kpis(base.R, base.scn) : null, F = findings(R);
@@ -152,6 +212,8 @@ ${S.queues && topQ.length ? `<div class="card"><h3>People in the busiest queues<
 <p class="note">Share of open time a unit was busy with a passenger. Over 85% leaves no slack; under 25% suggests it could close at quiet times.</p>
 <div class="card">${hBars(units.map(r => ({ label: `${unitGroup(r)} · ${r.name}`, value: r.utilization, color: utilColor(r.utilization) })), '% of open time busy', { suffix: '%' })}<div class="leg"><span><i style="background:${C.bad}"></i>85% or more</span><span><i style="background:${C.warn}"></i>60–85%</span><span><i style="background:${C.dep}"></i>25–60%</span><span><i style="background:#8aa4c8"></i>under 25%</span></div></div>
 ${table(['Unit', 'Kind', 'Positions', 'Open (h)', 'Busy', 'Parties', 'Passengers'], units.map(r => [r.name, unitGroup(r), r.positions, fmt(r.openHours), fmt(r.utilization, 0) + '%', r.parties, r.pax]), [0, 0, 1, 1, 1, 1, 1])}
+
+${opsSection(R, scn)}
 
 <h2>Queues</h2>
 ${table(['Queue', 'Feeds', 'Size', 'Fits (pax)', 'Peak (pax)', 'Peak spill-over', 'Spill-over pax·min', 'Minutes spilling'].concat(base ? ['Baseline peak'] : []), R.queues.map(q => { const o = (scn.queues || []).find(x => x.id === q.id) || {}, b = base ? base.R.queues.find(x => x.id === q.id) : null; return [q.name || q.id, KIND[q.kind] || q.kind, o.path ? `drawn, ${fmt(q.pathLength)} m` : `${q.lanes} × ${q.laneLength} m`, q.capacityPax, { html: `<b style="color:${q.maxPax >= q.capacityPax ? C.bad : 'inherit'}">${q.maxPax}</b>` }, q.maxOverflowPax, fmt(q.overflowPaxMinutes, 0), q.minutesOverflowing].concat(base ? [b ? b.maxPax : '–'] : []); }), [0, 0, 0, 1, 1, 1, 1, 1, 1])}

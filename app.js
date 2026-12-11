@@ -6,8 +6,8 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import * as GFX from './gfx.js';
-import { buildReport as buildHtmlReport } from './report.js';
-export const APP_VERSION = '4.0.0';
+import { buildReport as buildHtmlReport, opsSection } from './report.js';
+export const APP_VERSION = '4.1.0';
 
 const S = window.CheckinSim;
 const $ = id => document.getElementById(id);
@@ -616,6 +616,13 @@ const D = {
   tb: inst(LG_.flat, new THREE.MeshStandardMaterial({ roughness: 0.45, vertexColors: true }), CAP.tb, true),
   cb: inst(LG_.cabin, new THREE.MeshStandardMaterial({ roughness: 0.6, vertexColors: true }), CAP.cb, true)
 };
+// out-of-order markers above broken machines
+const BRK = inst(new THREE.ConeGeometry(0.38, 0.75, 4).rotateX(Math.PI), new THREE.MeshStandardMaterial({ color: 0xe53935, emissive: 0xb71c1c, emissiveIntensity: 0.9, roughness: 0.5 }), 96, false);
+const brkM = new THREE.Matrix4(), brkQ = new THREE.Quaternion(), brkS = new THREE.Vector3(1, 1, 1), brkP = new THREE.Vector3();
+function updateBroken() {
+  let n = 0; if (sim && mode === 'sim') for (const sv of sim.servers) if (sv.down && n < 96 && lvVisible(sv.res.lv)) { brkP.set(sv.x, elevOf(sv.res.lv) + 2.5 + 0.12 * Math.sin(performance.now() / 250), sv.z); brkQ.setFromAxisAngle(new THREE.Vector3(0, 1, 0), performance.now() / 900); brkM.compose(brkP, brkQ, brkS); BRK.setMatrixAt(n++, brkM); }
+  BRK.count = n; BRK.instanceMatrix.needsUpdate = true;
+}
 // people: one instanced mesh per body part, posed every frame
 const HG = GFX.humanGeometries(), NP = 9000;
 const HUM = {};
@@ -668,6 +675,7 @@ function partyColor(p) {
 }
 function updateDynamic() {
   if (!sim) return;
+  updateBroken();
   if (mode === 'design') { for (const k in D) D[k].count = 0; for (const k in HUM) HUM[k].mesh.count = 0; return; }
   const cnt = { s: 0, t: 0, b: 0, tb: 0, cb: 0 };
   for (const k in HUM) HUM[k].n = 0;
@@ -1188,7 +1196,7 @@ function resetSim(toTime) {
   buildHeatPlane(); updateDynamic(); hud(); renderResults(true);
   if (toTime && toTime > sim.t0 + 30) { // replay to where we were, in slices so the page stays responsive
     const wasPlaying = playing; playing = false; updatePlayBtn(); const me = sim;
-    const tick = () => { if (job !== replayJob || sim !== me) return; sim.bodiesOn = false; sim.runUntil(Math.min(toTime, sim.t + 900), 25); sim.bodiesOn = true; hud(); if (sim.t < toTime) { toast('Replaying to ' + S.fmtT(toTime).slice(0, 5) + '…', 800); requestAnimationFrame(tick); } else { updateHeat(); renderResults(true); if (wasPlaying) { playing = true; updatePlayBtn(); } } };
+    const tick = () => { if (job !== replayJob || sim !== me) return; sim.runUntil(Math.min(toTime, sim.t + 900), 25); hud(); if (sim.t < toTime) { toast('Replaying to ' + S.fmtT(toTime).slice(0, 5) + '…', 800); requestAnimationFrame(tick); } else { updateHeat(); renderResults(true); if (wasPlaying) { playing = true; updatePlayBtn(); } } };
     tick();
   }
 }
@@ -1202,7 +1210,7 @@ $('scrub').addEventListener('input', e => { scrubPending = +e.target.value; });
 function doScrub() {
   if (scrubPending == null || !sim) return; const v = scrubPending; scrubPending = null;
   const t = sim.t0 + v / 1000 * (sim.t1 - sim.t0);
-  if (t < sim.t) resetSim(t); else { sim.bodiesOn = t - sim.t < 120; sim.runUntil(t, 400); sim.bodiesOn = true; }
+  if (t < sim.t) resetSim(t); else sim.runUntil(t, 400);
   updateHeat();
 }
 function syncLvSel() {
@@ -1246,6 +1254,23 @@ function flightLegend() {
   return scn.flights.filter(f => n[f.id]).map(f => [flightCol[f.id] || '#888', `${f.id} ${f.std} · ${n[f.id]}`]).concat(scn.arrivals.filter(f => n[f.id]).map(f => [flightCol[f.id] || '#888', `${f.id} arr. ${f.sta} · ${n[f.id]}`]));
 }
 let lastLegend = '';
+// the selected unit right now: open or closed, staffed positions, its flight, breakdowns
+function unitLive() {
+  const el = document.getElementById('unitLive'); if (!el || !sim || !sel) return;
+  const hh = t => S.fmtT(t).slice(0, 5);
+  if (sel.type === 'venue') { const v = sim.venues.find(x => x.o.id === sel.id); if (!v) { el.textContent = 'Closed all day'; return; } const open = sim.venueOpen(v, sim.t); el.innerHTML = `<b>${open ? 'Open' : 'Closed'}</b> · ${v.inside} inside of ${v.o.capacity} · ${v.visits} visits so far`; return; }
+  const r = sim.res[sel.id]; if (!r) { el.textContent = ''; return; }
+  const up = r.servers.filter(s => !s.off).length, down = r.servers.filter(s => s.down), busy = r.servers.filter(s => s.party).length;
+  const how = r.sched && r.sched.demand ? ' (on demand)' : r.sched && r.sched.spans ? ' (own hours)' : r.alloc ? ' (desk for flights)' : '';
+  let t = `<b>${r.openNow ? 'Open' : 'Closed'}</b>${how}`;
+  if (r.openNow) t += ` · ${up} of ${r.servers.length} position${r.servers.length > 1 ? 's' : ''} working · ${busy} busy`;
+  if (r.curF) t += ` · now for <b>${esc(r.curF)}</b>`;
+  if (r.alloc) { const nx = r.alloc.filter(a => a[1] > sim.t).slice(0, 3); if (nx.length) t += `<br>Flights: ${nx.map(a => `${esc(a[2])} ${hh(a[0])}–${hh(a[1])}`).join(', ')}`; }
+  if (down.length) t += `<br><span style="color:#c62828;font-weight:700">Out of order</span>: ${down.map(s => `position ${s.i + 1} back about ${hh(s.upAt)}`).join(', ')}`;
+  const nb = sim.breaks.filter(b => b.id === r.id).length; if (nb) t += `<br>${nb} breakdown${nb > 1 ? 's' : ''} so far today`;
+  t += `<br>${r.pax} passengers so far`;
+  el.innerHTML = t;
+}
 function hud() {
   if (!sim) return;
   if (colorBy === 'flight') { const k = flightLegend().map(i => i[1]).join('|'); if (k !== lastLegend) { lastLegend = k; legend(); } }
@@ -1260,7 +1285,9 @@ function hud() {
   }
   let boarded = 0, missed = 0; for (const p of sim.done) { if (p.boarded) boarded += p.size; if (p.missed) missed += p.size; }
   $('hud').innerHTML = `<div><span>Landside</span><b>${land}</b></div><div><span>At checks</span><b>${chk}</b></div><div><span>Airside</span><b>${air}</b></div><div><span>In shops / lounge</span><b>${ven}</b></div><div><span>Well-wishers</span><b>${escN}</b></div><div><span>Arriving</span><b>${arrN}</b></div><div><span>At the belts</span><b>${beltN}</b></div><div><span>Welcomers</span><b>${gwN}</b></div><div><span>Spill-over</span><b style="color:${spill ? 'var(--bad)' : 'inherit'}">${spill}</b></div><div><span>Longest wait now</span><b>${Math.round(maxW / 60)} min</b></div><div><span>Boarded</span><b>${boarded}</b></div><div><span>Missed flight</span><b style="color:${missed ? 'var(--bad)' : 'inherit'}">${missed}</b></div>`;
+  { const dn = sim.servers.filter(s => s.down && s.res.openNow).length; $('hud').insertAdjacentHTML('beforeend', `<div><span>Out of order</span><b${dn ? ' style="color:#c62828"' : ''}>${dn}</b></div>`); }
   $('clock').textContent = S.fmtT(sim.t);
+  unitLive();
   if (scrubPending == null && document.activeElement !== $('scrub')) $('scrub').value = Math.round(Math.min(1, Math.max(0, (sim.t - sim.t0) / (sim.t1 - sim.t0))) * 1000);
 }
 
@@ -1520,6 +1547,7 @@ function renderSelCard() {
   el.querySelectorAll('[data-chips]').forEach(c => { const k = c.dataset.chips === 'airlines' ? 'ops' : 'geo'; c.classList.add(k); const h = c.previousElementSibling; if (h && h.tagName === 'H3') h.classList.add(k); });
   el.querySelectorAll('.card > .row').forEach(r => { if (r.querySelector('[data-act]')) r.classList.add('geo'); });
   const card = el.querySelector('.card');
+  if (mode === 'sim' && card && ['counter', 'kiosk', 'station', 'venue'].includes(sel.type)) card.insertAdjacentHTML('afterbegin', '<div id="unitLive" class="live"></div>');
   if (mode === 'sim' && card && !card.querySelector('.ops')) card.insertAdjacentHTML('beforeend', '<p class="note">Nothing to set for operations here. It is part of the building.</p>');
 }
 function convert(v, t) {
@@ -1666,6 +1694,8 @@ function renderFlights(withChart) {
       <label class="fld">Early at gate<select data-k="airlines.${i}.strict" data-t="bool"><option value="false" ${!a.strict ? 'selected' : ''}>Boarded anyway</option><option value="true" ${a.strict ? 'selected' : ''}>Sent back</option></select></label>
       ${ap('ignoreShare', 'Ignore call %', Math.round(a.ignoreShare * 100), 'pct')}${ap('loungeShare', 'Lounge access %', Math.round((a.loungeShare || 0) * 100), 'pct')}</div>
     <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:6px;align-items:end">
+      <label class="fld">Check-in desks<select data-k="airlines.${i}.ciAlloc" data-t="str"><option value="airline" ${a.ciAlloc !== 'flight' ? 'selected' : ''}>Shared by the airline</option><option value="flight" ${a.ciAlloc === 'flight' ? 'selected' : ''}>Given to each flight</option></select></label>
+      ${a.ciAlloc === 'flight' ? ap('ciDesks', 'Desks per flight', a.ciDesks || 2, 'int') : ''}
       ${ap('loadFactor', 'Load factor %', Math.round((a.loadFactor != null ? a.loadFactor : 0.8) * 100), 'pct')}
       ${[['ciOpen', 'Check-in opens (min)'], ['ciClose', 'Check-in closes (min)'], ['showMean', 'Arrive before dep. (min)'], ['showSd', 'Arrival spread (± min)']].map(([k, l]) => `<label class="fld">${l}<input type="number" data-k="airlines.${i}.${k}" data-t="numb" value="${a[k] == null ? '' : a[k]}" placeholder="${P[k]}"></label>`).join('')}</div>
     <div class="note" style="margin:8px 0 2px;font-weight:600">Its arriving flights (blank = settings for all arrivals)</div>
@@ -1716,18 +1746,21 @@ function arrPanel(f, i) {
 const FLIGHT_FIELDS = [
   ['Passengers', [['seats', 'Seats', 'intb'], ['loadFactor', 'Load factor %', 'pct'], ['to', 'Destination', 'str']]],
   ['Arrival at the terminal and check-in', [['showMean', 'Arrive before dep. (min)', 'num'], ['showSd', 'Spread (± min)', 'num'], ['ciOpen', 'Check-in opens (min)', 'num'], ['ciClose', 'Check-in closes (min)', 'num']]],
+  ['Check-in desks', [['ciAlloc', 'Desks', 'alloc'], ['ciDesks', 'Desks for this flight', 'int'], ['ciList', 'Which desks (e.g. 4-5)', 'strov']]],
   ['Bags and documents', [['sbd', 'Self bag drop', 'yn'], ['sbdShare', 'SBD %', 'pct'], ['etagShare', 'E-tag %', 'pct'], ['bagless', 'No bags %', 'pct'], ['bagsPerPax', 'Bags/pax', 'num'], ['bpShare', 'BP at counter %', 'pct'], ['euShare', 'EU passport %', 'pct'], ['loungeShare', 'Lounge %', 'pct']]],
   ['Boarding', [['boardModel', 'Model', 'model'], ['groups', 'Groups / zones', 'int'], ['priorityShare', 'Priority %', 'pct'], ['callInterval', 'Call gap (min)', 'num'], ['boardStart', 'Boarding from (min)', 'num'], ['boardClose', 'Gate closes (min)', 'num'], ['strict', 'Early at gate', 'strict'], ['ignoreShare', 'Ignore call %', 'pct']]]
 ];
 function flightPanel(f, i) {
   const base = S.flightParams(scn, Object.assign({}, f, { over: {} })), ov = f.over || {}, ac = S.acInfo(f.acType);
   const show = (v, t) => v == null || v === '' ? '' : t === 'pct' ? Math.round(v * 100) : v;
-  const sel = (k, opts) => `<select data-ov="${i}.${k}" data-t="${k === 'boardModel' ? 'str' : 'bool'}"><option value="">${esc(opts.find(o => String(o[0]) === String(base[k]))?.[1] || '')} ·airline</option>${opts.map(([v, l]) => `<option value="${v}" ${ov[k] !== undefined && ov[k] !== null && String(ov[k]) === String(v) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  const sel = (k, opts) => `<select data-ov="${i}.${k}" data-t="${k === 'boardModel' || k === 'ciAlloc' ? 'str' : 'bool'}"><option value="">${esc(opts.find(o => String(o[0]) === String(base[k]))?.[1] || '')} ·airline</option>${opts.map(([v, l]) => `<option value="${v}" ${ov[k] !== undefined && ov[k] !== null && String(ov[k]) === String(v) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   const inp = ([k, l, t]) => {
     if (k === 'seats') return `<label class="fld">${l}<input type="number" data-k="flights.${i}.seats" data-t="intb" value="${f.seats == null ? '' : f.seats}" placeholder="${ac ? ac.seats + ' (' + esc(ac.name) + ')' : 'from type'}"></label>`;
     if (k === 'to') return `<label class="fld">${l}<input data-k="flights.${i}.to" data-t="str" value="${esc(f.to || '')}" placeholder="airport"></label>`;
     if (t === 'yn') return `<label class="fld">${l}${sel(k, [['true', 'Yes'], ['false', 'No']])}</label>`;
     if (t === 'strict') return `<label class="fld">${l}${sel(k, [['false', 'Boarded anyway'], ['true', 'Sent back']])}</label>`;
+    if (t === 'alloc') return `<label class="fld">${l}${sel(k, [['airline', 'Shared by the airline'], ['flight', 'Given to each flight']])}</label>`;
+    if (t === 'strov') return `<label class="fld">${l}<input data-ov="${i}.${k}" data-t="str" value="${esc(ov[k] || '')}" placeholder="${esc(base[k] || 'chosen by the sim')}"${ov[k] ? ' style="border-color:var(--acc)"' : ''}></label>`;
     if (t === 'model') return `<label class="fld">${l}${sel(k, [['free', 'Free for all'], ['groups', 'Groups'], ['zones', 'Back to front']])}</label>`;
     return `<label class="fld">${l}<input type="number" step="any" data-ov="${i}.${k}" data-t="${t}" value="${show(ov[k], t)}" placeholder="${show(base[k], t)}"${ov[k] != null && ov[k] !== '' ? ' style="border-color:var(--acc)"' : ''}></label>`;
   };
@@ -1822,8 +1855,9 @@ function renderPax() {
   <h3>Service targets (max wait, minutes)</h3>
   <div class="grid2">${S.QUEUE_KINDS.concat('bp').map(k => f(esc(KIND_NAME[k] || k), 'targets.' + k, P.targets[k] != null ? P.targets[k] : 15, 'num')).join('')}</div>
   <h3>Simulation</h3>
-  <div class="grid2">${f('Random seed', 'seed', P.seed, 'int')}${f('Time step (s)', 'dt', P.dt, 'num', '0.05')}</div>
-  <p class="note">Same seed and settings give the same day, so layouts compare fairly. Change the seed to test a different day.</p>`;
+  <div class="grid2">${f('Random seed', 'seed', P.seed, 'int')}${f('Time step (s)', 'dt', P.dt, 'num', '0.05')}
+    <label class="fld">Detail<select data-k="params.detail" data-t="str"><option value="people" ${P.detail !== 'groups' ? 'selected' : ''}>Every person (accurate)</option><option value="groups" ${P.detail === 'groups' ? 'selected' : ''}>Groups only (about 3× faster)</option></select></label></div>
+  <p class="note">Same seed and settings give the same day, so layouts compare fairly. Change the seed to test a different day. <b>Every person</b>: each passenger has their own body, pace and personal space, and a group can only move as fast as its members get through the crowd. The live view, the whole-day run, the report and the optimiser all use the same setting, so their figures match. <b>Groups only</b> skips that for quick screening; figures then differ slightly.</p>`;
 }
 $('p-pax').addEventListener('change', ev => { const t = ev.target; if (!t.dataset.k) return; pushUndo(); setPath(scn, t.dataset.k, convert(t.value, t.dataset.t)); if (t.dataset.k === 'params.dt') scn.params.dt = Math.min(1, Math.max(0.05, scn.params.dt)); commit('data', { noUndo: true }); renderPax(); });
 
@@ -1842,7 +1876,7 @@ function renderResults(force) {
   }
   if (!sim) return;
   const R = sim.results(); const P = scn.params;
-  $('resNote').textContent = sim.finished() ? `Full day ${R.simStart}–${R.simEnd}.` : `Results so far, up to ${S.fmtT(sim.t).slice(0, 5)}. Play on, or run the whole day (about 5–10 s).`;
+  $('resNote').textContent = sim.finished() ? `Full day ${R.simStart}–${R.simEnd}.` : `Results so far, up to ${S.fmtT(sim.t).slice(0, 5)}. Play on, or run the whole day (about a minute with every person).`;
   const st = R.stages, kp = (l, v, s, cls) => `<div class="kpi ${cls || ''}"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
   const spill = R.queues.filter(q => q.kind !== 'board').reduce((s, q) => s + q.overflowPaxMinutes, 0);
   let worst = null; for (const k in st) { const o = st[k].p95 - st[k].targetMin; if (!worst || o > worst.o) worst = { k, o }; }
@@ -1855,6 +1889,8 @@ function renderResults(force) {
     ${kp('Queue spill-over', Math.round(spill) + ' pax·min', 'outside full lanes, gates excluded', spill > 30 ? 'bad' : '')}
     ${z.length ? kp('Airside seats', z.map(x => x.peakPax + '/' + x.seats).join(' · '), 'peak people waiting / seats, per area', z.some(x => x.peakPax > x.seats) ? 'bad' : '') : ''}
     ${kp('Inside personal bubble', R.comfort.queueShareBelowBubble + '%', `of queue time, bubble ${P.bubble} m`, R.comfort.queueShareBelowBubble > 10 ? 'bad' : '')}
+    ${R.operations ? kp('Breakdowns', R.operations.breakdowns.whileOpen + ' in use', `${R.operations.breakdowns.downMin} machine-min down · ${R.operations.breakdowns.passengersHelped} helped by staff${R.operations.breakdowns.sentToDesk ? ' · ' + R.operations.breakdowns.sentToDesk + ' sent to a desk' : ''}`, R.operations.breakdowns.whileOpen ? 'bad' : '') : ''}
+    ${R.operations && R.operations.staffing.length ? kp('Lanes on demand', R.operations.staffing.map(x => x.laneHours + ' h').join(' · '), R.operations.staffing.map(x => `${x.id}: up to ${x.maxOpen} of ${x.units} open`).join(' · ')) : ''}
     ${kp('Well-wishers', R.wellWishers.total, `${R.goodbyes || 0} goodbyes before security · peak ${R.wellWishers.peakInHall} at once`)}
     ${(R.venues || []).length ? kp('Shop and food spend', '€' + R.venues.reduce((a, v) => a + v.spend, 0).toLocaleString(), R.venues.filter(v => v.kind === 'toilet').map(v => `${v.name}: queue up to ${v.queueMaxMin} min`).join(' · ') || 'per day') : ''}
   </div>
@@ -1883,6 +1919,7 @@ function renderResults(force) {
   <div class="scroll"><table><thead><tr><th>Airline</th><th class="n">Pax</th><th class="n">Mean queuing</th><th class="n">95% queuing</th><th class="n">Mean kerb to aircraft</th></tr></thead><tbody>
   ${Object.keys(R.airlines).map(k => `<tr><td>${esc((sim.airline[k] || {}).name || k)}</td><td class="n">${R.airlines[k].pax}</td><td class="n">${R.airlines[k].meanQueueWait}</td><td class="n">${R.airlines[k].p95QueueWait}</td><td class="n">${R.airlines[k].meanTimeInHall}</td></tr>`).join('')}
   </tbody></table></div>
+  <div class="opsres">${opsSection(R, scn, { h: 'h3', W: 440, t0: sim.t0, t1: sim.t1 })}</div>
   <h3>How busy each unit is (% of open time)</h3>
   ${R.resources.map(r => `<div style="display:grid;grid-template-columns:86px minmax(0,1fr) 92px;gap:8px;align-items:center;font-size:12.5px;margin:4px 0"><span>${esc(r.kind === 'counter' ? 'Counter ' + r.name : r.name)}</span><div class="bar"><i style="width:${Math.min(100, r.utilization)}%;background:${r.mode === 'closed' ? 'var(--line)' : r.utilization > 85 ? 'var(--bad)' : 'var(--ink)'}"></i></div><span style="text-align:right;font-variant-numeric:tabular-nums">${r.mode === 'closed' ? 'closed' : r.utilization + '% · ' + r.openHours + ' h'}</span></div>`).join('')}`;
   $('resBody').innerHTML = html;
@@ -1927,7 +1964,7 @@ function runDayFast() {
   if (!sim) return; playing = false; updatePlayBtn();
   const pr = $('runProg'); pr.hidden = false; const bar = pr.firstElementChild;
   const tick = () => {
-    const tEnd = sim.t1 + 3 * 3600; sim.bodiesOn = false; sim.runUntil(Math.min(tEnd, sim.t + 3600), 150); sim.bodiesOn = true; // bodies only matter on screen: skip them while fast-forwarding
+    const tEnd = sim.t1 + 3 * 3600; sim.runUntil(Math.min(tEnd, sim.t + 3600), 150);
     bar.style.width = Math.min(100, (sim.t - sim.t0) / (sim.t1 - sim.t0) * 100) + '%'; hud();
     if (!sim.finished() && sim.t < tEnd) requestAnimationFrame(tick); else { pr.hidden = true; updateHeat(); renderResults(true); toast('Whole day simulated'); }
   };
@@ -2590,29 +2627,45 @@ function drawOverlay() {
 // ---- operations table (Simulate): every unit's opening, staffing and timings in one place
 function opsIn(o, type, p, t, v, cls, extra) { return `<input ${t === 'str' ? '' : 'type="number"'} class="${cls || ''}" data-o="${type}|${esc(o.id)}|${p}|${t}" value="${esc(v)}" ${extra || ''}>`; }
 function opsChk(o, type, p) { return `<input type="checkbox" data-o="${type}|${esc(o.id)}|${p}|bool" ${o[p] !== false ? 'checked' : ''}>`; }
+const HOURS_TIP = 'auto = follows the flights · demand = opened and closed by queue length · closed · or times like 04:30-09:00@3, 09:00-13:00@1 (@ = how many positions or lanes are staffed)';
+function hoursIn(o, type) { const v = o.hours == null ? 'auto' : o.hours, P = S.parseHours(v); return `<input class="h${P && P.bad ? ' bad' : ''}" data-o="${type}|${esc(o.id)}|hours|str" value="${esc(v)}" title="${esc(HOURS_TIP)}" list="hoursList">`; }
+function relIn(o, type, on) { return on ? [opsIn(o, type, 'mtbf', 'num', o.mtbf || 0, '', 'min="0" step="1" title="Mean hours of running between breakdowns (0 = never breaks)"'), opsIn(o, type, 'mttr', 'num', o.mttr || 0, '', 'min="0" step="1" title="Mean minutes to repair"')] : ['—', '—']; }
 function renderOps() {
   const el = $('p-ops'); if (!el) return;
   const row = (type, o, cells) => `<tr data-ot="${type}" data-oid="${esc(o.id)}"><td><a href="#" data-loc="1">${esc(o.name || o.id)}</a></td>${cells.map(c => `<td${c.n ? ' class="n"' : ''}>${c.h != null ? c.h : c}</td>`).join('')}</tr>`;
   const grp = (title, key, head, rows, bulk) => rows.length ? `<div class="grp"><h3>${esc(title)} <span class="note" style="font-weight:500">${rows.length}</span></h3>${bulk ? `<span class="row"><button class="btn sm" data-bulk="${key}|on">Open all</button><button class="btn sm" data-bulk="${key}|off">Close all</button></span>` : ''}</div><div class="scroll"><table><thead><tr><th>Name</th>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '';
-  const pct = v => Math.round((v || 0) * 100);
-  let html = '<p class="note" style="margin-top:0">How each unit runs today. Hours: <b>auto</b> follows the flights, or a span like 05:00-11:30. Times in seconds. Click a name to find it on the plan.</p>';
-  html += grp('Check-in counters and self bag drops', 'counter', ['Mode', 'Pos.', 'Hours', 's/pax', 's/bag', 'Fail %'], scn.counters.map(o => row('counter', o, [`<select data-o="counter|${esc(o.id)}|mode|str"><option value="manual" ${o.mode === 'manual' ? 'selected' : ''}>Agent</option><option value="sbd" ${o.mode === 'sbd' ? 'selected' : ''}>SBD</option><option value="closed" ${o.mode === 'closed' ? 'selected' : ''}>Closed</option></select>`, opsIn(o, 'counter', 'positions', 'int', o.positions, '', 'min="1" max="4"'), opsIn(o, 'counter', 'hours', 'str', o.hours, 'h'), opsIn(o, 'counter', 'tPax', 'num', o.tPax), opsIn(o, 'counter', 'tBag', 'num', o.tBag), opsIn(o, 'counter', 'failRate', 'pct', pct(o.failRate))])));
-  html += grp('Bag tag kiosks', 'kiosk', ['On', 's/pax', 's/tag', 'Fail %'], scn.kiosks.map(o => row('kiosk', o, [opsChk(o, 'kiosk', 'active'), opsIn(o, 'kiosk', 'tPax', 'num', o.tPax), opsIn(o, 'kiosk', 'tBag', 'num', o.tBag), opsIn(o, 'kiosk', 'failRate', 'pct', pct(o.failRate))])), true);
+  const pct = v => Math.round((v || 0) * 100), P = scn.params;
+  let html = `<p class="note" style="margin-top:0">How each unit runs today. <b>Hours</b>: auto follows the flights; <b>demand</b> lets a supervisor open and close lanes as the queue grows and shrinks; or times like <b>05:00-09:00@3, 09:00-13:00@1</b> (@ = staffed positions or lanes). Times in seconds. <b>MTBF</b>: hours between breakdowns (0 = never), <b>Fix</b>: minutes to repair. Click a name to find it on the plan.</p>
+  <datalist id="hoursList"><option value="auto"><option value="demand"><option value="closed"><option value="04:30-12:00"><option value="04:30-09:00@3, 09:00-13:00@1"></datalist>
+  <div class="card" style="padding:9px 10px"><b>Rules for the day</b>
+    <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:6px;align-items:end">
+      <label class="fld">Equipment breakdowns<select data-pk="breakdowns" data-t="bool"><option value="true" ${P.breakdowns !== false ? 'selected' : ''}>Happen</option><option value="false" ${P.breakdowns === false ? 'selected' : ''}>Never</option></select></label>
+      <label class="fld">Staff finish a passenger caught by a breakdown (s)<input type="number" data-pk="helpPax" data-t="num" value="${P.helpPax}"></label>
+      <label class="fld">Bag drop all down: send to a desk after (min)<input type="number" data-pk="sbdGiveUp" data-t="num" value="${P.sbdGiveUp}"></label>
+      <label class="fld">On demand: staff arrive after (min)<input type="number" data-pk="staffDelay" data-t="num" value="${P.staffDelay}"></label>
+      <label class="fld">On demand: close a lane after quiet (min)<input type="number" data-pk="staffClose" data-t="num" value="${P.staffClose}"></label>
+    </div><p class="note" style="margin-bottom:0">On demand opens another lane when the expected wait passes 70% of the target in Passengers → Service targets, and closes one when it stays under a quarter of it. Desks given to each flight are set per airline (Schedule → Airlines) or per flight (⚙).</p></div>`;
+  html += grp('Check-in desks and self bag drops', 'counter', ['Mode', 'Pos.', 'Hours', 's/pax', 's/bag', 'Fail %', 'MTBF h', 'Fix min'], scn.counters.map(o => row('counter', o, [`<select data-o="counter|${esc(o.id)}|mode|str"><option value="manual" ${o.mode === 'manual' ? 'selected' : ''}>Agent</option><option value="sbd" ${o.mode === 'sbd' ? 'selected' : ''}>SBD</option><option value="closed" ${o.mode === 'closed' ? 'selected' : ''}>Closed</option></select>`, opsIn(o, 'counter', 'positions', 'int', o.positions, '', 'min="1" max="4"'), hoursIn(o, 'counter'), opsIn(o, 'counter', 'tPax', 'num', o.tPax), opsIn(o, 'counter', 'tBag', 'num', o.tBag), opsIn(o, 'counter', 'failRate', 'pct', pct(o.failRate))].concat(relIn(o, 'counter', o.mode === 'sbd')))));
+  html += grp('Bag tag kiosks', 'kiosk', ['On', 'Hours', 's/pax', 's/tag', 'Fail %', 'MTBF h', 'Fix min'], scn.kiosks.map(o => row('kiosk', o, [opsChk(o, 'kiosk', 'active'), hoursIn(o, 'kiosk'), opsIn(o, 'kiosk', 'tPax', 'num', o.tPax), opsIn(o, 'kiosk', 'tBag', 'num', o.tBag), opsIn(o, 'kiosk', 'failRate', 'pct', pct(o.failRate))].concat(relIn(o, 'kiosk', true)))), true);
   const kinds = [...new Set(scn.stations.map(o => o.kind + (o.flow === 'arr' ? ':arr' : '')))];
   for (const k of kinds) {
     const [kind, fl] = k.split(':'), list = scn.stations.filter(o => o.kind === kind && ((o.flow === 'arr') === (fl === 'arr'))), T = S.STATION_TYPES[kind];
-    const hasT = kind !== 'arrdoor' && kind !== 'carousel', isGate = kind === 'gate';
-    html += grp(T.name + (fl === 'arr' ? ' (arrivals)' : list.length > 1 ? 's' : ''), 'station:' + k, hasT ? ['On', isGate ? 'Scanners' : 'Pos.', 'Hours', 's/pax', 'Problem %'] : ['On', kind === 'carousel' ? 'Bags/min' : 'Stand'], list.map(o => row('station', o, hasT ? [opsChk(o, 'station', 'active'), opsIn(o, 'station', 'positions', 'int', o.positions, '', 'min="1" max="4"'), opsIn(o, 'station', 'hours', 'str', o.hours || 'auto', 'h'), opsIn(o, 'station', 'tPax', 'num', o.tPax), opsIn(o, 'station', 'failRate', 'pct', pct(o.failRate))] : [opsChk(o, 'station', 'active'), kind === 'carousel' ? opsIn(o, 'station', 'feedRate', 'num', o.feedRate) : `<select data-o="station|${esc(o.id)}|mode|str"><option value="bridge" ${o.mode !== 'bus' ? 'selected' : ''}>Bridge</option><option value="bus" ${o.mode === 'bus' ? 'selected' : ''}>Bus</option></select>`])), true);
+    const hasT = kind !== 'arrdoor' && kind !== 'carousel', isGate = kind === 'gate', rel = !!S.RELIAB[kind];
+    const head = hasT ? ['On', isGate ? 'Scanners' : 'Pos.', 'Hours', 's/pax', 'Problem %'].concat(rel ? ['MTBF h', 'Fix min'] : []) : ['On', kind === 'carousel' ? 'Bags/min' : 'Stand'];
+    html += grp(T.name + (fl === 'arr' ? ' (arrivals)' : list.length > 1 ? 's' : ''), 'station:' + k, head, list.map(o => row('station', o, hasT ? [opsChk(o, 'station', 'active'), opsIn(o, 'station', 'positions', 'int', o.positions, '', 'min="1" max="4"'), isGate ? '<span class="note" title="Gates open for their flights">flights</span>' : hoursIn(o, 'station'), opsIn(o, 'station', 'tPax', 'num', o.tPax), opsIn(o, 'station', 'failRate', 'pct', pct(o.failRate))].concat(rel ? relIn(o, 'station', true) : []) : [opsChk(o, 'station', 'active'), kind === 'carousel' ? opsIn(o, 'station', 'feedRate', 'num', o.feedRate) : `<select data-o="station|${esc(o.id)}|mode|str"><option value="bridge" ${o.mode !== 'bus' ? 'selected' : ''}>Bridge</option><option value="bus" ${o.mode === 'bus' ? 'selected' : ''}>Bus</option></select>`])), true);
   }
   html += grp('Queues', 'queue', ['Next party goes to', 'Cap. override'], scn.queues.map(o => row('queue', o, [`<select data-o="queue|${esc(o.id)}|dispatch|str">${Object.entries(S.DISPATCH).map(([k, l]) => `<option value="${k}" ${(o.dispatch || 'free') === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`, opsIn(o, 'queue', 'capOverride', 'int', o.capOverride || 0)])));
-  html += grp('Shops, food, toilets, lounges', 'venue', ['Open', 'Capacity', 'Spend €'], scn.venues.map(o => row('venue', o, [opsChk(o, 'venue', 'active'), opsIn(o, 'venue', 'capacity', 'int', o.capacity), o.kind === 'shop' || o.kind === 'food' ? opsIn(o, 'venue', 'spend', 'num', o.spend) : ''])), true);
+  html += grp('Shops, food, toilets, lounges', 'venue', ['Open', 'Hours', 'Capacity', 'Spend €'], scn.venues.map(o => row('venue', o, [opsChk(o, 'venue', 'active'), hoursIn(o, 'venue'), opsIn(o, 'venue', 'capacity', 'int', o.capacity), o.kind === 'shop' || o.kind === 'food' ? opsIn(o, 'venue', 'spend', 'num', o.spend) : ''])), true);
   html += grp('Stairs, escalators, lifts', 'connector', ['In service'], scn.connectors.map(o => row('connector', o, [opsChk(o, 'connector', 'active')])), true);
   el.innerHTML = `<div class="ops">${html}</div>`; markOpsRow();
 }
 function markOpsRow() { const el = $('p-ops'); if (!el || el.hidden) return; el.querySelectorAll('tr[data-oid]').forEach(tr => tr.classList.toggle('sel', isSelected({ type: tr.dataset.ot, id: tr.dataset.oid }))); }
 $('p-ops').addEventListener('change', ev => {
-  const t = ev.target; if (!t.dataset.o) return; const [type, id, p, ty] = t.dataset.o.split('|'), o = findObj(type, id); if (!o) return;
+  const t = ev.target;
+  if (t.dataset.pk) { pushUndo(); scn.params[t.dataset.pk] = convert(t.value, t.dataset.t); commit('ops', { noUndo: true }); return; }
+  if (!t.dataset.o) return; const [type, id, p, ty] = t.dataset.o.split('|'), o = findObj(type, id); if (!o) return;
   pushUndo(); let v = ty === 'bool' ? t.checked : convert(t.value, ty); if (p === 'positions') v = Math.max(1, Math.min(4, v)); o[p] = v;
+  if (p === 'hours') { const P = S.parseHours(v); t.classList.toggle('bad', !!(P && P.bad)); if (P && P.bad) toast('Hours not understood: use auto, demand, closed or 05:00-09:00@2, 09:00-12:00'); }
   commit('ops', { noUndo: true });
 });
 $('p-ops').addEventListener('click', ev => {

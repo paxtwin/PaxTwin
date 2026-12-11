@@ -144,7 +144,13 @@ async def main():
         await pg.select_option('select[data-o^="counter|C1|mode"]', 'closed'); await pg.wait_for_timeout(400)
         await pg.click('button[data-bulk^="kiosk|off"]'); await pg.wait_for_timeout(400)
         check('operations table: close a counter, switch off all kiosks', await E("__app.scn.counters[0].mode") == 'closed' and await E("__app.scn.kiosks.every(k=>k.active===false)") and await E("__app.sim.res['K1'].mode") == 'closed' and await E("__app.sim.res['C1'].mode") == 'closed')
-        await pg.keyboard.press('Control+z'); await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(500)
+        await pg.fill('input[data-o="kiosk|K1|hours|str"]', '05:00-09:00@1'); await pg.press('input[data-o="kiosk|K1|hours|str"]', 'Tab'); await pg.wait_for_timeout(400)
+        await pg.fill('input[data-o="kiosk|K2|hours|str"]', 'sometimes'); await pg.press('input[data-o="kiosk|K2|hours|str"]', 'Tab'); await pg.wait_for_timeout(400)
+        await pg.select_option('select[data-pk=breakdowns]', 'false'); await pg.wait_for_timeout(400)
+        check('operations: own hours per unit, bad hours flagged, breakdowns switched off', await E("__app.scn.kiosks[0].hours") == '05:00-09:00@1' and await E("document.querySelector('input[data-o=\"kiosk|K2|hours|str\"]').classList.contains('bad')") and await E("__app.scn.params.breakdowns") is False)
+        for _ in range(5): await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(250)
+        await pg.wait_for_timeout(500)
+        check('undo restores operations', await E("__app.scn.params.breakdowns") is True and await E("__app.scn.counters[0].mode") != 'closed' and await E("__app.scn.kiosks[0].hours") == 'auto')
 
         # flight settings: override one flight, leave the others on airline values
         await E("__app.showTab('flights')"); await pg.wait_for_timeout(300)
@@ -234,6 +240,7 @@ async def main():
         await E("__app.showTab('results')"); await pg.wait_for_timeout(900)
         txt = await E("document.getElementById('resBody').textContent")
         ap = await E('__app.sim.results().arrivals.passengers')
+        check('results show desks and gates by flight, lanes on demand and breakdowns', all(x in txt for x in ['Desks and gates by flight', 'Lanes opened on demand', 'Equipment breakdowns']))
         check('results include arrivals, belts and door-to-exit times', 'Arriving passengers' in txt and 'Belt 1' in txt and ap > 100, f"{'Arriving passengers' in txt} {'Belt 1' in txt} {ap} {await E('__app.sim.t - __app.sim.t0')}")
 
         txt = await E("document.getElementById('resBody').textContent")

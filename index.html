@@ -54,7 +54,7 @@ body.m-sim .tools,body.m-sim .ruler-note{display:none!important}
 #bRight{display:none}
 </style>
 <claude-header class="top" id="top">
-  <span class="brand">Terminal flow simulator <span id="ver" class="ver" title="App version">v4.0.0</span></span>
+  <span class="brand">Terminal flow simulator <span id="ver" class="ver" title="App version">v4.1.0</span></span>
   <div class="seg mode" role="group" aria-label="Workspace">
     <button id="mDesign" aria-pressed="true" title="Design the terminal: walls, units, queues, shops (D)">Design</button><button id="mSim" aria-pressed="false" title="Set operations and run the day (S)">Simulate</button>
   </div>
@@ -235,8 +235,10 @@ body:not(.v-plan) .coords,body:not(.v-plan) .tools{display:none}
 body.m-design .card .ops{display:none!important}body.m-sim .card .geo{display:none!important}
 .lock{font-size:12px;background:var(--panel);border-radius:8px;padding:6px 8px;color:var(--mute);margin-bottom:8px}
 .multi .row{margin-top:6px}
+.live{font-size:12.5px;background:color-mix(in srgb,var(--yel) 22%,var(--bg));border-radius:8px;padding:7px 9px;margin-bottom:8px;line-height:1.5}
+.opsres svg{width:100%;height:auto;display:block}.opsres .card{padding:6px}.opsres .leg{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:11.5px;color:var(--mute)}.opsres .leg i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px}.opsres .tw{overflow:auto}
 body.m-sim #p-insp>h3,body.m-sim #warnList{display:none}
-.ops table{font-size:12px}.ops td{padding:3px 2px}.ops td input[type=number]{width:48px;padding:0 4px}.ops td input.h{width:78px}.ops td select{max-width:80px;padding:0 2px}.ops th{padding:4px 2px}
+.ops table{font-size:12px}.ops td{padding:3px 2px}.ops td input[type=number]{width:48px;padding:0 4px}.ops td input.h{width:150px}.ops td input.bad{border-color:#d32f2f;background:#fdecea}.ops td select{max-width:80px;padding:0 2px}.ops th{padding:4px 2px}
 .lay{left:12px;right:12px;align-items:stretch}
 .lay .box{padding:6px 8px}
 .lay .box>.row{gap:6px 10px}

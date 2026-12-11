@@ -1,5 +1,25 @@
 # Changelog
 
+## v4.1.0 — 2026-12-11
+Every person, in every run.
+- Each passenger is their own instance from the entrance to the aircraft or the exit: their own body, walking pace, personal space and toilet need. A group walks at the pace of its slowest member and only as fast as its members get through the crowd, so crowding now slows people down in the results, not only on screen.
+- The live view, "Run the whole day", the HTML report and the optimiser all use the same model and give the same figures (tested: a day run in small steps equals one run straight through). Passengers → Simulation → Detail can switch to "groups only" for quick screening.
+- Faster engine: a full sample day with every person takes about a minute (groups only: about 25 s, down from 40).
+
+Opening hours and allocation.
+- Hours for every desk, kiosk, unit and shop: auto (follows the flights), demand, closed, or times with staffed positions, e.g. 04:30-09:00@3, 09:00-13:00@1.
+- Check-in desks given to each flight: per airline (Schedule → Airlines → Check-in desks: shared by the airline / given to each flight, desks per flight) or per flight (⚙: number of desks or exactly which, e.g. 4-5). Desks are handed out from the airline's pool without double booking, sticking to the same desks where possible; shortfalls are reported. Agents call passengers for a free desk's flight out of a shared line.
+- Lanes on demand: a supervisor opens another security (or APV, passport, e-gate) lane when the expected wait passes 70% of the target, staff arrive after 5 minutes, and a lane closes after 10 quiet minutes; at least one stays open.
+- Gates keep their per-flight allocation (set or automatic).
+- Shops, cafés and toilets have opening hours (last entry 10 minutes before closing).
+- Sample terminal: airline C checks in by flight (2 desks each), security lanes open on demand, duty free and café-bar have hours.
+
+Equipment reliability.
+- Self bag drops, bag tag kiosks, e-gates, APV gates, security lanes and one-way gates break down now and then (mean hours between breakdowns, mean minutes to repair, per unit, editable in Operations). Each machine has its own random stream, so breakdowns don't change who the passengers are.
+- A passenger caught mid-transaction is finished by staff (+120 s); nobody new is sent to a broken machine; if a whole bag drop bank is down for 8 minutes, the people waiting are sent to a staffed desk. Per-passenger problems (fail %) work as before.
+- Red markers above broken machines, "Out of order" in the HUD, live status of the selected unit (open, staffed positions, its flight, broken until when).
+- Results and the HTML report: desks and gates by flight (timeline coloured by airline), lanes opened on demand over the day, breakdowns timeline and table, new findings.
+
 ## v4.0.0 — 2026-12-11
 Two workspaces instead of one mixed panel.
 - **Design**: the building and what is in it. Left: Add (palette of everything you can place, by category: check-in, queues, departure checks, gates and waiting, arrivals, building, shops and services, props), Outline (everything on the floor, by type; click to find it), Building (floors, hall, underlay). Right: Inspector (only the building fields: size, position, rotation, floor, links) and the spatial check.

@@ -3,7 +3,7 @@
    Units: metres, seconds. World: x along entrance wall (0..hall.w), z depth (0 = counter wall .. hall.d = entrance wall). */
 (function (root) {
   'use strict';
-  const VERSION = '4.0';
+  const VERSION = '4.1';
   const DEG = Math.PI / 180;
 
   // ---------- small helpers ----------
@@ -71,6 +71,27 @@
     family: { name: 'Family with children', shop: 0.8, food: 1.5, toilet: 1.9, spend: 1.3, dwell: 1.1 }
   };
   // checks everyone passes on their own (a family still keeps together before and after)
+  // equipment reliability: mean hours between breakdowns and mean minutes to repair, by kind of unit
+  const RELIAB = { sbd: [8, 25], kiosk: [12, 15], egate: [10, 20], apv: [16, 10], security: [30, 30], oneway: [40, 10] };
+  // opening hours: '' or 'auto' (follows flights), 'demand' (opened and closed by queue length), 'closed',
+  // or spans with an optional number of positions or lanes: '04:30-09:00@3, 09:00-13:00@1, 15:00-18:00'
+  function parseHours(h) {
+    const v = String(h == null ? '' : h).trim().toLowerCase();
+    if (!v || v === 'auto') return null;
+    if (v === 'demand' || v === 'on demand') return { demand: true };
+    if (v === 'closed' || v === 'off') return { closed: true };
+    const spans = [];
+    for (const part of v.split(/[,;]/)) {
+      const m = part.trim().match(/^(\d{1,2}[:.]?\d{2})\s*-\s*(\d{1,2}[:.]?\d{2})(?:\s*@\s*(\d+))?$/); if (!m) continue;
+      const a = hm(m[1].replace('.', ':')), b0 = hm(m[2].replace('.', ':')); if (!(a >= 0) || !(b0 >= 0)) continue;
+      spans.push([a, b0 < a ? b0 + 86400 : b0, m[3] != null ? Math.max(0, +m[3]) : null]);
+    }
+    return spans.length ? { spans } : { bad: true };
+  }
+  function hashStr(t) { let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+  // every party and person record has the same shape from the start (fast property access for a few thousand of them)
+  const PARTY_KEYS = ['id', 'body', 'bk', 'bodyF', 'crowd', 'f', 'al', 'size', 'mem', 'bags', 'trolley', 'route', 'etag', 'stage', 'speed', 'react', 'eu', 'egate', 'group', 'ignorer', 'react2', 'x', 'z', 'vx', 'vz', 'hx', 'hz', 'state', 'tArr', 'rec', 'failed', 'near', 'lounge', 'persona', 'prm', 'liftPref', 'vr', 'lv', 'elev', 'liftOnly', 'li', 'formF', 'seated', 'q', 'goal', 'cur', 'hi', 'stuckN', 'chk', 'path', 'formQ', 'formQPer', 'len', 's', 'v', 'moving', 'rt', 'server', 'svcEnd', 'thr', 'tAfter', 'board', 'until', 'visits', 'need', 'needT', 'gate', 'zone', 'nav', 'navPt', 'spotLv', 'seat', 'seats', 'spot', 'conn', 'ride', 'pathFor', 'stuck', 'pi', 'pending', 'jobs', 'memPos', 'splitQ', 'regroup', 'wcWho', 'venue', 'trip', 'seat2', 'oslot', 'sideUntil', 'sideAng', 'hold', 'rescue', 'ri', 'rescueUntil', 'escortP', 'byeAt', 'byeDone', 'byeWait', 'vqT', 'egateFailed', 'boarded', 'tExit', 'missedAt', 'missInfo', 'missed', 'arr', 'claimBags', 'bagReady', 'car', 'slot', 'claimC', 'meet', 'meetFor', 'met', 'exited', 'awaitT', 'escort', 'host', 'wq', 'byeUntil', 'greeter', 'tReady', 'help', 'rerouted', 'fallback', 'unserved'];
+  function mkParty(init) { const p = {}; for (let i = 0; i < PARTY_KEYS.length; i++) p[PARTY_KEYS[i]] = undefined; return Object.assign(p, init); }
   const INDIV = { apv: 1, security: 1, egate: 1, passport: 1, 'passport-eu': 1, board: 1, oneway: 1 };
   // how much someone standing minds a spot: best 0.6–2 m from a wall, column or barrier (the "edge effect"), worst in the open
   function edgeScore(d) { return d < 0.5 ? 3 : d <= 2 ? 0 : Math.min(6, (d - 2) * 0.8); }
@@ -104,8 +125,8 @@
   function acInfo(t) { if (!t) return null; const k = String(t).trim().toUpperCase().replace(/[\s-]/g, ''); return AC_TYPES[k] ? Object.assign({ code: k }, AC_TYPES[k]) : AC_ALIAS[k] ? Object.assign({ code: AC_ALIAS[k] }, AC_TYPES[AC_ALIAS[k]]) : null; }
   // settings an airline gives all its flights; any of them can be overridden on a single flight (flight.over)
   const ARR_KEYS = ['arrDoorOpen', 'deboardRate', 'bagFirst', 'unloadRate', 'arrBagShare', 'arrBagsPerPax', 'customsShare', 'meetShare'];
-  const FLIGHT_KEYS = ['arrDoorOpen', 'deboardRate', 'bagFirst', 'unloadRate', 'arrBagShare', 'arrBagsPerPax', 'customsShare', 'meetShare', 'loadFactor', 'showMean', 'showSd', 'ciOpen', 'ciClose', 'sbd', 'sbdShare', 'etagShare', 'bagless', 'bagsPerPax', 'bpShare', 'euShare', 'loungeShare', 'boardModel', 'groups', 'priorityShare', 'callInterval', 'boardStart', 'boardClose', 'strict', 'ignoreShare'];
-  const AIRLINE_DEFAULTS = { meetShare: null, arrDoorOpen: null, deboardRate: null, bagFirst: null, unloadRate: null, arrBagShare: null, arrBagsPerPax: null, customsShare: null, loadFactor: 0.8, showMean: null, showSd: null, ciOpen: null, ciClose: null, loungeShare: 0.06, sbd: false, sbdShare: 0, etagShare: 0, bagless: 0.3, bagsPerPax: 1.1, euShare: 0.7, bpShare: 0.1, boardModel: 'groups', groups: 3, priorityShare: 0.1, callInterval: 4, boardStart: 35, boardClose: 15, strict: false, ignoreShare: 0.25 };
+  const FLIGHT_KEYS = ['arrDoorOpen', 'deboardRate', 'bagFirst', 'unloadRate', 'arrBagShare', 'arrBagsPerPax', 'customsShare', 'meetShare', 'loadFactor', 'showMean', 'showSd', 'ciOpen', 'ciClose', 'sbd', 'sbdShare', 'etagShare', 'bagless', 'bagsPerPax', 'bpShare', 'euShare', 'loungeShare', 'boardModel', 'groups', 'priorityShare', 'callInterval', 'boardStart', 'boardClose', 'strict', 'ignoreShare', 'ciAlloc', 'ciDesks', 'ciList'];
+  const AIRLINE_DEFAULTS = { ciAlloc: 'airline', ciDesks: 2, ciList: '', meetShare: null, arrDoorOpen: null, deboardRate: null, bagFirst: null, unloadRate: null, arrBagShare: null, arrBagsPerPax: null, customsShare: null, loadFactor: 0.8, showMean: null, showSd: null, ciOpen: null, ciClose: null, loungeShare: 0.06, sbd: false, sbdShare: 0, etagShare: 0, bagless: 0.3, bagsPerPax: 1.1, euShare: 0.7, bpShare: 0.1, boardModel: 'groups', groups: 3, priorityShare: 0.1, callInterval: 4, boardStart: 35, boardClose: 15, strict: false, ignoreShare: 0.25 };
   function objectRect(o) { return { x0: -o.w / 2, x1: o.w / 2, z0: -o.d / 2, z1: o.d / 2 }; }
   function benchSeats(o) {
     const n = Math.max(1, Math.floor(o.w / 0.65)), pts = [];
@@ -334,7 +355,7 @@
     const st = (kind, id, name, x, z, rot, extra) => Object.assign({ id, kind, name, x, z, rot, active: true, hours: 'auto' }, clone(STATION_TYPES[kind]), extra || {}, { name });
     const stations = [];
     for (let i = 0; i < 4; i++) stations.push(st('apv', 'S' + (i + 1), 'APV ' + (i + 1), X, 5 + i * 2, 270));
-    for (let i = 0; i < 6; i++) stations.push(st('security', 'S' + (5 + i), 'Lane ' + (i + 1), 80, +(4 + i * 3.6).toFixed(1), 270));
+    for (let i = 0; i < 6; i++) stations.push(st('security', 'S' + (5 + i), 'Lane ' + (i + 1), 80, +(4 + i * 3.6).toFixed(1), 270, { hours: 'demand' }));
     [8, 10, 12, 14].forEach((x, i) => stations.push(st('egate', 'S' + (11 + i), 'E-gate ' + (i + 1), x, 46, 180)));
     [20, 23.4].forEach((x, i) => stations.push(st('passport-eu', 'S' + (15 + i), 'EU booth ' + (i + 1), x, 46, 180)));
     [30, 33.4, 36.8].forEach((x, i) => stations.push(st('passport', 'S' + (17 + i), 'Booth ' + (i + 1), x, 46, 180)));
@@ -408,8 +429,8 @@
     ob('carpet', 'Lounge carpet', 8, 26.5, 0, 11, 17, 'L1');
     const venues = [
       { id: 'V1', kind: 'lounge', name: 'Business lounge', area: 'schengen', level: 'L1', x: 8, z: 26.5, rot: 270, w: 18, d: 12 },
-      { id: 'V2', kind: 'shop', name: 'Duty free', area: 'schengen', level: 'L1', x: 30, z: 33, rot: 180, w: 10, d: 7 },
-      { id: 'V3', kind: 'food', name: 'Café-bar', area: 'schengen', level: 'L1', x: 45, z: 33, rot: 180, w: 12, d: 8 },
+      { id: 'V2', kind: 'shop', name: 'Duty free', area: 'schengen', level: 'L1', x: 30, z: 33, rot: 180, w: 10, d: 7, hours: '04:30-21:00' },
+      { id: 'V3', kind: 'food', name: 'Café-bar', area: 'schengen', level: 'L1', x: 45, z: 33, rot: 180, w: 12, d: 8, hours: '04:00-22:00' },
       { id: 'V4', kind: 'toilet', name: 'Toilets A', area: 'schengen', level: 'L1', x: 57, z: 34, rot: 180, w: 8, d: 6, capacity: 16 },
       { id: 'V5', kind: 'food', name: 'Café B', area: 'nonschengen', level: 'L1', x: 66, z: 57, rot: 90, w: 8, d: 8, capacity: 30 },
       { id: 'V6', kind: 'toilet', name: 'Toilets B', area: 'nonschengen', level: 'L1', x: 66, z: 67, rot: 90, w: 6, d: 6, capacity: 8 }
@@ -464,12 +485,13 @@
       airlines: [
         Object.assign({}, AIRLINE_DEFAULTS, { loungeShare: 0.08, code: 'A', name: 'Airline A', color: '#257de0', sbd: true, sbdShare: 0.65, etagShare: 0.35, bagless: 0.35, bagsPerPax: 1.15, euShare: 0.85, bpShare: 0.05, boardModel: 'groups', groups: 4, priorityShare: 0.12, callInterval: 4, strict: true, ignoreShare: 0.25 }),
         Object.assign({}, AIRLINE_DEFAULTS, { code: 'B', name: 'Airline B', color: '#f47230', sbd: true, sbdShare: 0.5, etagShare: 0.15, bagless: 0.3, bagsPerPax: 1.1, euShare: 0.8, bpShare: 0.08, boardModel: 'zones', groups: 3, priorityShare: 0.08, callInterval: 5, strict: false, ignoreShare: 0.3 }),
-        Object.assign({}, AIRLINE_DEFAULTS, { code: 'C', name: 'Airline C', color: '#00b894', bagless: 0.4, bagsPerPax: 1.05, euShare: 0.65, bpShare: 0.12, boardModel: 'free', groups: 1, priorityShare: 0, strict: false, ignoreShare: 0 }),
+        Object.assign({}, AIRLINE_DEFAULTS, { code: 'C', name: 'Airline C', color: '#00b894', ciAlloc: 'flight', ciDesks: 2, bagless: 0.4, bagsPerPax: 1.05, euShare: 0.65, bpShare: 0.12, boardModel: 'free', groups: 1, priorityShare: 0, strict: false, ignoreShare: 0 }),
         Object.assign({}, AIRLINE_DEFAULTS, { code: 'D', name: 'Airline D', color: '#6a4ce2', bagless: 0.2, bagsPerPax: 1.3, euShare: 0.55, bpShare: 0.2, boardModel: 'groups', groups: 3, priorityShare: 0.1, callInterval: 5, strict: false, ignoreShare: 0.35 })
       ],
       flights, arrivals,
       params: {
-        seed: 7, dt: 0.25, demandScale: 1,
+        seed: 7, dt: 0.25, demandScale: 1, detail: 'people',
+        breakdowns: true, helpPax: 120, staffDelay: 5, staffClose: 10, sbdGiveUp: 8,
         showMean: 120, showSd: 30, ciOpen: 150, ciClose: 40,
         groupDist: [0.52, 0.28, 0.09, 0.08, 0.03],
         trolleyShare: 0.15, backpackShare: 0.45,
@@ -504,7 +526,10 @@
     s.stations = s.stations.map(o => Object.assign({ active: true, hours: 'auto' }, clone(STATION_TYPES[o.kind] || STATION_TYPES.gate), o));
     s.flights.forEach(f => { if (f.schengen === undefined) f.schengen = true; if (f.gate === undefined) f.gate = ''; if (!f.over || typeof f.over !== 'object') f.over = {}; });
     s.queues.forEach(q => { if (q.path !== undefined && !(Array.isArray(q.path) && q.path.length >= 2 && q.path.every(p => Array.isArray(p) && isFinite(p[0]) && isFinite(p[1])))) delete q.path; });
-    s.counters.forEach(c => { if (c.tBP == null) c.tBP = 30; });
+    s.counters.forEach(c => { if (c.tBP == null) c.tBP = 30; if (c.mtbf == null) { c.mtbf = RELIAB.sbd[0]; c.mttr = RELIAB.sbd[1]; } if (c.hours == null) c.hours = 'auto'; });
+    s.kiosks.forEach(k => { if (k.mtbf == null) { k.mtbf = RELIAB.kiosk[0]; k.mttr = RELIAB.kiosk[1]; } if (k.hours == null) k.hours = 'auto'; });
+    s.stations.forEach(o => { if (o.mtbf == null) { const r = RELIAB[o.kind]; o.mtbf = r ? r[0] : 0; o.mttr = r ? r[1] : 0; } });
+    s.venues.forEach(v => { if (v.hours == null) v.hours = 'auto'; });
     s.arrivals.forEach(f => { if (f.schengen === undefined) f.schengen = true; if (f.door === undefined) f.door = ''; if (f.carousel === undefined) f.carousel = ''; if (!f.over || typeof f.over !== 'object') f.over = {}; });
     s.queues.forEach(q => { if (!DISPATCH[q.dispatch]) q.dispatch = 'free'; });
     return s;
@@ -786,7 +811,9 @@
     const P = this.P = scn.params;
     this.rnd = mulberry32((P.seed | 0) || 1);
     this.batch = !!opts.batch;
-    this.bodiesOn = opts.bodies != null ? !!opts.bodies : !this.batch; // per-person bodies for drawing and comfort (off in batch runs: they don't change the results)
+    // every person has a body that walks, keeps their distance and holds up their group: part of the model, in every run
+    // (detail 'groups' leaves it out for quick screening; the results then differ a little)
+    this.bodiesOn = opts.bodies != null ? !!opts.bodies : (scn.params || {}).detail !== 'groups';
     const A = this.ana = analyze(scn);
     this.grid = A.grid; this.grids = A.grids;
     this.levels = scn.levels; this.lvIndex = {}; this.elev = {}; scn.levels.forEach((l, i) => { this.lvIndex[l.id] = i; this.elev[l.id] = +l.elev || 0; });
@@ -802,7 +829,7 @@
     this.res = {}; this.servers = [];
     for (const c of scn.counters) {
       const r = { id: c.id, kind: 'counter', o: c, mode: c.mode, airlines: c.airlines || ['*'], servers: [], busy: 0, openT: 0, served: 0, pax: 0 };
-      if (c.hours && c.hours !== 'auto') { const m = String(c.hours).split('-'); r.fixed = [hm(m[0]), hm(m[1] || '23:59')]; }
+      r.sched = parseHours(c.hours);
       const pts = counterServicePoints(c);
       pts.forEach((p, i) => { const s = { res: r, i, x: p[0], z: p[1], party: null, busy: 0 }; r.servers.push(s); this.servers.push(s); });
       r.lv = lvOf(c); this.res[c.id] = r;
@@ -810,13 +837,14 @@
     for (const c of scn.counters) this.res[c.id].pkind = c.mode;
     for (const k of scn.kiosks) {
       const r = { id: k.id, kind: 'kiosk', pkind: 'kiosk', o: k, mode: k.active === false ? 'closed' : 'kiosk', airlines: ['*'], servers: [], busy: 0, openT: 0, served: 0, pax: 0 };
+      r.sched = parseHours(k.hours);
       const p = kioskServicePoint(k); const s = { res: r, i: 0, x: p[0], z: p[1], party: null, busy: 0 }; r.servers.push(s); this.servers.push(s);
       r.lv = lvOf(k); this.res[k.id] = r;
     }
     this.has = {}; this.hasF = { dep: {}, arr: {} };
     for (const o of scn.stations) {
       const r = { id: o.id, kind: 'station', skind: o.kind, pkind: PKIND(o.kind), o, mode: o.active === false ? 'closed' : o.kind, airlines: ['*'], servers: [], busy: 0, openT: 0, served: 0, pax: 0 };
-      if (o.hours && o.hours !== 'auto') { const m = String(o.hours).split('-'); r.fixed = [hm(m[0]), hm(m[1] || '23:59')]; }
+      r.sched = parseHours(o.hours);
       stationPoints(o).forEach((pt, i) => { const sv = { res: r, i, x: pt.svc[0], z: pt.svc[1], tx: pt.thr[0], tz: pt.thr[1], party: null, busy: 0 }; r.servers.push(sv); this.servers.push(sv); });
       r.lv = lvOf(o); r.flow = flowOf(o); this.res[o.id] = r; if (o.active !== false) { this.has[o.kind] = true; this.hasF[r.flow][o.kind] = true; }
     }
@@ -836,9 +864,39 @@
         const pool = fits.length ? fits : gates;
         g = pool.slice().sort((a, b) => gateUse[a.id].filter(u => u[1] > T.start - 1800 && u[0] < T.close + 600).length - gateUse[b.id].filter(u => u[1] > T.start - 1800 && u[0] < T.close + 600).length || gateUse[a.id].length - gateUse[b.id].length)[0];
       }
-      if (g) { this.gateOf[f.id] = g.id; gateUse[g.id].push([T.start - 1800, T.close + 600]); }
+      if (g) { this.gateOf[f.id] = g.id; gateUse[g.id].push([T.start - 1800, T.close + 600, f.id]); }
     }
     this.gateFlights = gateUse;
+    // check-in desks given out per flight (airlines that check in by flight rather than at shared airline desks)
+    this.ciOf = {}; this.allocShort = [];
+    { const lastUse = {}, ciF = scn.flights.filter(f => this.fp[f.id].ciAlloc === 'flight').map(f => { const fp = this.fp[f.id], st = hm(f.std); return { f, w0: st - fp.ciOpen * 60, w1: st - fp.ciClose * 60, fp }; }).sort((a, b) => a.w0 - b.w0);
+      const pool = scn.counters.filter(c => c.mode === 'manual' && !parseHours(c.hours));
+      const busy = (c, w0, w1) => (this.res[c.id].alloc || []).some(a => a[0] < w1 + 900 && a[1] > w0 - 900);
+      const byName = t => { t = String(t).trim(); return pool.find(c => c.id === t || String(c.name) === t || String(c.name) === t.replace(/^C/i, '')); };
+      for (const x of ciF) {
+        const fits = pool.filter(c => acceptsAirline(c.airlines, x.f.airline)); let got = [];
+        if (x.fp.ciList) { for (const part of String(x.fp.ciList).split(/[,; ]+/)) { const m = part.match(/^(\D*)(\d+)\s*-\s*\D*(\d+)$/); if (m) { for (let i = +m[2]; i <= +m[3]; i++) { const c = byName(m[1] + i) || byName(String(i)); if (c) got.push(c); } } else { const c = byName(part); if (c) got.push(c); } } }
+        else {
+          const n = Math.max(1, x.fp.ciDesks | 0), free = fits.map(c => !busy(c, x.w0, x.w1)), prev = lastUse[x.f.airline];
+          let bestI = -1, bestS = Infinity;
+          for (let i = 0; i + n <= fits.length; i++) { let ok = true; for (let k = 0; k < n; k++) if (!free[i + k]) { ok = false; break; } if (!ok) continue; const sc = prev == null ? i : Math.abs(i - prev); if (sc < bestS) { bestS = sc; bestI = i; } }
+          if (bestI >= 0) { got = fits.slice(bestI, bestI + n); lastUse[x.f.airline] = bestI; }
+          else { got = fits.filter((c, i) => free[i]).slice(0, n); }
+          if (got.length < n) this.allocShort.push({ f: x.f.id, flight: x.f.flight || x.f.id, want: n, got: got.length });
+        }
+        for (const c of got) (this.res[c.id].alloc || (this.res[c.id].alloc = [])).push([x.w0, x.w1, x.f.id]);
+        this.ciOf[x.f.id] = got.map(c => c.id);
+      }
+    }
+    // equipment breakdowns: each machine fails now and then and is repaired; its own random stream, so switching
+    // breakdowns on or off does not change who the passengers are
+    this.breaks = []; const P0 = this.P;
+    for (const sv of this.servers) {
+      const r = sv.res, o = r.o, rel = r.kind === 'counter' ? (r.mode === 'sbd') : r.kind === 'kiosk' ? true : !!RELIAB[o.kind];
+      if (!rel || P0.breakdowns === false || !(+o.mtbf > 0)) continue;
+      sv.rng = mulberry32((((P0.seed | 0) || 1) ^ hashStr(r.id + ':' + sv.i)) >>> 0);
+      sv.mtbf = +o.mtbf * 3600; sv.mttr = Math.max(1, +o.mttr || 15) * 60; sv.nextFail = this.t0 - Math.log(1 - sv.rng()) * sv.mtbf;
+    }
     this.zones = scn.zones.map(z => ({ o: z, lv: lvOf(z), r: zoneRect(z), peak: 0, peakSeated: 0, now: 0, seatedNow: 0 }));
     this.flightStats = {}; for (const f of scn.flights) this.flightStats[f.id] = { pax: 0, boarded: 0, missed: 0, rejected: 0, first: null, last: null };
     // auto opening windows per airline
@@ -851,7 +909,7 @@
       const targets = (q.targets || []).map(t => this.res[t]).filter(Boolean);
       return { id: q.id, o: q, kind: q.kind, g, cap, list: [], overflow: [], maxPax: 0, maxOver: 0, overPaxSec: 0, fullSec: 0, series: [], targets, flow: targets.some(r => r.flow === 'arr') ? 'arr' : 'dep', dispatch: q.dispatch || 'free' };
     });
-    this.qById = {}; this.queues.forEach(q => { this.qById[q.id] = q; });
+    this.qById = {}; this.queues.forEach(q => { this.qById[q.id] = q; q.alloc = q.targets.some(r => r.alloc); });
     // stairs, escalators, lifts
     this.conns = scn.connectors.filter(c => c.active !== false && this.grids[c.from] && this.grids[c.to] && c.from !== c.to).map(c => ({ o: c, pts: connectorPts(c), wait: { up: [], down: [] }, next: { up: 0, down: 0 }, dep: { up: this.t0, down: this.t0 + (c.cycle || 0) / 2 }, riders: { up: 0, down: 0 }, waits: [] }));
     // flow fields (computed on first use, per floor, and separately for people who must take a lift)
@@ -872,7 +930,7 @@
     this.esc = { total: 0, peak: 0 };
     this.queues.forEach(q => { q.lv = lvOf(q.o); q.field = this.mkF(q.lv, [q.g.entry]); });
     // shops, restaurants, toilets, lounges
-    this.venues = scn.venues.filter(v => v.active !== false).map(v => { const door = venueDoor(v); return { o: v, kind: v.kind, lv: lvOf(v), door, inside: 0, peak: 0, visits: 0, spend: 0, full: 0, queue: [], waits: [], field: this.mkF(lvOf(v), [door]) }; });
+    this.venues = scn.venues.filter(v => v.active !== false).map(v => { const door = venueDoor(v); return { o: v, kind: v.kind, lv: lvOf(v), door, inside: 0, peak: 0, visits: 0, spend: 0, full: 0, queue: [], waits: [], field: this.mkF(lvOf(v), [door]), sched: parseHours(v.hours) }; });
     // demand
     this.setupArrivals(); this.setupMeeting();
     this.arrivals = this.buildArrivals().concat(this.buildArrivingPax()).sort((a, b) => a.t - b.t);
@@ -1078,9 +1136,9 @@
   Sim.prototype.spawnArr = function (a) {
     const d = a.door, lv = lvOf(d), rnd = this.rnd, sp = tf(d, (rnd() - 0.5) * 0.7 * d.w, d.d / 2 + 0.8), h0 = tf(d, 0, 1), h1 = tf(d, 0, 0);
     const mem = a.shape.mem.map(m => ({ bags: 0, bp: m.bp, cabin: m.bags ? rnd() < 0.4 : rnd() < 0.7, claim: m.bags }));
-    const p = { id: this.nextId++, arr: true, f: a.f, al: a.al, size: a.shape.size, mem, bags: 0, claimBags: a.shape.bags, trolley: false, route: a.route.slice(), stage: -1, speed: a.speed, react: a.react,
+    const p = mkParty({ id: this.nextId++, body: null, bk: null, bodyF: 1, crowd: 0, arr: true, f: a.f, al: a.al, size: a.shape.size, mem, bags: 0, claimBags: a.shape.bags, trolley: false, route: a.route.slice(), stage: -1, speed: a.speed, react: a.react,
       eu: a.eu, egate: a.egate, group: 0, ignorer: false, react2: 0, x: sp[0], z: sp[1], vx: 0, vz: 0, hx: h0[0] - h1[0], hz: h0[1] - h1[1], state: 'walk', tArr: this.t, rec: [], failed: false, near: 9,
-      lounge: false, prm: false, liftPref: false, liftOnly: false, vr: a.vr, lv, elev: this.elev[lv] || 0, bagReady: a.bagReady, car: a.car };
+      lounge: false, prm: false, liftPref: false, liftOnly: false, vr: a.vr, lv, elev: this.elev[lv] || 0, bagReady: a.bagReady, car: a.car });
     p.li = this.lvIndex[p.lv] || 0; p.formF = formation(p, 2);
     if (a.meet) { p.meet = a.meet; a.meet.p = p; }
     this.active.push(p); this.nextStage(p);
@@ -1088,8 +1146,8 @@
   Sim.prototype.spawnGreeter = function (a) {
     const rnd = this.rnd, e = this.arrExitPts[Math.floor(rnd() * this.arrExitPts.length)], lv = this.arrExitLv;
     const mem = []; for (let i = 0; i < a.size; i++) mem.push({ bags: 0, bp: false, cabin: false });
-    const p = { id: this.nextId++, greeter: true, arr: true, meet: a.meet, f: a.f, al: a.al, size: a.size, mem, bags: 0, trolley: false, route: [], stage: 0, speed: a.speed, react: a.react, x: e[0] + (rnd() - 0.5) * 2, z: e[1], vx: 0, vz: 0, hx: 0, hz: -1,
-      state: 'walk', tArr: this.t, rec: [], near: 9, lv, li: this.lvIndex[lv] || 0, elev: this.elev[lv] || 0, vr: a.vr, liftOnly: false };
+    const p = mkParty({ id: this.nextId++, body: null, bk: null, bodyF: 1, crowd: 0, greeter: true, arr: true, meet: a.meet, f: a.f, al: a.al, size: a.size, mem, bags: 0, trolley: false, route: [], stage: 0, speed: a.speed, react: a.react, x: e[0] + (rnd() - 0.5) * 2, z: e[1], vx: 0, vz: 0, hx: 0, hz: -1,
+      state: 'walk', tArr: this.t, rec: [], near: 9, lv, li: this.lvIndex[lv] || 0, elev: this.elev[lv] || 0, vr: a.vr, liftOnly: false });
     p.formF = formation(p, 2); a.meet.g = p;
     p.spot = this.meetSpot(); p.spotLv = lv; p.goal = 'gspot';
     this.active.push(p); this.greet.total += p.size;
@@ -1161,21 +1219,32 @@
     const spare = (this.goTime(p) - this.t) / 60 - 8; if (spare < 6) return [];
     p.need = p.need || {}; const out = [];
     const sinceIn = (this.t - p.tArr) / 3600;
-    const want = [['toilet', (P.needToilet || 0) * per.toilet * (0.6 + sinceIn) * (p.need.toilet ? 0.3 : 1)], ['food', (P.needFood || 0) * per.food * (p.need.food ? 0.15 : 1)], ['shop', (P.needShop || 0) * per.shop * (p.need.shop ? 0.25 : 1)]];
+    // toilets are a personal need: each member has their own clock; coffee and shopping are a group decision
+    let tRate = 0, who = null;
+    if (p.mem && p.size > 1) { for (let m = 0; m < p.size; m++) { const mm = p.mem[m] || {}; const r1 = (P.needToilet || 0) * 0.72 * per.toilet * (0.6 + (this.t - (mm.wc || p.tArr)) / 3600) * (mm.wc ? 0.3 : 1); if (rnd() < 1 - Math.exp(-r1 * hours)) { who = m; tRate = 1e9; break; } } }
+    else tRate = (P.needToilet || 0) * per.toilet * (0.6 + sinceIn) * (p.need.toilet ? 0.3 : 1);
+    const want = [['toilet', tRate], ['food', (P.needFood || 0) * per.food * (p.need.food ? 0.15 : 1)], ['shop', (P.needShop || 0) * per.shop * (p.need.shop ? 0.25 : 1)]];
     for (let i = want.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); const t = want[i]; want[i] = want[j]; want[j] = t; }
     let budget = spare;
     for (const [k, rate] of want) {
       if (out.length >= max) break;
       if (rnd() >= 1 - Math.exp(-rate * hours)) continue;
-      let best = null, bd = Infinity; for (const v of this.venues) { if (v.kind !== k || (v.o.area !== area && v.o.area !== 'any')) continue; const d = Math.hypot(v.door[0] - p.x, v.door[1] - p.z) + (v.lv === p.lv ? 0 : 40); if (d < bd) { bd = d; best = v; } }
-      if (best && budget > best.o.dwellMin + 4) { out.push(best); p.need[k] = (p.need[k] || 0) + 1; budget -= (best.o.dwellMin + best.o.dwellMax) / 2 + 3; }
+      let best = null, bd = Infinity; for (const v of this.venues) { if (v.kind !== k || (v.o.area !== area && v.o.area !== 'any') || !this.venueOpen(v, this.t)) continue; const d = Math.hypot(v.door[0] - p.x, v.door[1] - p.z) + (v.lv === p.lv ? 0 : 40); if (d < bd) { bd = d; best = v; } }
+      if (best && budget > best.o.dwellMin + 4) { out.push(best); if (k === 'toilet') p.wcWho = who; p.need[k] = (p.need[k] || 0) + 1; if (k === 'toilet' && who != null && p.mem[who]) p.mem[who].wc = this.t; budget -= (best.o.dwellMin + best.o.dwellMax) / 2 + 3; }
     }
     return out;
   };
 
   Sim.prototype.isOpen = function (r, t) {
     if (r.mode === 'closed') return false;
-    if (r.fixed) return t >= r.fixed[0] && t <= r.fixed[1];
+    const S = r.sched;
+    if (S && !S.bad) {
+      if (S.closed) return false;
+      if (S.demand) return !!r.dOn;
+      for (const w of S.spans) if (t >= w[0] && t <= w[1] && w[2] !== 0) return true;
+      return false;
+    }
+    if (r.alloc) { for (const a of r.alloc) if (t >= a[0] - 5 * 60 && t <= a[1] + 10 * 60) return true; return false; }
     if (r.kind === 'kiosk') return true;
     if (r.kind === 'station') {
       if (r.skind !== 'gate') return true;
@@ -1189,6 +1258,64 @@
     return false;
   };
   Sim.prototype.serves = function (r, code) { return acceptsAirline(r.airlines, code); };
+  // a shop, café, toilet or lounge takes people in during its hours (last entry 10 minutes before closing)
+  Sim.prototype.venueOpen = function (v, t) {
+    const S = v.sched; if (!S || S.bad) return true; if (S.closed) return false; if (S.demand) return true;
+    for (const w of S.spans) if (t >= w[0] && t <= w[1] - 600 && w[2] !== 0) return true; return false;
+  };
+  // how many positions or lanes of a unit are staffed now (a schedule like 05:00-09:00@3 can open fewer than it has)
+  Sim.prototype.nOpen = function (r, t) {
+    const S = r.sched; if (S && S.spans) for (const w of S.spans) if (t >= w[0] && t <= w[1] && w[2] != null) return Math.min(r.servers.length, w[2]);
+    return r.servers.length;
+  };
+  Sim.prototype.upCount = function (r) { let n = 0; for (const s of r.servers) if (!s.off) n++; return n; };
+  // every 5 s: what is open, staffed, broken
+  Sim.prototype.tickUnits = function (t, span) {
+    const P = this.P;
+    for (const id in this.res) {
+      const r = this.res[id]; r.openNow = this.isOpen(r, t); const n = r.openNow ? this.nOpen(r, t) : 0;
+      for (const sv of r.servers) {
+        if (sv.nextFail != null) {
+          if (!sv.down && t >= sv.nextFail) { // breaks down
+            sv.down = true; sv.upAt = t + lognorm(sv.rng, sv.mttr, 0.5); const ev = { id: r.id, name: r.o.name || r.id, pos: sv.i, kind: r.kind === 'station' ? r.o.kind : r.mode === 'sbd' ? 'sbd' : r.kind, t0: t, t1: sv.upAt, open: r.openNow, helped: 0 }; this.breaks.push(ev); sv.ev = ev;
+            const j = sv.party; if (j) { ev.helped++; if (j.state === 'service') { if (j.svcEnd != null) j.svcEnd += P.helpPax; if (j.until != null) j.until += P.helpPax; } else j.help = true; } // staff finish this passenger by hand
+          } else if (sv.down && t >= sv.upAt) { sv.down = false; sv.ev = null; sv.nextFail = t - Math.log(1 - sv.rng()) * sv.mtbf; }
+        }
+        sv.off = !r.openNow || sv.i >= n || !!sv.down;
+        if (!sv.off) r.openT += span;
+      }
+      if (r.alloc && r.openNow) { let cf = null; for (const a of r.alloc) if (t >= a[0] - 300 && t <= a[1] + 600) cf = a[2]; r.curF = cf; } else r.curF = null;
+    }
+  };
+  // units opened on demand: a supervisor opens another lane when the queue grows past the target wait (it takes
+  // staffDelay minutes for staff to arrive) and closes one after staffClose quiet minutes; at least one stays open
+  Sim.prototype.tickStaff = function (t) {
+    const P = this.P;
+    for (const q of this.queues) {
+      const dem = q.targets.filter(r => r.sched && r.sched.demand && r.mode !== 'closed'); if (!dem.length) continue;
+      if (!q.staff) { q.staff = { log: [], pend: null, low: null }; dem[0].dOn = true; q.staff.log.push([t, 1]); }
+      const on = dem.filter(r => r.dOn), svc = on.reduce((a, r) => a + r.servers.filter(s => !s.down).length, 0);
+      let pax = 0; for (const x of q.list) pax += x.size; for (const x of q.overflow) pax += x.size;
+      const tp = (dem[0].o.tPax || 30), wait = pax * tp / Math.max(1, svc) / 60, tgt = (P.targets && (P.targets[q.kind] || P.targets[q.kind.replace('-eu', '')])) || 10;
+      const st = q.staff, n0 = on.length;
+      if (st.pend && t >= st.pend.at) { st.pend.r.dOn = true; st.pend = null; }
+      else if (!st.pend && wait > tgt * 0.7 && on.length < dem.length) { const r = dem.find(x => !x.dOn); st.pend = { r, at: t + P.staffDelay * 60 }; st.low = null; }
+      if (!st.pend && wait < tgt * 0.25 && on.length > 1) { if (st.low == null) st.low = t; else if (t - st.low >= P.staffClose * 60) { on[on.length - 1].dOn = false; st.low = t; } }
+      else if (wait >= tgt * 0.25) st.low = null;
+      const n1 = dem.filter(r => r.dOn).length; if (n1 !== n0) st.log.push([t, n1]);
+    }
+  };
+  // a bag drop bank with nothing working: after a while staff send the people waiting to a staffed counter
+  Sim.prototype.tickReroute = function (t) {
+    for (const q of this.queues) {
+      if (q.kind !== 'sbd' || !(q.list.length || q.overflow.length)) continue;
+      if (q.targets.some(r => r.openNow && r.servers.some(s => !s.off))) { q.deadSince = null; continue; }
+      if (q.deadSince == null) { q.deadSince = t; continue; }
+      if (t - q.deadSince < this.P.sbdGiveUp * 60) continue;
+      for (const p of q.list.concat(q.overflow)) { this.removeFromQueue(p); p.route[p.stage] = 'manual'; p.fallback = true; p.rerouted = true; this.rerouted = (this.rerouted || 0) + p.size; p.stage--; this.nextStage(p); }
+      q.deadSince = t;
+    }
+  };
 
   Sim.prototype.spawn = function (a) {
     if (a.greeter) return this.spawnGreeter(a);
@@ -1196,13 +1323,15 @@
     const scn = this.scn, rnd = this.rnd;
     const e = scn.entrances[(rnd() * scn.entrances.length) | 0];
     const sp = e ? entrancePoint(e, scn, 0.15 + 0.7 * rnd()) : [scn.hall.w / 2, scn.hall.d - 1];
-    const p = {
-      id: this.nextId++, f: a.f, al: a.al, size: a.shape.size, mem: a.shape.mem, bags: a.shape.bags, trolley: a.shape.trolley,
+    const p = mkParty({
+      id: this.nextId++, body: null, bk: null, bodyF: 1, crowd: 0, f: a.f, al: a.al, size: a.shape.size, mem: a.shape.mem, bags: a.shape.bags, trolley: a.shape.trolley,
       route: a.route.slice(), etag: a.etag, stage: -1, speed: a.speed, react: a.react, eu: a.eu, egate: a.egate, group: a.group, ignorer: a.ignorer, react2: a.react2,
       x: sp[0], z: sp[1] - 0.6, vx: 0, vz: -0.5, hx: 0, hz: -1, state: 'walk', tArr: this.t, rec: [], failed: false, near: 9,
       lounge: a.lounge, persona: a.persona, prm: a.prm, liftPref: a.liftPref, vr: a.vr, lv: this.entLv, elev: this.elev[this.entLv] || 0
-    };
+    });
     p.liftOnly = !!(p.trolley || p.prm || p.liftPref); p.li = this.lvIndex[p.lv] || 0;
+    // each person walks at their own pace when alone; together the group goes at the pace of its slowest
+    if (p.mem) for (let m = 0; m < p.size; m++) if (p.mem[m]) p.mem[m].spd = p.speed * (m === p.size - 1 ? 1 : 1 + 0.18 * ((hashStr(p.id + '.' + m) % 1000) / 1000));
     p.formF = formation(p, 2);
     this.active.push(p);
     if (p.persona) this.personaStat(p).pax += p.size;
@@ -1211,8 +1340,8 @@
     if (P.escortShare > 0 && this.rnd() < P.escortShare) {
       let n = 1; while (n < (P.escortMax | 0) && this.rnd() < 0.35) n++;
       const mem = []; for (let i = 0; i < n; i++) mem.push({ bags: 0, bp: false });
-      const e = { id: this.nextId++, escort: true, host: p, al: p.al, f: p.f, size: n, mem, bags: 0, trolley: false, route: [], stage: 0, speed: p.speed * (0.95 + 0.1 * this.rnd()), react: this.rnd(),
-        x: p.x + (this.rnd() - 0.5) * 1.5, z: p.z + 0.8, vx: 0, vz: -0.5, hx: 0, hz: -1, state: 'walk', goal: 'wait', tArr: this.t, rec: [], near: 9, lv: p.lv, li: p.li, elev: p.elev };
+      const e = mkParty({ id: this.nextId++, body: null, bk: null, bodyF: 1, crowd: 0, escort: true, host: p, al: p.al, f: p.f, size: n, mem, bags: 0, trolley: false, route: [], stage: 0, speed: p.speed * (0.95 + 0.1 * this.rnd()), react: this.rnd(),
+        x: p.x + (this.rnd() - 0.5) * 1.5, z: p.z + 0.8, vx: 0, vz: -0.5, hx: 0, hz: -1, state: 'walk', goal: 'wait', tArr: this.t, rec: [], near: 9, lv: p.lv, li: p.li, elev: p.elev });
       p.escortP = e;
       e.formF = formation(e, 2);
       this.pickWaitSpot(e);
@@ -1303,6 +1432,7 @@
   Sim.prototype.targetFits = function (r, qkind, p) {
     if (r.pkind !== qkind && !(r.kind === 'counter' && r.mode === 'closed' && qkind === 'manual')) return false;
     if (r.kind === 'counter' && !this.serves(r, p.al)) return false;
+    if (r.alloc && !r.alloc.some(a => a[2] === p.f)) return false; // a desk given to other flights
     if (qkind === 'board') return this.gateOf[p.f] === r.id;
     return true;
   };
@@ -1316,7 +1446,9 @@
       for (const r of q.targets) {
         if (!this.targetFits(r, q.kind, p)) continue;
         any = true;
-        if (q.kind === 'board' || this.isOpen(r, this.t) || this.isOpen(r, this.t + 1200)) open += r.servers.length;
+        if (q.kind === 'board') open += r.servers.length;
+        else if (r.openNow != null && r.openNow) open += this.upCount(r);
+        else if (this.isOpen(r, this.t) || this.isOpen(r, this.t + 1200)) open += r.servers.filter(s => !s.down).length;
       }
       if (!any || !open) continue;
       let pax = 0; for (const x of q.list) pax += x.size; for (const x of q.overflow) pax += x.size;
@@ -1479,7 +1611,8 @@
         const v = this.checkNeeds(p, h, 1);
         if (v.length) {
           // in a group, often just one of them goes (to the toilets, to fetch coffee, to look round the shop) and comes back
-          const solo = { toilet: 0.8, food: 0.45, shop: 0.4 }[v[0].kind] || 0;
+          let solo = { toilet: 0.8, food: 0.45, shop: 0.4 }[v[0].kind] || 0;
+          if (v[0].kind === 'toilet' && p.persona === 'family' && p.wcWho >= 2) solo = 0; // a child: the whole family goes
           if (p.size > 1 && this.rnd() < solo) this.startTrip(p, v[0]);
           else { this.freeSeatP(p); p.visits = v; this.nextVisit(p); }
         }
@@ -1493,7 +1626,7 @@
   };
   // ---- one member of a waiting group goes somewhere alone and comes back
   Sim.prototype.startTrip = function (p, v) {
-    const m = p.size > 2 && v.kind === 'food' ? 0 : Math.floor(this.rnd() * Math.min(p.size, p.persona === 'family' ? 2 : p.size)); // children don't go alone
+    const m = v.kind === 'toilet' && p.wcWho != null ? p.wcWho : p.size > 2 && v.kind === 'food' ? 0 : Math.floor(this.rnd() * Math.min(p.size, p.persona === 'family' ? 2 : p.size)); // children don't go alone
     const home = p.memPos && p.memPos[m] ? Object.assign({}, p.memPos[m]) : null;
     let x = p.x, z = p.z; if (home) { x = home.x; z = home.z; } else { const it = p.formF.items.find(i => i.t === 0 && i.m === m); if (it) { x = p.x - p.hx * (it.ds - 0.5) - p.hz * it.lat; z = p.z - p.hz * (it.ds - 0.5) + p.hx * it.lat; } }
     p.memPos = p.memPos || {};
@@ -1501,7 +1634,7 @@
     p.memPos[m] = p.trip.pos; // the others keep their seat for them (a bag or coat on it)
   };
   Sim.prototype.stepTrip = function (p) {
-    const tr = p.trip, v = tr.v, pos = tr.pos, dt = this.P.dt, sp = p.speed * 0.95, g = this.G(p.lv);
+    const tr = p.trip, v = tr.v, pos = tr.pos, dt = this.P.dt, sp = ((p.mem && p.mem[tr.m] && p.mem[tr.m].spd) || p.speed) * 0.95, g = this.G(p.lv);
     const step = (tx, tz) => { const dx = tx - pos.x, dz = tz - pos.z, d = Math.hypot(dx, dz); if (d < 0.05) return true; pos.hx = dx / d; pos.hz = dz / d; const st = Math.min(d, sp * dt); pos.x += dx / d * st; pos.z += dz / d * st; return d < 0.6; };
     const hurry = this.t >= p.until - 60; // boarding call: back now
     if (tr.state === 'go') {
@@ -1565,7 +1698,7 @@
     const t = this.t, P = this.P;
     while (this.ai < this.arrivals.length && this.arrivals[this.ai].t <= t) { this.spawn(this.arrivals[this.ai]); this.ai++; }
     // opening state refreshed every 5 s (also used for open-time accounting)
-    if (!(t < this.nextOpenAt)) { const span = this.nextOpenAt ? 5 : 0; this.nextOpenAt = t + 5; for (const id in this.res) { const r = this.res[id]; r.openNow = this.isOpen(r, t); if (r.openNow) r.openT += span * r.servers.length; } }
+    if (!(t < this.nextOpenAt)) { const span = this.nextOpenAt ? 5 : 0; this.nextOpenAt = t + 5; if (!(t < this.nextStaffAt)) { this.nextStaffAt = t + 30; this.tickStaff(t); this.tickReroute(t); } this.tickUnits(t, span); }
     const missCheck = !(t < this.nextMissAt); if (missCheck) this.nextMissAt = t + 5;
     this.buildHash();
     // queues: snake dynamics
@@ -1603,7 +1736,7 @@
     for (const s of this.servers) if (s.party) s.res.busy += dt;
     // samples
     if (t - this.lastSample >= 60) this.sample();
-    const cInt = this.batch ? 10 : 2;
+    const cInt = 5; // the same in every run, so a live day and a whole-day run give the same figures
     if (t - this.lastComfort >= cInt) { this.comfortSample(cInt); this.lastComfort = t; }
     this.t += dt;
   };
@@ -1647,7 +1780,7 @@
       if (!r.openNow) continue;
       if (!this.targetFits(r, q.kind, p) || r.mode === 'closed') continue;
       for (const s of r.servers) {
-        if (s.party) continue; const d = Math.hypot(s.x - q.g.exit[0], s.z - q.g.exit[1]);
+        if (s.party || s.off) continue; const d = Math.hypot(s.x - q.g.exit[0], s.z - q.g.exit[1]);
         const score = pol === 'nearest' ? d : pol === 'order' ? ti * 100 + s.i : pol === 'random' ? 0 : (s.freeAt == null ? -1e9 : s.freeAt) + d * 0.01;
         if (pol === 'random') free.push(s); else if (score < bd) { bd = score; best = s; }
       }
@@ -1680,15 +1813,20 @@
         if (!r.openNow) continue;
         if (!this.targetFits(r, q.kind, p) || r.mode === 'closed') continue;
         for (const s of r.servers) {
-          if (s.party) continue; const d = Math.hypot(s.x - q.g.exit[0], s.z - q.g.exit[1]);
+          if (s.party || s.off) continue; const d = Math.hypot(s.x - q.g.exit[0], s.z - q.g.exit[1]);
           // longest free first: the unit that has stood idle longest calls the next party (ties: the nearer one)
           const score = pol === 'nearest' ? d : pol === 'order' ? ti * 100 + s.i : pol === 'random' ? 0 : (s.freeAt == null ? -1e9 : s.freeAt) + d * 0.01;
           if (pol === 'random') free.push(s); else if (score < bd) { bd = score; best = s; }
         }
       }
       if (pol === 'random' && free.length) best = free[Math.floor(this.rnd() * free.length)];
+      let pi = 0;
+      if (!best && q.alloc) { // desks given to flights: staff call the next passengers for a free desk's flight out of the line
+        for (let i = 1; i < Math.min(q.list.length, 12) && !best; i++) { const s2 = this.pickServer(q, q.list[i]); if (s2) { best = s2; pi = i; } }
+      }
       if (!best) return;
-      q.list.shift();
+      const pp = q.list[pi]; q.list.splice(pi, 1);
+      if (pp !== p) { const a = pathAt(q.g, pp.s); pp.x = a[0]; pp.z = a[1]; pp.hx = a[2]; pp.hz = a[3]; best.party = pp; pp.server = best; pp.state = 'toServer'; pp.cur.tDisp = this.t; pp.cur.res = best.res.id; continue; }
       best.party = p; p.server = best; p.state = 'toServer';
       const ex = q.g.exit; p.x = ex[0]; p.z = ex[1];
       const h = pathAt(q.g, q.g.len); p.hx = h[2]; p.hz = h[3];
@@ -1721,6 +1859,7 @@
           let base = (o.kind === 'passport' && !p.eu && o.tPax2 ? o.tPax2 : o.tPax) || 0;
           let dur = lognorm(rnd, Math.max(2, base), o.cv || 0);
           if ((o.failRate || 0) > 0 && rnd() < o.failRate) { dur += o.kind === 'egate' ? (o.tFail || 25) : (o.tFail || 0); p.failed = p.failed || o.kind === 'security'; }
+          if (j.help || s.down) { dur += this.P.helpPax; j.help = false; }
           j.until = this.t + dur; if (p.cur.tStart == null) p.cur.tStart = this.t;
         }
       } else if (j.state === 'service') {
@@ -1772,6 +1911,7 @@
       if (p.cur.fail && r.kind === 'station' && o.kind !== 'egate') { dur += o.tFail || 0; p.cur.fail = false; p.cur.extra = true; }
       // boarding: a strict airline turns away passengers whose group has not been called yet
       if (r.kind === 'station' && o.kind === 'gate') { const T = this.ft[p.f]; if (T && T.strict && T.model !== 'free' && this.t < this.groupCall(p) - 30) { p.cur.reject = true; dur = Math.min(dur, 6 + 6 * this.rnd()); } }
+      if (p.help || s.down) { dur += this.P.helpPax; p.cur.help = true; p.help = false; }
       p.svcEnd = this.t + dur; p.cur.tStart = this.t; p.cur.dur = dur;
       return;
     }
@@ -1929,7 +2069,7 @@
         if (d < 4 && (q.vx * dx + q.vz * dz) < -0.3 && (ex * dx + ez * dz) < 0) { kr += (4 - d) / 4; }
       }
     }
-    const sp = p.speed;
+    const sp = p.speed * (p.bodyF || 1); // held up when its people are held up
     if (kr > 0) { const k = Math.min(1, kr) * 0.35; sx += -dz * k; sz += dx * k; }
     // someone standing right in the way: step round them, mostly on the right
     const sl = Math.hypot(sx, sz);
@@ -2059,70 +2199,108 @@
   const PIN = { service: 1, ride: 1, claim: 1, conn: 1, vqueue: 1, toServer: 1, through: 1, greet: 1, bye: 1 };
   const BODY_R = { stranger: 0.75, group: 0.45, queue: 0.5 };
   Sim.prototype.stepBodies = function (dt) {
-    const H = this.bHash || (this.bHash = new Map()), list = [], LN = this.bLvN || (this.bLvN = {});
-    // 1. where each person should be
+    const list = this.bList || (this.bList = []); list.length = 0;
+    const LN = this.bLvN || (this.bLvN = {});
+    // 1. where each person should be (a party that has not moved since the last step keeps its targets)
     for (const p of this.active) {
-      if (p.state === 'gone') { continue; }
-      const bs = p.body || (p.body = []), mp = p.memPos, lv = p.lv;
-      if (p.state === 'ride') { bs.length = 0; continue; }
-      const walkF = p.state === 'walk' && !mp && !p.trolley && p.size >= 2 && p.size <= 4 && !p.escort;
-      this.partyItems(p, (t, x, z, hx, hz, it) => {
-        if (t !== 0) return; const m = it.m || 0;
-        let b = bs[m]; const q = mp && mp[m];
-        if (q && q.hidden) { bs[m] = null; return; }
-        if (!b) b = bs[m] = { x, z, hx, hz, vx: 0, vz: 0, lv, ox: 0, oz: 0 };
-        b.tx = x; b.tz = z; b.thx = hx; b.thz = hz; b.dx0 = x; b.dz0 = z;
-        b.pin = !!PIN[p.state] || p.seated || !!(q && (q.seated || q.state === 'service' || q.state === 'toServer' || q.state === 'gone')) || (p.trip && p.trip.m === m && p.trip.state === 'in');
-        b.q = p.state === 'queue' || p.state === 'overflow' || (q && !q.state && !q.seated && p.state === 'split');
-        if (b.lv !== lv) { b.lv = lv; b.x = x; b.z = z; }
-        b.ln = LN[lv] != null ? LN[lv] : (LN[lv] = Object.keys(LN).length);
-        b.p = p; b.m = m; list.push(b);
-      });
-      if (walkF) { // walking formation
-        const hx = p.hx, hz = p.hz, n = p.size, crowd = p.crowd || 0;
-        for (let m = 0; m < n; m++) {
-          const b = bs[m]; if (!b) continue; let ds, lat;
-          if (crowd >= 5) { ds = m * 0.8; lat = 0; }                           // single file
-          else if (n <= 3 || crowd >= 3) { const k = Math.min(n, 3); const c = m % k; lat = (c - (k - 1) / 2) * 0.62; ds = (k === 3 && c === 1 ? 0.22 : 0) + Math.floor(m / k) * 0.75; } // abreast, V for three
-          else { lat = ((m % 2) - 0.5) * 0.62; ds = Math.floor(m / 2) * 0.75; } // four: two pairs
-          b.tx = p.x - hx * (ds - 0.05) - hz * lat; b.tz = p.z - hz * (ds - 0.05) + hx * lat;
+      if (p.state === 'gone') continue;
+      let bs = p.body; if (!bs) bs = p.body = [];
+      if (p.state === 'ride') { bs.length = 0; p.bKey = null; continue; }
+      const mp = p.memPos, lv = p.lv, ln = LN[lv] != null ? LN[lv] : (LN[lv] = Object.keys(LN).length);
+      const key = p.state === 'queue' ? p.s : p.x * 7.31 + p.z * 3.17 + p.hx * 1.3 + p.hz;
+      const bk = p.bk || (p.bk = { key: NaN, state: '', seat: false, size: -1, mp: null, mpN: 0 });
+      const mpN = mp ? Object.keys(mp).length : 0; // seats taken one by one stay put; members on the move never do
+      const still = (!mp || (p.state === 'dwell' && bk.mp === mp && bk.mpN === mpN)) && !p.trip && bk.key === key && bk.state === p.state && bk.seat === !!p.seated && bk.size === bs.length;
+      bk.key = key; bk.state = p.state; bk.seat = !!p.seated; bk.size = bs.length; bk.mp = mp; bk.mpN = mpN;
+      if (!still) {
+        const walkF = p.state === 'walk' && !mp && !p.trolley && p.size >= 2 && p.size <= 4 && !p.escort;
+        const pinP = !!PIN[p.state] || !!p.seated, qP = p.state === 'queue' || p.state === 'overflow';
+        const f = p.state === 'queue' ? p.formQ : p.formF;
+        const people = f.people || (f.people = f.items.filter(it => it.t === 0));
+        const off = (p.state === 'service' || p.state === 'toServer') ? 0.55 : (p.state === 'walk' ? 0.3 : 0.5);
+        const me = mp ? (f.me || (f.me = (() => { const o = {}; for (const it of f.items) if (it.t === 0) o[it.m] = it; return o; })())) : null;
+        for (const it of people) {
+          const m = it.m || 0, q = mp && mp[m];
+          let x, z, hx, hz;
+          if (q && q.hidden) { bs[m] = null; continue; }
+          if (p.state === 'queue') { const a = pathAt(p.q.g, p.s - it.ds); x = a[0] - a[3] * it.lat; z = a[1] + a[2] * it.lat; hx = a[2]; hz = a[3]; }
+          else if (q) { x = q.x; z = q.z; hx = q.hx; hz = q.hz; }
+          else { const ds = it.ds - off; hx = p.hx; hz = p.hz; x = p.x - hx * ds - hz * it.lat; z = p.z - hz * ds + hx * it.lat; }
+          let b = bs[m];
+          if (!b) b = bs[m] = { x, z, hx, hz, vx: 0, vz: 0, lv, ln, ox: 0, oz: 0, p, m, sleep: 0 };
+          b.tx = x; b.tz = z; b.thx = hx; b.thz = hz; b.dx0 = x; b.dz0 = z;
+          b.pin = pinP || !!(q && (q.seated || q.state === 'service' || q.state === 'toServer' || q.state === 'gone')) || (p.trip && p.trip.m === m && p.trip.state === 'in');
+          b.q = qP || (q && !q.state && !q.seated && p.state === 'split');
+          if (b.lv !== lv) { b.lv = lv; b.ln = ln; b.x = x; b.z = z; }
+          b.sleep = 0;
         }
-      }
-    }
-    // 2. hash of where they are now
-    H.clear();
-    for (const b of list) { const k = (b.ln * 4096 + Math.floor(b.x) + 64) * 4096 + Math.floor(b.z) + 64; const a = H.get(k); if (a) a.push(b); else H.set(k, [b]); }
-    // 3. move: towards the target, away from people too close, along walls
-    const tau = 0.45, maxN = 7;
-    for (const b of list) {
-      const p = b.p;
-      const ex = b.tx - b.x, ez = b.tz - b.z, ed = Math.hypot(ex, ez);
-      if (b.pin || ed > 2.0) { b.x = b.tx; b.z = b.tz; b.hx = b.thx; b.hz = b.thz; b.vx = b.vz = 0; }
-      else {
-        let vx = ex / tau, vz = ez / tau, crowd = 0;
-        const ci = Math.floor(b.x), cj = Math.floor(b.z);
-        for (let i = ci - 1; i <= ci + 1; i++) for (let j = cj - 1; j <= cj + 1; j++) {
-          const a = H.get((b.ln * 4096 + i + 64) * 4096 + j + 64); if (!a) continue;
-          for (const o of a) {
-            if (o === b) continue;
-            const dx = b.x - o.x, dz = b.z - o.z, d = Math.hypot(dx, dz);
-            const op = o.p, same = op === p || p.host === op || op.host === p || (p.meet && p.meet === op.meet);
-            if (!same && d < 2.5) crowd++;
-            const R = same ? BODY_R.group : (b.q && o.q) ? BODY_R.queue : BODY_R.stranger;
-            if (d < R && d > 1e-4) { const f = 1.6 * (R - d) / R * (o.pin ? 1.4 : 1); vx += dx / d * f; vz += dz / d * f; }
-            else if (d <= 1e-4) { vx += (p.id % 2 ? 0.3 : -0.3); }
+        if (walkF) {
+          const hx = p.hx, hz = p.hz, n = p.size, crowd = p.crowd || 0;
+          for (let m = 0; m < n; m++) {
+            const b = bs[m]; if (!b) continue; let ds, lat;
+            if (crowd >= 5) { ds = m * 0.8; lat = 0; }
+            else if (n <= 3 || crowd >= 3) { const k = Math.min(n, 3); const c = m % k; lat = (c - (k - 1) / 2) * 0.62; ds = (k === 3 && c === 1 ? 0.22 : 0) + Math.floor(m / k) * 0.75; }
+            else { lat = ((m % 2) - 0.5) * 0.62; ds = Math.floor(m / 2) * 0.75; }
+            b.tx = p.x - hx * (ds - 0.05) - hz * lat; b.tz = p.z - hz * (ds - 0.05) + hx * lat;
           }
         }
-        if (b.m === 0) p.crowd = Math.min(maxN, crowd);
-        const vmax = (p.speed || 1.3) * 1.5 + 0.3, vl = Math.hypot(vx, vz); if (vl > vmax) { vx *= vmax / vl; vz *= vmax / vl; }
-        let nx = b.x + vx * dt, nz = b.z + vz * dt; const g = this.G(b.lv);
-        if (!b.q && !g.isBlocked(b.tx, b.tz) && g.isBlocked(nx, nz)) { if (!g.isBlocked(nx, b.z)) nz = b.z; else if (!g.isBlocked(b.x, nz)) nx = b.x; else { nx = b.x; nz = b.z; } }
-        b.vx = (nx - b.x) / dt; b.vz = (nz - b.z) / dt; b.x = nx; b.z = nz;
-        const sp = Math.hypot(b.vx, b.vz);
-        if (sp > 0.25 && !b.q) { const w = Math.min(1, sp / 0.8) * 0.6; let hx = b.thx * (1 - w) + b.vx / sp * w, hz = b.thz * (1 - w) + b.vz / sp * w; const l = Math.hypot(hx, hz) || 1; b.hx = hx / l; b.hz = hz / l; }
-        else { b.hx = b.thx; b.hz = b.thz; }
       }
+      for (const b of bs) if (b) list.push(b);
+    }
+    // 2. flat hash of 1 m cells per floor
+    const W = this.bW || (this.bW = Math.ceil(Math.max(...Object.values(this.grids).map(g => g.cols * CELL), 1)) + 2), H = this.bH || (this.bH = Math.ceil(Math.max(...Object.values(this.grids).map(g => g.rows * CELL), 1)) + 2);
+    const nL = Math.max(1, Object.keys(LN).length), size = W * H * nL;
+    if (!this.bHead || this.bHead.length < size) this.bHead = new Int32Array(size);
+    if (!this.bNext || this.bNext.length < list.length) this.bNext = new Int32Array(Math.max(1024, list.length * 2));
+    const head = this.bHead, next = this.bNext; head.fill(-1, 0, size);
+    const cell = (b) => { let i = Math.floor(b.x), j = Math.floor(b.z); if (i < 0) i = 0; else if (i >= W) i = W - 1; if (j < 0) j = 0; else if (j >= H) j = H - 1; return (b.ln * H + j) * W + i; };
+    for (let k = 0; k < list.length; k++) { const c = cell(list[k]); next[k] = head[c]; head[c] = k; }
+    // 3. move: towards the target, away from people too close, along walls
+    const tau = 0.45, maxN = 7, R2 = 0.75 * 0.75; this.bTick = (this.bTick || 0) + 1;
+    for (let k = 0; k < list.length; k++) {
+      const b = list[k], p = b.p;
+      const ex = b.tx - b.x, ez = b.tz - b.z, ed = Math.hypot(ex, ez);
+      if (b.pin || ed > 2.0) { b.x = b.tx; b.z = b.tz; b.hx = b.thx; b.hz = b.thz; b.vx = b.vz = 0; b.ox = b.x - b.dx0; b.oz = b.z - b.dz0; continue; }
+      if (b.q && b.p.state === 'queue') { // in a queue lane: the queue keeps the spacing; just follow the line smoothly
+        const a = Math.min(1, dt / 0.3); b.x += ex * a; b.z += ez * a; b.vx = ex * a / dt; b.vz = ez * a / dt; b.hx = b.thx; b.hz = b.thz; b.ox = b.x - b.dx0; b.oz = b.z - b.dz0; continue;
+      }
+      if (b.sleep > 3) { // standing still where they want to be: only someone on the move nearby wakes them (checked every 4th step)
+        if (((k + this.bTick) & 3) !== 0) continue;
+        let near = false; const i0 = Math.floor(b.x), j0 = Math.floor(b.z);
+        for (let j = j0 - 1; j <= j0 + 1 && !near; j++) for (let i = i0 - 1; i <= i0 + 1 && !near; i++) { if (i < 0 || j < 0 || i >= W || j >= H) continue; for (let o = head[(b.ln * H + j) * W + i]; o >= 0; o = next[o]) { const q = list[o]; if (q === b || q.sleep > 3 || q.pin || q.p === b.p) continue; const dx = b.x - q.x, dz = b.z - q.z; if (dx * dx + dz * dz < R2) { near = true; break; } } }
+        if (!near) continue; b.sleep = 0;
+      }
+      let vx = ex / tau, vz = ez / tau, crowd = 0; const wantCrowd = b.m === 0 && p.state === 'walk';
+      const i0 = Math.floor(b.x), j0 = Math.floor(b.z);
+      for (let j = j0 - 1; j <= j0 + 1; j++) for (let i = i0 - 1; i <= i0 + 1; i++) {
+        if (i < 0 || j < 0 || i >= W || j >= H) continue;
+        for (let o = head[(b.ln * H + j) * W + i]; o >= 0; o = next[o]) {
+          const q = list[o]; if (q === b) continue;
+          const dx = b.x - q.x, dz = b.z - q.z, d2 = dx * dx + dz * dz; if (d2 > (wantCrowd ? 6.25 : 0.5625)) continue;
+          const d = Math.sqrt(d2), op = q.p, same = op === p || p.host === op || op.host === p || (p.meet && p.meet === op.meet);
+          if (!same) crowd++;
+          const R = same ? BODY_R.group : (b.q && q.q) ? BODY_R.queue : BODY_R.stranger;
+          if (d < R && d > 1e-4) { const f = 1.6 * (R - d) / R * (q.pin ? 1.4 : 1); vx += dx / d * f; vz += dz / d * f; }
+          else if (d <= 1e-4) vx += (p.id % 2 ? 0.3 : -0.3);
+        }
+      }
+      if (b.m === 0) p.crowd = Math.min(maxN, crowd);
+      const vmax = ((p.mem && p.mem[b.m] && p.mem[b.m].spd) || p.speed || 1.3) * 1.5 + 0.3, vl = Math.hypot(vx, vz); if (vl > vmax) { vx *= vmax / vl; vz *= vmax / vl; }
+      let nx = b.x + vx * dt, nz = b.z + vz * dt; const g = this.G(b.lv);
+      if (!b.q && !g.isBlocked(b.tx, b.tz) && g.isBlocked(nx, nz)) { if (!g.isBlocked(nx, b.z)) nz = b.z; else if (!g.isBlocked(b.x, nz)) nx = b.x; else { nx = b.x; nz = b.z; } }
+      b.vx = (nx - b.x) / dt; b.vz = (nz - b.z) / dt; b.x = nx; b.z = nz;
+      const sp = Math.hypot(b.vx, b.vz);
+      if (sp > 0.25 && !b.q) { const w = Math.min(1, sp / 0.8) * 0.6; let hx = b.thx * (1 - w) + b.vx / sp * w, hz = b.thz * (1 - w) + b.vz / sp * w; const l = Math.hypot(hx, hz) || 1; b.hx = hx / l; b.hz = hz / l; }
+      else { b.hx = b.thx; b.hz = b.thz; }
+      b.sleep = sp < 0.25 && p.state !== 'walk' ? b.sleep + 1 : 0; // settled (small jostling doesn't count)
       b.ox = b.x - b.dx0; b.oz = b.z - b.dz0;
+    }
+    // a group only walks on as fast as its members can: if someone is held up by other people, the group slows
+    for (const p of this.active) {
+      const bs = p.body; if (!bs || p.state !== 'walk') { p.bodyF = 1; continue; }
+      let lag = 0; for (const b of bs) if (b && !b.pin) { const l = (b.tx - b.x) * p.hx + (b.tz - b.z) * p.hz; if (l > lag) lag = l; }
+      const ex = lag - p.speed * 0.45; // a body trails its target by speed × 0.45 s when nothing is in the way
+      p.bodyF = Math.max(0.4, Math.min(1, 1 - (ex - 0.3) / 1.2));
     }
   };
   // what to draw for a party: like partyItems, but each person at their body and their luggage moved with them
@@ -2244,6 +2422,7 @@
       peakInHall: Math.max(0, ...this.samples.hall), wellWishers: { total: this.esc.total, peakInHall: Math.max(0, ...this.samples.esc) }, staffedCounterHours: +staffedHours.toFixed(1),
       stages: stageOut, airlines, queues, resources, comfort,
       arrivals: this.arrivalResults(arrAll),
+      operations: this.opsResults(),
       personas: Object.keys(this.pstats || {}).map(k => { const v = this.pstats[k]; return { id: k, name: (PERSONAS[k] || {}).name || k, pax: v.pax, toilet: v.visits.toilet || 0, shop: v.visits.shop || 0, food: v.visits.food || 0, lounge: v.visits.lounge || 0, spend: Math.round(v.spend), spendPerPax: v.pax ? +(v.spend / v.pax).toFixed(2) : 0 }; })
     };
     if (opts.series) out.series = { t: this.samples.t, hall: this.samples.hall, landside: this.samples.landside, checks: this.samples.checks, airside: this.samples.airside, arrivals: this.samples.arrivals, welcomers: this.samples.welcomers, wellWishers: this.samples.esc, queues: this.samples.queues };
@@ -2251,6 +2430,25 @@
     return out;
   };
 
+  // who used which desk and gate when, lanes opened on demand, breakdowns
+  Sim.prototype.opsResults = function () {
+    const nm = id => { const r = this.res[id]; return r ? (r.o.name || id) : id; }, hh = t => fmtT(t).slice(0, 5), end = this.t;
+    const desks = []; for (const id in this.res) { const r = this.res[id]; if (r.alloc) desks.push({ id, name: nm(id), slots: r.alloc.map(a => ({ flight: a[2], from: hh(a[0]), to: hh(a[1]), t0: a[0], t1: a[1] })) }); }
+    const gates = Object.keys(this.gateFlights || {}).map(id => ({ id, name: nm(id), slots: (this.gateFlights[id] || []).map(u => ({ flight: u[2], from: hh(u[0] + 1800), to: hh(u[1] - 600), t0: u[0] + 1800, t1: u[1] - 600 })) }));
+    const staffing = this.queues.filter(q => q.staff).map(q => {
+      const log = q.staff.log, dem = q.targets.filter(r => r.sched && r.sched.demand); let laneH = 0;
+      for (let i = 0; i < log.length; i++) laneH += log[i][1] * (((i + 1 < log.length ? log[i + 1][0] : end) - log[i][0]) / 3600);
+      return { id: q.id, kind: q.kind, units: dem.length, maxOpen: Math.max(0, ...log.map(l => l[1])), changes: log.length - 1, laneHours: +laneH.toFixed(1), steps: log.map(l => ({ t: l[0], at: hh(l[0]), open: l[1] })) };
+    });
+    const byUnit = {}; let downMin = 0, inOpen = 0;
+    for (const b of this.breaks) { const t1 = Math.min(b.t1, end), m = Math.max(0, (t1 - b.t0) / 60); downMin += m; if (b.open) inOpen++; const u = byUnit[b.id] || (byUnit[b.id] = { id: b.id, name: b.name, kind: b.kind, count: 0, downMin: 0 }); u.count++; u.downMin += m; }
+    return {
+      deskAllocation: desks, deskShortfall: this.allocShort.slice(), gateAllocation: gates, staffing,
+      breakdowns: { count: this.breaks.length, whileOpen: inOpen, downMin: Math.round(downMin), passengersHelped: this.breaks.reduce((a, b) => a + b.helped, 0), sentToDesk: this.rerouted || 0,
+        events: this.breaks.map(b => ({ unit: b.name, kind: b.kind, position: b.pos + 1, from: hh(b.t0), to: hh(Math.min(b.t1, end)), min: Math.round((Math.min(b.t1, end) - b.t0) / 60), open: b.open, t0: b.t0, t1: b.t1 })),
+        byUnit: Object.values(byUnit).map(u => Object.assign(u, { downMin: Math.round(u.downMin) })).sort((a, b) => b.downMin - a.downMin) }
+    };
+  };
   Sim.prototype.arrivalResults = function (arrAll) {
     const name = id => (this.res[id] && this.res[id].o.name) || id || '', hhmm = t => t == null ? '' : fmtT(t).slice(0, 5), m1 = v => +v.toFixed(1);
     const times = [], waits = []; let pax = 0, out = 0, customs = 0;
@@ -2266,7 +2464,7 @@
     };
   };
 
-  const api = { PERSONAS, DISPATCH, ARR_KEYS, flowOf, AC_TYPES, acInfo, FLIGHT_KEYS, flightParams, flightPax, flightSeats, isCustomQ, queueDist, queueToPath, offsetLine, VENUE_TYPES, CONNECTOR_TYPES, connectorPts, connectorRect, venueRect, venueDoor, lvOf, STATION_TYPES, KIND_NAMES, QUEUE_KINDS, AIRLINE_DEFAULTS, LANDSIDE, stationRect, stationPoints, zoneRect, OBJ_TYPES, objectRect, benchSeats, validateUnderlay, VERSION, create: (s, o) => new Sim(s, o), analyze, defaultScenario, normalize, queueGeometry, pathAt, counterRect, kioskRect, queueRect, counterServicePoints, kioskServicePoint, tf, toLocal, hm, fmtT, rectCorners, entrancePoint, exitPoint, mulberry32, formation };
+  const api = { parseHours, RELIAB, PERSONAS, DISPATCH, ARR_KEYS, flowOf, AC_TYPES, acInfo, FLIGHT_KEYS, flightParams, flightPax, flightSeats, isCustomQ, queueDist, queueToPath, offsetLine, VENUE_TYPES, CONNECTOR_TYPES, connectorPts, connectorRect, venueRect, venueDoor, lvOf, STATION_TYPES, KIND_NAMES, QUEUE_KINDS, AIRLINE_DEFAULTS, LANDSIDE, stationRect, stationPoints, zoneRect, OBJ_TYPES, objectRect, benchSeats, validateUnderlay, VERSION, create: (s, o) => new Sim(s, o), analyze, defaultScenario, normalize, queueGeometry, pathAt, counterRect, kioskRect, queueRect, counterServicePoints, kioskServicePoint, tf, toLocal, hm, fmtT, rectCorners, entrancePoint, exitPoint, mulberry32, formation };
   root.CheckinSim = api;
   if (typeof module !== 'undefined') module.exports = api;
 })(typeof self !== 'undefined' ? self : this);

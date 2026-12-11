@@ -1,6 +1,6 @@
 {
   "name": "terminal-flow-simulator",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "private": true,
   "description": "Departure passenger-flow simulator for airport terminals",
   "scripts": {

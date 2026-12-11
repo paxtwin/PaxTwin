@@ -177,7 +177,7 @@ test('remote stand: passengers come in by the busload', () => {
 });
 
 test('shared queue: longest-free unit takes the next party, not always the nearest', () => {
-  const run = pol => { const s = sample(); s.arrivals = []; s.flights = s.flights.filter(f => f.airline === 'C').slice(0, 3); s.queues.find(q => q.id === 'Q2').dispatch = pol; const sim = S.create(s, { batch: true }); sim.runToEnd(); return ['C4', 'C5', 'C6', 'C7'].map(id => sim.res[id].served); };
+  const run = pol => { const s = sample(); s.airlines.find(a => a.code === 'C').ciAlloc = 'airline'; s.arrivals = []; s.flights = s.flights.filter(f => f.airline === 'C').slice(0, 3); s.queues.find(q => q.id === 'Q2').dispatch = pol; const sim = S.create(s, { batch: true }); sim.runToEnd(); return ['C4', 'C5', 'C6', 'C7'].map(id => sim.res[id].served); };
   const near = run('nearest'), fair = run('free'), spread = a => Math.max(...a) - Math.min(...a);
   assert.ok(spread(fair) < spread(near), `served per counter: nearest ${near}, longest-free ${fair}`);
   const ord = run('order'); assert.ok(ord[0] >= ord[3], `in link order fills the first counter first: ${ord}`);
@@ -263,5 +263,5 @@ test('full sample day: everyone accounted for, nobody inside walls or lanes, cap
   assert.ok(short.length > 50 && long.length > 50 && avg(long) > 1.5 * avg(short), `stops per party: ${avg(short).toFixed(2)} with under 30 min airside, ${avg(long).toFixed(2)} with over 75 min`);
   assert.ok(checks > 50, 'checked through the day');
   console.log(`  full day: ${r.passengers} departing (${r.boarded} boarded, ${r.missedFlight} missed), ${A.passengers} arriving (door to exit ${A.doorToExitMin.mean} min), ${secs.toFixed(1)} s`);
-  assert.ok(secs < 60, `a full day simulates in under a minute (took ${secs.toFixed(1)} s)`);
+  assert.ok(secs < 150, `a full day with every person simulates in under 2.5 minutes (took ${secs.toFixed(1)} s)`);
 });

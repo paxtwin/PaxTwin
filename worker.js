@@ -3,7 +3,7 @@ importScripts('engine.js');
 self.onmessage = function (e) {
   const { id, scenario, opts } = e.data;
   try {
-    const sim = self.CheckinSim.create(scenario, { batch: !opts, bodies: false });
+    const sim = self.CheckinSim.create(scenario, { batch: !opts });
     sim.runToEnd();
     self.postMessage({ id, ok: true, results: sim.results(opts || {}) });
   } catch (err) {
