@@ -14,13 +14,25 @@ const r = (...p) => join(ROOT, ...p);
 const pkg = JSON.parse(readFileSync(r('package.json'), 'utf8'));
 const alias = { '@tfs/core': r('packages/core/src/index.ts'), '@tfs/store': r('packages/store/src/index.ts') };
 for (const m of readdirSync(r('packages/modules'))) alias[`@tfs/module-${m}`] = r('packages/modules', m, 'src/index.ts');
-const WEB_FILES = ['index.html', 'app.js', 'gfx.js', 'report.js', 'drawing.js', 'worker.js'];
+// the interface: TypeScript in apps/web/src, bundled to app.js (three.js stays external: the page's import map
+// points it at the CDN, the desktop app at its own copy) and worker.js
+const WEB_EXTERNAL = ['three', 'three/addons/*'];
 
+// the engine, from TypeScript modules to one file that works as a browser script, in a Web Worker and with require()
+const ENGINE = r('packages/engine/dist/engine.js');
+async function engine() {
+  await build({ entryPoints: [r('packages/engine/src/index.ts')], outfile: ENGINE, bundle: true, format: 'iife', globalName: '__TFS', target: 'es2020', legalComments: 'none',
+    banner: { js: `/* Terminal flow simulator ${pkg.version}: engine (built from packages/engine/src) */` },
+    footer: { js: 'var CheckinSim = __TFS.api; if (typeof self !== "undefined") self.CheckinSim = CheckinSim; if (typeof module !== "undefined") module.exports = CheckinSim;' } });
+  return ENGINE;
+}
 async function web(out = r('dist/web')) {
+  if (!existsSync(ENGINE)) await engine();
   rmSync(out, { recursive: true, force: true }); mkdirSync(out, { recursive: true });
-  for (const f of WEB_FILES) cpSync(r('apps/web', f), join(out, f));
-  cpSync(r('packages/engine/engine.js'), join(out, 'engine.js'));
-  await build({ entryPoints: [r('apps/web/src/kernel.ts')], outfile: join(out, 'modules.js'), bundle: true, format: 'esm', platform: 'browser', target: 'es2022', alias, legalComments: 'none', banner: { js: `// Terminal flow simulator ${pkg.version}: module system (built from packages/core and packages/modules)` } });
+  cpSync(r('apps/web/index.html'), join(out, 'index.html'));
+  cpSync(ENGINE, join(out, 'engine.js'));
+  await build({ entryPoints: [r('apps/web/src/app.ts')], outfile: join(out, 'app.js'), bundle: true, format: 'esm', platform: 'browser', target: 'es2022', alias, external: WEB_EXTERNAL, legalComments: 'none', banner: { js: `// Terminal flow simulator ${pkg.version}: user interface (built from apps/web/src, packages/core and packages/modules)` } });
+  await build({ entryPoints: [r('apps/web/src/worker.ts')], outfile: join(out, 'worker.js'), bundle: true, format: 'iife', platform: 'browser', target: 'es2022', legalComments: 'none' });
   return out;
 }
 
@@ -50,7 +62,7 @@ async function desktop() {
   await build({ ...common, entryPoints: [r('apps/desktop/src/runner.ts')], outfile: join(out, 'runner.js') });
   writeFileSync(join(out, 'package.json'), JSON.stringify({
     name: 'terminal-flow-simulator', productName: 'Terminal flow simulator', version: pkg.version, main: 'main.js', description: pkg.description, author: 'Airport operations',
-    build: { appId: 'si.airport.terminal-flow-simulator', productName: 'Terminal flow simulator', directories: { output: '../installers' }, files: ['**/*'], win: { target: 'nsis' }, nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true }, mac: { category: 'public.app-category.business' }, linux: { target: 'AppImage' }, electronVersion: pkg.devDependencies.electron },
+    build: { appId: 'si.airport.terminal-flow-simulator', productName: 'Terminal flow simulator', directories: { output: '../installers' }, files: ['**/*'], artifactName: '${productName} Setup ${version}.${ext}', win: { target: [{ target: 'nsis', arch: ['x64'] }], signAndEditExecutable: false }, nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true, createDesktopShortcut: true, createStartMenuShortcut: true, shortcutName: 'Terminal flow simulator' }, mac: { category: 'public.app-category.business' }, linux: { target: 'AppImage' }, electronVersion: pkg.devDependencies.electron },
   }, null, 2));
   return out;
 }
@@ -58,7 +70,8 @@ async function desktop() {
 async function server() {
   const out = r('dist/server'); rmSync(out, { recursive: true, force: true }); mkdirSync(out, { recursive: true });
   await build({ entryPoints: [r('apps/server/src/server.ts')], outfile: join(out, 'server.js'), bundle: true, platform: 'node', target: 'node22', format: 'esm', alias, legalComments: 'none', banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" } });
-  cpSync(r('packages/engine/engine.js'), join(out, 'engine.cjs'));
+  if (!existsSync(ENGINE)) await engine();
+  cpSync(ENGINE, join(out, 'engine.cjs'));
   cpSync(r('apps/server/openapi.yaml'), join(out, 'openapi.yaml'));
   return out;
 }
@@ -72,6 +85,6 @@ async function tests() {
 }
 
 const what = process.argv[2] ?? 'all';
-const jobs = { web, desktop, server, tests };
-const list = what === 'all' ? ['web', 'desktop', 'server', 'tests'] : [what];
+const jobs = { engine, web, desktop, server, tests };
+const list = what === 'all' ? ['engine', 'web', 'desktop', 'server', 'tests'] : [what];
 for (const j of list) { if (!jobs[j]) throw new Error('unknown target ' + j); const t = Date.now(); const o = await jobs[j](); console.log(`${j.padEnd(8)} → ${o.replace(ROOT + '/', '')}  (${Date.now() - t} ms)`); }

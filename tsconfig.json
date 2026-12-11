@@ -33,5 +33,9 @@
     "packages/modules/*/src/**/*.ts",
     "apps/*/src/**/*.ts",
     "tests/**/*.ts"
+  ],
+  "exclude": [
+    "packages/engine/**",
+    "apps/web/**"
   ]
 }

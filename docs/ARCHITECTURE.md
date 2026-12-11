@@ -39,11 +39,11 @@ One simulator, three ways to run it, built from modules that share one scenario 
 
 | Path | What |
 |---|---|
-| `packages/engine/engine.js` | The terminal engine (UMD). Types in `index.d.ts`. Tests in `packages/engine/test`. |
+| `packages/engine/src` | The terminal engine in TypeScript, 16 modules (sim/* are the Sim methods by subject). Built to `packages/engine/dist/engine.js` (browser global, Web Worker, `require()`). Tests in `packages/engine/test`. |
 | `packages/core/src` | `kernel.ts`, `events.ts`, `module.ts`, `scenario.ts`, `store.ts`, `memory-store.ts`, `sync.ts`, `platform.ts` |
 | `packages/store/src/sqlite.ts` | The library on SQLite (WAL mode). |
 | `packages/modules/*` | One folder per module. `finance` works; the others fix interfaces for the specs in `docs/specs`. |
-| `apps/web` | The interface. `src/kernel.ts` is bundled to `modules.js`. |
+| `apps/web` | The interface: `index.html` and `src/*.ts` (app, gfx, report, drawing, worker, kernel), bundled to `app.js` and `worker.js`. |
 | `apps/desktop/src` | `main.ts` (window, `app://` scheme, menus, IPC, library, sync), `preload.ts`, `runner.ts`. |
 | `apps/server` | `src/server.ts`, `openapi.yaml`. |
 | `tools/build.mjs` | Builds `dist/web`, `dist/desktop`, `dist/server`, `build/tests` with esbuild. |
@@ -60,13 +60,9 @@ npm test                 # engine + core tests;  npm run test:ui, npm run test:d
 npm run dist:win         # Windows installer (run on Windows, or on a CI runner with Windows)
 ```
 
-## Engine port to TypeScript
+## TypeScript
 
-The engine (≈2,600 lines) is the part with the most behaviour and the most tests behind it, so it is ported
-last and in slices, each slice behind the existing tests (results must stay identical for the same seed):
-geometry and grids → flow fields and A* → queues and resources → party/body movement → venues and trips →
-results. Until then `index.d.ts` gives TypeScript callers its API. The UI (`app.js`, 2,900 lines) is split
-next into panels (`design/`, `simulate/`, `results/`, `drawing/`) as ES modules, then typed.
+Everything is TypeScript. The engine was split into modules by a script (`tools/split_engine.py`, kept as the record) and checked by running full days with the old and the new engine: the results are byte-identical. Engine and interface compile with loose settings (`strict: false`), the shared packages with `strict: true`. Next: turn on `noImplicitAny` module by module, starting with util, geometry and catalogue, then type the Sim state; split `apps/web/src/app.ts` (3,300 lines) into panels once its shared state is moved into one store.
 
 ## Visualisation in the desktop app
 

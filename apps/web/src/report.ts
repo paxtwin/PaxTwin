@@ -83,7 +83,7 @@ function groupedBars(cats, series, unit) {
   cats.forEach((c, i) => { series.forEach((se, j) => { const v = se.data[i] || 0, h = (H - pt - pb) * v / mx, x = pl + i * gw + 3 + j * (bw + 2); if (v > 0) s += `<rect x="${x.toFixed(1)}" y="${(H - pb - h).toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${se.color}"><title>${esc(c)} · ${esc(se.name)}: ${v}</title></rect>`; }); if (n <= 24) s += `<text x="${pl + i * gw + gw / 2}" y="${H - 8}" text-anchor="middle" font-size="11" fill="${C.mute}">${esc(c)}</text>`; });
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(series.map(s => s.name).join(' and '))} by hour">${s}</svg>` + legend(series);
 }
-function hBars(rows, unit, opts = {}) { // rows: {label, value, base?, target?, color}
+function hBars(rows, unit, opts: any = {}) { // rows: {label, value, base?, target?, color}
   if (!rows.length) return ''; const W = 920, rh = 22, pl = 230, H = rows.length * rh + 30, mx = Math.max(1, ...rows.map(r => Math.max(r.value || 0, r.base || 0, r.target || 0))) * 1.12, x = v => pl + (W - pl - 70) * v / mx;
   let s = `<text x="${pl}" y="12" font-size="11" fill="${C.mute}">${esc(unit)}</text>`;
   rows.forEach((r, i) => {
@@ -124,7 +124,7 @@ function stepChart(series, t0, t1, unit, W = 920) {
   for (const se of series) { let d = '', prev = null; for (const p of se.steps) { const xx = x(p.t).toFixed(1); d += prev == null ? `M${xx},${y(p.open).toFixed(1)}` : `H${xx}V${y(p.open).toFixed(1)}`; prev = p.open; } if (prev != null) d += `H${x(t1).toFixed(1)}`; s += `<path d="${d}" fill="none" stroke="${se.color}" stroke-width="2"/>`; }
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Lanes open over the day">${s}</svg>` + (series.length > 1 ? legend(series) : '');
 }
-export function opsSection(R, scn, opts = {}) {
+export function opsSection(R, scn, opts: any = {}) {
   const O = R.operations; if (!O) return '';
   const al = {}; (scn.airlines || []).forEach(a => { al[a.code] = a.color; }); const fl = {}; (scn.flights || []).forEach(f => { fl[f.id] = f; });
   const colF = b => al[(fl[b.flight] || {}).airline] || C.dep;
@@ -198,6 +198,7 @@ ${base ? '<p class="note">▲▼ show the change against the baseline; green is 
 <h2>What to look at</h2>
 ${F.map(f => `<div class="f ${f.level}"><b><span class="tag ${f.level}">${{ bad: 'Act', warn: 'Watch', info: 'Note', ok: 'Fine' }[f.level]}</span>${esc(f.title)}</b><div class="t">${esc(f.text)}</div></div>`).join('')}
 
+${(extra || []).filter(x => x.top).map(sc => `<h2>${esc(sc.title)}</h2>${sc.html}`).join('')}
 <h2>Traffic</h2>
 <div class="card"><h3>Flights per hour</h3>${groupedBars(hrs.map(h => String(h).padStart(2, '0')), [{ name: 'Departures', color: C.dep, data: perH(R.flights, 'std') }, { name: 'Arrivals', color: C.arr, data: perH(AF, 'sta') }], 'flights')}</div>
 <div class="card"><h3>Passengers per hour (by departure / arrival time)</h3>${groupedBars(hrs.map(h => String(h).padStart(2, '0')), [{ name: 'Departing', color: C.dep, data: paxH(R.flights, 'std') }, { name: 'Arriving', color: C.arr, data: paxH(AF, 'sta') }], 'passengers')}</div>
@@ -238,7 +239,7 @@ ${(R.connectors || []).length ? table(['Link', 'Kind', 'Up', 'Down', 'Mean wait 
 
 ${(images || []).length ? `<h2>Layout and footfall</h2><p class="note">Plan of each floor; the warm overlay shows where people spent most time over the day.</p>${images.map(im => `<div class="img"><h3>${esc(im.title)}</h3><img src="${im.src}" alt="${esc(im.title)}"></div>`).join('')}` : ''}
 
-${(extra || []).map(sc => `<h2>${esc(sc.title)}</h2>${sc.html}`).join('')}
+${(extra || []).filter(x => !x.top).map(sc => `<h2>${esc(sc.title)}</h2>${sc.html}`).join('')}
 <h2>Assumptions</h2>
 <div class="card note">Seed ${esc(scn.params.seed)} · time step ${esc(scn.params.dt)} s · demand ${Math.round((scn.params.demandScale || 1) * 100)}% · passengers arrive on average ${esc(scn.params.showMean)} min before departure (± ${esc(scn.params.showSd)}) · check-in ${esc(scn.params.ciOpen)}–${esc(scn.params.ciClose)} min before departure · walking ${esc(scn.params.walkSpeed)} m/s · personal bubble ${esc(scn.params.bubble)} m · first bag ${esc(scn.params.bagFirst)} min after arrival, unloading ${esc(scn.params.unloadRate)} bags/min · ${Math.round((scn.params.meetShare || 0) * 100)}% of arriving parties met.
 Layout: ${(scn.counters || []).length} counters, ${(scn.kiosks || []).length} kiosks, ${(scn.queues || []).length} queues, ${(scn.stations || []).length} other units, ${lv.length} floor${lv.length > 1 ? 's' : ''}. All figures are from one simulated day with these settings; run several seeds or compare layouts with the same seed before drawing firm conclusions.</div>

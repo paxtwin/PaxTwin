@@ -1,5 +1,26 @@
 # Changelog
 
+## v5.2.0 — 2026-12-11
+New
+- **Your own unit types** (palette → Your unit types): service steps inserted into the journey (where, who, what share, process times, staffed positions, one at a time or whole group), venues (capacity, stay, appetite, spend, behaves like a shop or food), seating and props. Changes apply to every unit made from a type; who uses a service step is fixed per passenger.
+- **3D models**: import a .glb (or self-contained .gltf, up to 25 MB) for a unit type; its size is read (millimetre/centimetre models recognised), fit by stretching or keeping proportions; models travel inside scenario files and the project library (the web version stores them in the browser's IndexedDB).
+- **Several days**: Schedule → Days to simulate (1–14); flights repeat daily unless limited with "Flies on days"; times like 00:40+1; opening hours apply every day; the clock shows D2, D3 … (D0 before midnight of day 1); results by day.
+- **Problems found, with pictures**: queues over target for 3+ minutes, full queues, long toilet queues, crowding over 2 people/m² in open space (every-person detail), missed flights per flight; each with start, end, worst minute, what to try, and a plan picture of that moment with everyone as a dot. Opens by itself after "Run the whole day now"; in the Results panel and the HTML report; "Show on the plan".
+- **KPIs like the professional tools**: IATA level of service (ADRM 10th edition bands for waits and space; holdrooms with seated share), walking distance and time, throughput and facility requirement per process and hour (positions needed at ≤ 85 % busy vs open), results by day; all results tables as CSV (zipped).
+- **Repeat runs**: 2–30 seeds in the background with mean and 95 % confidence range per key figure, and level-of-service grades across runs.
+- **User manual** (Claude Doc, exportable to Word/PDF).
+- **Windows installer** (unsigned NSIS, per-user).
+
+Code
+- **Everything is TypeScript now.** The engine is split into 16 modules (`packages/engine/src`: util, catalogue, geometry, scenario, grid, analyze, sim/core, arrivals, passengers, operations, problems, journey, queues, movement, bodies, results) and built to the same single engine.js; a full day with the TypeScript engine gives byte-identical results to the former JavaScript one (both detail modes). The interface is `apps/web/src/*.ts`, bundled to app.js and worker.js. Engine and interface are type-checked in loose mode (strict mode is the next step); core packages are strict.
+- The whole-day run keeps going when the window is in the background (it no longer depends on animation frames).
+
+Fixes
+- "Colour → women and men" crashed the 3D people drawing (a local variable hid the colour function); found by the TypeScript port.
+- Editing a unit type after its first change was lost (templates were recreated on every change).
+- A queue nobody can walk to (for example a landside step placed past security) made the run crawl: everyone sent there searched for a way again and again and never arrived. Passengers now skip a queue they cannot reach (or use another of the same kind), the run reports it under Problems found with what to change, and a failed path search is not repeated for a minute.
+- The strict type check of the core packages no longer picks up the loosely typed engine and interface.
+
 ## v5.1.0 — 2026-12-11
 - **Exit paths are preferred routes, not rails.** A share of passengers keeps to a drawn exit path (default 75 %), some of them cut across after a random point (default 15 % of those), and the rest take their own shortest way. Defaults under Passengers → Exit paths; each path can set its own shares in its card (blank = default). Who does what is fixed per passenger (from a hash, no random draws), so changing a path doesn't change who the passengers are.
 - Results, the HTML report and the summary for Claude show per path how many followed it, left it part-way or went their own way; the path card shows the running count.

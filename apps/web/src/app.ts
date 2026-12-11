@@ -5,14 +5,15 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import * as GFX from './gfx.js';
-import { buildReport as buildHtmlReport, opsSection } from './report.js';
-import * as DRW from './drawing.js';
-import { createKernel } from './modules.js';
-export const APP_VERSION = '5.1.0';
+import * as GFX from './gfx';
+import { buildReport as buildHtmlReport, opsSection } from './report';
+import * as DRW from './drawing';
+import { createKernel } from './kernel';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+export const APP_VERSION = '5.2.0';
 
-const S = window.CheckinSim;
-const $ = id => document.getElementById(id);
+const S: any = (window as any).CheckinSim;
+const $ = (id: string): any => document.getElementById(id);
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const r1 = v => (Math.round(v * 10) / 10);
 const clone = o => JSON.parse(JSON.stringify(o));
@@ -24,8 +25,9 @@ let frames = 0, drawMode = null;
 // ---------------------------------------------------------------- state
 let scn = S.normalize(loadLocal() || S.defaultScenario());
 // modules (cost and income now; sortation, airside, staff planned): they read the scenario and add results sections
-const DESKTOP = window.desktop && window.desktop.kind === 'desktop' ? window.desktop : null;
+const DESKTOP = (window as any).desktop && (window as any).desktop.kind === 'desktop' ? (window as any).desktop : null;
 let kernel = null;
+setTimeout(() => rehydrateAssets(), 0);
 createKernel(() => scn, () => saveLocal(), DESKTOP ? 'desktop' : 'web', APP_VERSION).then(k => { kernel = k; renderPax(); }).catch(e => console.warn('modules did not load', e));
 let ana = S.analyze(scn);
 let sim = null;
@@ -40,8 +42,10 @@ let colorBy = 'area', heatMode = 'off';
 const tex = { floor: null, wall: null, tile: 1.2 };
 
 function loadLocal() { try { const t = localStorage.getItem(LS_KEY); return t ? S.normalize(JSON.parse(t)) : null; } catch (e) { return null; } }
-function saveLocal() { try { localStorage.setItem(LS_KEY, JSON.stringify(scn)); } catch (e) { } }
-function toast(msg, ms) { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('on'), ms || 2600); }
+// model files are kept in IndexedDB (rehydrated on start); local storage only holds the scenario itself
+function stripAssets(x) { return x.assets && x.assets.some(a => a.data) ? Object.assign({}, x, { assets: x.assets.map(a => Object.assign({}, a, { data: undefined })) }) : x; }
+function saveLocal() { try { for (const a of scn.assets || []) if (a.data && !a.stored) { IDB.put(a.sha256, a.data); a.stored = true; } localStorage.setItem(LS_KEY, JSON.stringify(stripAssets(scn))); } catch (e) { } }
+function toast(msg, ms?) { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout((toast as any)._t); (toast as any)._t = setTimeout(() => t.classList.remove('on'), ms || 2600); }
 function pushUndo() { undoStack.push(JSON.stringify(scn)); if (undoStack.length > 60) undoStack.shift(); redoStack.length = 0; }
 function undo() { if (!undoStack.length) return toast('Nothing to undo'); redoStack.push(JSON.stringify(scn)); scn = S.normalize(JSON.parse(undoStack.pop())); pruneSel(); commit('layout', { noUndo: true }); renderSimPanels(); toast('Undone'); }
 function redo() { if (!redoStack.length) return toast('Nothing to redo'); undoStack.push(JSON.stringify(scn)); scn = S.normalize(JSON.parse(redoStack.pop())); pruneSel(); commit('layout', { noUndo: true }); renderSimPanels(); toast('Redone'); }
@@ -62,7 +66,7 @@ catch (e) { $('loading').textContent = 'This browser could not start WebGL graph
 $('loading').remove();
 renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-const scene = new THREE.Scene();
+const scene: any = new THREE.Scene();
 scene.background = new THREE.Color('#e9ebee');
 const hemi = new THREE.HemisphereLight(0xffffff, 0x8d939b, 1.6); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 1.5); sun.position.set(30, 60, 50); scene.add(sun); scene.add(sun.target);
@@ -108,10 +112,10 @@ const camPersp = new THREE.PerspectiveCamera(50, 1, 0.1, 2000); camPersp.rotatio
 const aoCam = new THREE.PerspectiveCamera(); // same view, but without labels and glass, so they don't cast ambient occlusion
 camPlan.layers.enable(1);
 const plan = { cx: 50, cz: 37.5, zoom: 8 };
-const orbit = { yaw: 0.35, pitch: 0.72, dist: 95, tx: 50, tz: 37.5 };
+const orbit: any = { yaw: 0.35, pitch: 0.72, dist: 95, tx: 50, tz: 37.5 };
 const walk = { x: 50, z: 70, yaw: 0, pitch: -0.05, keys: {}, lv: 'L0', y: 0, ride: null };
 
-const M = {
+const M: any = {
   floor: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 }),
   wall: new THREE.MeshStandardMaterial({ color: 0xd4d8dd, roughness: 0.9, side: THREE.DoubleSide }),
   desk: new THREE.MeshStandardMaterial({ color: 0xf3f2ef, roughness: 0.6 }),
@@ -191,7 +195,7 @@ function sizeLabels() {
   const k = view === 'plan' ? Math.max(1, 20 / plan.zoom) : view === 'walk' ? 0.3 : 1;
   for (const s of labels) { s.visible = showLabels || view === 'plan'; const hh = s.userData.base * k; s.scale.set(hh * s.userData.aspect, hh, 1); s.material.depthTest = view === 'walk'; }
 }
-function boxAt(parent, mat, cx, cz, rot, lx, lz, w, d, h, y0) {
+function boxAt(parent, mat, cx, cz, rot, lx, lz, w, d, h, y0?) {
   const m = new THREE.Mesh(G.box, mat); const p = S.tf({ x: cx, z: cz, rot }, lx, lz);
   m.position.set(p[0], (y0 || 0) + h / 2, p[1]); m.scale.set(w, h, d); m.rotation.y = -rot * Math.PI / 180; m.castShadow = !mat.transparent; m.receiveShadow = true; parent.add(m); return m;
 }
@@ -204,7 +208,7 @@ const WM = {
 function wallPiece(parent, A, B, kind, th, h, mat) {
   const dx = B[0] - A[0], dz = B[1] - A[1], len = Math.hypot(dx, dz); if (len < 0.02) return;
   const ang = -Math.atan2(dz, dx), cx = (A[0] + B[0]) / 2, cz = (A[1] + B[1]) / 2;
-  const box = (m, y0, hh, t, along, l) => { const b = new THREE.Mesh(G.box, m); b.scale.set(l == null ? len : l, hh, t); b.rotation.y = ang; const o = along || 0; b.position.set(cx + Math.cos(-ang) * o, y0 + hh / 2, cz + Math.sin(-ang) * o); b.castShadow = !m.transparent; b.receiveShadow = true; parent.add(b); return b; };
+  const box = (m, y0, hh, t, along?, l?) => { const b = new THREE.Mesh(G.box, m); b.scale.set(l == null ? len : l, hh, t); b.rotation.y = ang; const o = along || 0; b.position.set(cx + Math.cos(-ang) * o, y0 + hh / 2, cz + Math.sin(-ang) * o); b.castShadow = !m.transparent; b.receiveShadow = true; parent.add(b); return b; };
   if (kind === 'wall' || h < 1.2) { box(mat || WM.panel, 0, h, th); return; }
   const sill = kind === 'window' ? Math.min(0.9, h * 0.3) : 0.08, head = kind === 'window' ? Math.max(sill + 0.8, Math.min(h, 2.7)) : h - 0.08;
   box(WM.panel, 0, sill, th); box(WM.glass, sill, head - sill, 0.03); if (head < h - 0.01) box(kind === 'window' ? WM.panel : WM.frame, head, h - head, th);
@@ -220,7 +224,7 @@ function buildStaff() { // check-in agents and border police, as real figures in
   const byLv = {}; for (const st of staff) (byLv[st[0]] || (byLv[st[0]] = [])).push(st);
   for (const lv in byLv) {
     const list = byLv[lv], out = {};
-    for (const [k, geo] of Object.entries(HG)) { const cap = list.length * (k === 'thigh' || k === 'shin' || k === 'arm' ? 2 : 1); const m = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ roughness: 0.8, vertexColors: true }), cap); m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3); m.castShadow = isReal(); m.frustumCulled = false; m.userData.ownGeo = false; out[k] = { mesh: m, a: m.instanceMatrix.array, c: m.instanceColor.array, cap, n: 0 }; LG(lv).add(m); disposables.push(m.material); }
+    for (const [k, geo] of Object.entries<any>(HG)) { const cap = list.length * (k === 'thigh' || k === 'shin' || k === 'arm' ? 2 : 1); const m = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ roughness: 0.8, vertexColors: true }), cap); m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3); m.castShadow = isReal(); m.frustumCulled = false; m.userData.ownGeo = false; out[k] = { mesh: m, a: m.instanceMatrix.array, c: m.instanceColor.array, cap, n: 0 }; LG(lv).add(m); disposables.push(m.material); }
     const uni = new THREE.Color('#1b2a44'), shirt = new THREE.Color('#d9dde2');
     list.forEach(([, x, z, rot, seed], i) => {
       const a = rot * Math.PI / 180, n0 = {}; for (const k in out) n0[k] = out[k].n;
@@ -460,11 +464,12 @@ function buildStations() {
       boxAt(TG, off ? SM.off : M.desk, o.x, o.z, r, 0, 0, o.w, o.d * 0.55, 0.9, 0);
       boxAt(TG, M.conveyor, o.x, o.z, r, 0, o.d * 0.35, o.w * 0.9, o.d * 0.3, 0.05, 0.75);
       if (!off) { const p = S.tf(o, 0, -o.d / 2 - 0.3); staff.push([lvOfO(o), p[0], p[1], (o.rot || 0), o.id]); }
+    } else if (k.startsWith('tpl:')) { tplUnit(TG, tplOf(k), o, off);
     } else if (k === 'gate') {
       boxAt(TG, M.desk, o.x, o.z, r, 0, 0, o.w, o.d, 1.05); boxAt(TG, off ? SM.off : SM.gate, o.x, o.z, r, 0, o.d / 2 + 0.01, o.w, 0.03, 1.0);
       boxAt(TG, SM.frame, o.x, o.z, r, o.w / 2 + 0.3, 0, 0.12, 0.12, 2.4); boxAt(TG, SM.gate, o.x, o.z, r, o.w / 2 + 0.3, 0.07, 0.9, 0.04, 0.5, 2.0);
     }
-    const l = makeLabel(o.name || o.id, { size: k === 'gate' ? 1.2 : k === 'carousel' ? 1.0 : 0.5, bg: off ? '#a3abb4' : ST_COL[k] || '#101418', fg: '#fff' });
+    const l = makeLabel(o.name || o.id, { size: k === 'gate' ? 1.2 : k === 'carousel' ? 1.0 : 0.5, bg: off ? '#a3abb4' : ST_COL[k] || (tplOf(k) || {}).color || '#101418', fg: '#fff' });
     const p = S.tf(o, 0, k === 'gate' ? 0 : 0); l.position.set(p[0], k === 'gate' ? 3 : 2.3, p[1]); TG.add(l);
   }
 }
@@ -487,6 +492,7 @@ function buildObjects() {
   const adMat = () => { if (!isReal()) return OM.adFace; const t = GFX.posterTexture(adN++); const m = new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.75, roughness: 0.3 }); disposables.push(t, m); return m; };
   for (const o of scn.objects) {
     TG = LG(o); const r = o.rot || 0;
+    if (o.type && o.type.startsWith('tpl:')) { const T = tplOf(o.type); if (T && T.kind === 'prop' && T.walkable && !T.model) { const m = new THREE.Mesh(G.plane, tplMat(T)); const c = S.tf(o, 0, 0); m.position.set(c[0], 0.007, c[1]); m.rotation.y = -r * Math.PI / 180; m.scale.set(o.w, 1, o.d); TG.add(m); } else tplUnit(TG, T, o, false); continue; }
     if (o.type === 'bench') { boxAt(TG, OM.bench, o.x, o.z, r, 0, 0, o.w, o.d, 0.08, 0.38); boxAt(TG, OM.benchLeg, o.x, o.z, r, -o.w / 2 + 0.15, 0, 0.08, o.d * 0.8, 0.38); boxAt(TG, OM.benchLeg, o.x, o.z, r, o.w / 2 - 0.15, 0, 0.08, o.d * 0.8, 0.38); }
     else if (o.type === 'planter') { boxAt(TG, OM.planter, o.x, o.z, r, 0, 0, o.w, o.d, 0.6); boxAt(TG, OM.leaves, o.x, o.z, r, 0, 0, o.w * 0.85, o.d * 0.85, 0.7, 0.6); }
     else if (o.type === 'table') { boxAt(TG, OM.table, o.x, o.z, r, 0, 0, o.w, o.d, 0.05, 0.7); boxAt(TG, OM.benchLeg, o.x, o.z, r, 0, 0, 0.1, 0.1, 0.7); }
@@ -524,8 +530,9 @@ function buildVenues() {
     boxAt(TG, off ? OM.block : OM.sign, v.x, v.z, r, 0, hd + 0.05, v.w * 0.6, 0.12, 0.5, H - 0.6);
     if (v.kind === 'food') for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) boxAt(TG, OM.table, v.x, v.z, r, (i - 1.5) * v.w / 4.5, (j - 0.5) * v.d / 2.5, 0.8, 0.8, 0.05, 0.7);
     if (v.kind === 'shop') for (let i = 0; i < 3; i++) boxAt(TG, OM.planter, v.x, v.z, r, (i - 1) * v.w / 3.5, -hd * 0.2, v.w / 5, 0.6, 1.4);
+    if (v.kind.startsWith('tpl:')) { const T = tplOf(v.kind); if (T && T.model) tplUnit(TG, Object.assign({}, T, { h: Math.min(T.h, H - 0.4) }), { x: v.x, z: v.z, rot: r, w: v.w * 0.8, d: v.d * 0.7 }, off, true); }
     if (v.kind === 'lounge') for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) boxAt(TG, OM.bench, v.x, v.z, r, (i - 1.5) * v.w / 4.6, (j - 1) * v.d / 3.4, 1.6, 0.8, 0.45);
-    const l = makeLabel(`${v.name || S.VENUE_TYPES[v.kind].name} · ${v.capacity}`, { size: 0.7, bg: off ? '#a3abb4' : VEN_COL[v.kind] || '#101418', fg: '#fff' });
+    const l = makeLabel(`${v.name || (S.VENUE_TYPES[v.kind] || {}).name || v.kind} · ${v.capacity}`, { size: 0.7, bg: off ? '#a3abb4' : VEN_COL[v.kind] || (tplOf(v.kind) || {}).color || '#101418', fg: '#fff' });
     const lp = S.tf(v, 0, hd); l.position.set(lp[0], H + 0.6, lp[1]); TG.add(l);
   }
 }
@@ -573,7 +580,7 @@ const LM = { line: new THREE.LineBasicMaterial({ color: 0x8a939d, transparent: t
 const NODE_G = new THREE.CircleGeometry(0.35, 20).rotateX(-Math.PI / 2);
 function unitOf(id) { return findObj('counter', id) || findObj('kiosk', id) || findObj('station', id); }
 function unitKind(u) { if (!u) return null; if (scn.counters.includes(u)) return u.mode === 'closed' ? null : u.mode; if (scn.kiosks.includes(u)) return 'kiosk'; return u.kind === 'gate' ? 'board' : u.kind; }
-function buildLinks(rubber) {
+function buildLinks(rubber?) {
   linkGroup.traverse(o => { if (o.geometry && o.geometry !== NODE_G) o.geometry.dispose(); }); linkGroup.clear();
   if (view !== 'plan') return;
   linkGroup.position.y = elevOf(activeLv);
@@ -645,7 +652,7 @@ function updateBroken() {
 }
 // people: one instanced mesh per body part, posed every frame
 const HG = GFX.humanGeometries(), NP = 9000;
-const HUM = {};
+const HUM: any = {};
 for (const [k, geo, rough, cap] of [['torso', HG.torso, 0.88, NP], ['head', HG.head, 0.55, NP], ['hair', HG.hair, 0.75, NP], ['hairL', HG.hairL, 0.75, NP], ['thigh', HG.thigh, 0.85, NP * 2], ['shin', HG.shin, 0.85, NP * 2], ['arm', HG.arm, 0.88, NP * 2]]) {
   const mesh = inst(geo, new THREE.MeshStandardMaterial({ roughness: rough, vertexColors: true }), cap, true);
   HUM[k] = { mesh, a: mesh.instanceMatrix.array, c: mesh.instanceColor.array, cap, n: 0 };
@@ -702,7 +709,7 @@ function updateDynamic() {
   const cnt = { s: 0, t: 0, b: 0, tb: 0, cb: 0 };
   for (const k in HUM) HUM[k].n = 0;
   const arr = { s: D.s.instanceMatrix.array, t: D.t.instanceMatrix.array, b: D.b.instanceMatrix.array, tb: D.tb.instanceMatrix.array, cb: D.cb.instanceMatrix.array };
-  const col = { s: D.s.instanceColor.array, t: D.t.instanceColor.array, b: D.b.instanceColor.array, tb: D.tb.instanceColor.array, cb: D.cb.instanceColor.array };
+  const colArr = { s: D.s.instanceColor.array, t: D.t.instanceColor.array, b: D.b.instanceColor.array, tb: D.tb.instanceColor.array, cb: D.cb.instanceColor.array };
   const key = ['p', 's', 't', 'b', 'tb', 'cb'];
   const actE = elevOf(activeLv), natural = colorBy === 'natural', T = sim.t, steel = new THREE.Color(1, 1, 1);
   for (const p of sim.active) {
@@ -731,7 +738,7 @@ function updateDynamic() {
       const k = key[t]; const i = cnt[k]; if (i >= CAP[k]) return; cnt[k]++;
       const a = arr[k], o = i * 16;
       GFX.setM(a, o, x, pe + (t === 4 ? it.h : 0), z, sn, cs, 0, 1);
-      const c = t === 2 ? steel : GFX.pick(GFX.PALETTE.luggage, p.id, ci++), ca = col[k]; ca[i * 3] = c.r; ca[i * 3 + 1] = c.g; ca[i * 3 + 2] = c.b;
+      const c = t === 2 ? steel : GFX.pick(GFX.PALETTE.luggage, p.id, ci++), ca = colArr[k]; ca[i * 3] = c.r; ca[i * 3 + 1] = c.g; ca[i * 3 + 2] = c.b;
     });
   }
   for (const k in D) { D[k].count = cnt[k]; D[k].instanceMatrix.needsUpdate = true; if (D[k].instanceColor) D[k].instanceColor.needsUpdate = true; }
@@ -742,7 +749,7 @@ function updateDynamic() {
 let heatMesh = null, heatTex = null;
 // live heat: density right now (people per m²), or a fading trail of where people walked over the last ten minutes
 const LIVE = { tex: null, mesh: null, w: 0, d: 0, cnt: null, acc: null, tmp: null, lastT: null, lv: null };
-const DENS_STOPS = [[0.15, [255, 236, 179, 70]], [0.4, [255, 204, 92, 140]], [0.7, [245, 144, 40, 175]], [1.0, [222, 74, 26, 200]], [1.5, [176, 26, 0, 215]], [2.2, [110, 0, 60, 230]]];
+const DENS_STOPS: any[] = [[0.15, [255, 236, 179, 70]], [0.4, [255, 204, 92, 140]], [0.7, [245, 144, 40, 175]], [1.0, [222, 74, 26, 200]], [1.5, [176, 26, 0, 215]], [2.2, [110, 0, 60, 230]]];
 function densColor(v, out, o) {
   if (v < DENS_STOPS[0][0] * 0.5) { out[o + 3] = 0; return; }
   let a = DENS_STOPS[0], b = DENS_STOPS[DENS_STOPS.length - 1];
@@ -913,7 +920,7 @@ function followStep(dt) {
   if (p.lv !== activeLv && !gone) { activeLv = p.lv; syncLvSel(); applyLevelVis(); }
   // heading, smoothed so the camera doesn't jitter when people shuffle in a queue
   const sp = Math.hypot(p.vx || 0, p.vz || 0), hx = sp > 0.15 ? p.vx / sp : (p.hx || 0), hz = sp > 0.15 ? p.vz / sp : (p.hz || -1);
-  const target = Math.atan2(-hx, -hz); let d = target - follow.yaw; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
+  const target: any = Math.atan2(-hx, -hz); let d = target - follow.yaw; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
   follow.yaw += d * Math.min(1, dt * (sp > 0.15 ? 2.5 : 0.8));
   const k = Math.min(1, dt * 6);
   if (view === 'plan') { plan.cx += (p.x - plan.cx) * k; plan.cz += (p.z - plan.cz) * k; updatePlanCam(); }
@@ -929,10 +936,10 @@ const STEP_NAME = Object.assign({}, S.KIND_NAMES, { wait: 'Wait airside', board:
 const mmss = s => { s = Math.max(0, Math.round(s)); const m = Math.floor(s / 60); return m >= 60 ? Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') + ' min' : m + ' min'; };
 function doingNow(p) {
   if (p.state === 'claim') return p.bagReady > sim.t ? `At the belt, waiting for ${p.claimBags} bag${p.claimBags > 1 ? 's' : ''} (${mmss(p.bagReady - sim.t)} to go)` : 'Taking bags off the belt';
-  if (p.arr && p.state === 'gone') return `Left the building at ${S.fmtT(p.tExit).slice(0, 5)}`;
+  if (p.arr && p.state === 'gone') return `Left the building at ${S.fmtT(p.tExit).replace(/:\d\d$/, "")}`;
   if (p.arr && p.state === 'walk' && p.goal === 'claim') return 'Walking to the baggage belt';
   if (p.arr && p.state === 'walk' && p.goal === 'exit') return 'Walking to the exit';
-  if (p.state === 'gone') return p.boarded ? `Boarded at ${S.fmtT(p.tExit).slice(0, 5)}` : p.missed ? `Missed the flight (${S.fmtT(p.tExit).slice(0, 5)})` : p.escort ? `Went home at ${S.fmtT(p.tExit).slice(0, 5)}` : `Left the terminal at ${S.fmtT(p.tExit).slice(0, 5)}`;
+  if (p.state === 'gone') return p.boarded ? `Boarded at ${S.fmtT(p.tExit).replace(/:\d\d$/, "")}` : p.missed ? `Missed the flight (${S.fmtT(p.tExit).replace(/:\d\d$/, "")})` : p.escort ? `Went home at ${S.fmtT(p.tExit).replace(/:\d\d$/, "")}` : `Left the terminal at ${S.fmtT(p.tExit).replace(/:\d\d$/, "")}`;
   if (p.escort) return p.state === 'bye' ? 'Saying goodbye' : p.goal === 'exit' ? 'Walking home' : 'Accompanying the party';
   if (p.greeter) return p.state === 'greet' ? 'Welcoming their party' : p.state === 'await' ? `Waiting for ${p.f} to come out${p.tReady ? ' · ' + mmss(sim.t - p.tReady) + ' so far' : ''}` : p.goal === 'exit' ? 'Leaving with their party' : 'Walking to the meeting point';
   if (p.state === 'await') return 'Looking for whoever came to meet them';
@@ -963,7 +970,7 @@ function renderFollow() {
   const f = scn.flights.find(x => x.id === p.f) || scn.arrivals.find(x => x.id === p.f), al = scn.airlines.find(a => a.code === p.al), gate = p.arr ? (sim.carOf[p.f] ? 'belt ' + ((findObj('station', sim.carOf[p.f]) || {}).name || '') : '') : sim.gateOf[p.f] ? (findObj('station', sim.gateOf[p.f]) || {}).name : '';
   const std = f && !p.arr ? S.hm(f.std) : null, bags = p.arr && p.claimBags ? p.claimBags : p.bags || 0;
   const who = p.escort ? `${p.size} well-wisher${p.size > 1 ? 's' : ''}` : p.greeter ? `${p.size} welcomer${p.size > 1 ? 's' : ''}` : p.size === 1 ? 'Travelling alone' : `Party of ${p.size}`;
-  const pers = p.persona && S.PERSONAS[p.persona] ? S.PERSONAS[p.persona].name : '', needs = p.need ? Object.entries(p.need).map(([k, v]) => `${k}${v > 1 ? ' ×' + v : ''}`).join(', ') : '';
+  const pers = p.persona && S.PERSONAS[p.persona] ? S.PERSONAS[p.persona].name : '', needs = p.need ? Object.entries<any>(p.need).map(([k, v]) => `${k}${v > 1 ? ' ×' + v : ''}`).join(', ') : '';
   let steps = '';
   if (!p.escort && !p.greeter) {
     const recByKind = {}; for (const r of p.rec || []) recByKind[r.kind] = r;
@@ -981,10 +988,10 @@ function renderFollow() {
     ${pers ? `<div class="note">${esc(pers)}${needs ? ' · stopped at: ' + esc(needs) : ''}${p.meet && !p.greeter ? ' · being met' : ''}</div>` : p.meet && !p.greeter ? '<div class="note">Someone is coming to meet them</div>' : ''}
     <div class="st">${esc(doingNow(p))}</div>
     ${steps}
-    <div class="note">In the terminal ${mmss(inT)} (arrived ${S.fmtT(p.tArr).slice(0, 5)})${std != null && p.state !== 'gone' ? ` · departure in ${mmss(std - sim.t)}` : ''}</div>`);
+    <div class="note">In the terminal ${mmss(inT)} (arrived ${S.fmtT(p.tArr).replace(/:\d\d$/, "")})${std != null && p.state !== 'gone' ? ` · departure in ${mmss(std - sim.t)}` : ''}</div>`);
   put('fbtn', `<div class="row" style="margin-top:8px;flex-wrap:wrap">${view === 'walk' ? `<button class="btn sm" data-fl="eyes" aria-pressed="${follow.mode === 'eyes'}">Their eyes</button><button class="btn sm" data-fl="behind" aria-pressed="${follow.mode === 'behind'}">Behind them</button>` : `<button class="btn sm" data-fl="walk">Ride along in 3D</button>`}<button class="btn sm" data-fl="next">Another</button><button class="btn sm" data-fl="stop">Stop (Esc)</button></div>`);
 }
-$('follow').addEventListener('click', ev => {
+$('follow').addEventListener('click', (ev: any) => {
   const b = ev.target.closest('button'); if (!b) return; const a = b.dataset.fl;
   if (a === 'stop') stopFollow(); else if (a === 'next') followRandom();
   else if (a === 'eyes' || a === 'behind') { follow.mode = a; renderFollow(); }
@@ -993,9 +1000,9 @@ $('follow').addEventListener('click', ev => {
 
 // ---------------------------------------------------------------- input
 let drag = null;
-canvas.addEventListener('contextmenu', e => e.preventDefault());
-const snapW = (w, prev, shift) => snapPt(w, prev, shift);
-canvas.addEventListener('pointerdown', ev => {
+canvas.addEventListener('contextmenu', (e: any) => e.preventDefault());
+const snapW = (w, prev?, shift?) => snapPt(w, prev, shift);
+canvas.addEventListener('pointerdown', (ev: any) => {
   canvas.setPointerCapture(ev.pointerId);
   const w = screenToWorld(ev);
   if (view === 'walk') {
@@ -1038,7 +1045,7 @@ canvas.addEventListener('pointerdown', ev => {
   marquee = { a: w, b: w }; drag = { mode: 'marquee', moved: 0, x: ev.clientX, y: ev.clientY };
 });
 canvas.addEventListener('pointerleave', () => { if (!drag) cursorW = null; });
-canvas.addEventListener('pointermove', ev => {
+canvas.addEventListener('pointermove', (ev: any) => {
   if (view === 'plan') cursorW = screenToWorld(ev);
   if (!drag) return;
   const dx = ev.clientX - (drag.x || 0), dy = ev.clientY - (drag.y || 0);
@@ -1051,7 +1058,7 @@ canvas.addEventListener('pointermove', ev => {
   }
   if (drag.mode === 'wall') {
     const w = screenToWorld(ev), sn = v => snap ? Math.round(v / snap) * snap : v, o = drag.o;
-    const fs = scn.dims.includes(o) ? featureSnap(w, o) : null;
+    const fs: any = scn.dims.includes(o) ? featureSnap(w, o) : null;
     if (drag.vi >= 0) o.points[drag.vi] = fs ? fs.slice() : [+sn(w[0]).toFixed(2), +sn(w[1]).toFixed(2)];
     else { const ddx = sn(w[0] - drag.start[0]), ddz = sn(w[1] - drag.start[1]); o.points = drag.orig.map(p => [+(p[0] + ddx).toFixed(2), +(p[1] + ddz).toFixed(2)]); }
     drag.moved++; liveLayout(); return;
@@ -1075,7 +1082,7 @@ canvas.addEventListener('pointermove', ev => {
 });
 // ---- drawing freeform walls: click corners, double-click or Enter to finish, Esc to cancel
 const drawGroup = new THREE.Group(); scene.add(drawGroup);
-function drawRefresh(hover) {
+function drawRefresh(hover?) {
   drawGroup.traverse(o => { if (o.geometry && o.geometry !== G.box) o.geometry.dispose(); }); drawGroup.clear(); if (!drawMode) return;
   drawGroup.position.y = elevOf(activeLv);
   const pts = drawMode.points.concat(hover ? [hover] : []);
@@ -1133,8 +1140,8 @@ function finishDraw() {
   scn.walls.push(w); sel = { type: 'wall', id: w.id }; multi = [sel]; commit('layout', { noUndo: true }); toast('Wall added · drag a corner to reshape it, or the wall to move it');
 }
 function cancelDraw() { drawMode = null; drawRefresh(); $('help').style.display = 'none'; setToolUI(tool); }
-canvas.addEventListener('mousemove', ev => { if (drawMode) { drawMode.shift = ev.shiftKey; drawRefresh(snapPt(screenToWorld(ev), drawMode.points[drawMode.points.length - 1], ev.shiftKey)); } });
-canvas.addEventListener('pointerup', ev => {
+canvas.addEventListener('mousemove', (ev: any) => { if (drawMode) { drawMode.shift = ev.shiftKey; drawRefresh(snapPt(screenToWorld(ev), drawMode.points[drawMode.points.length - 1], ev.shiftKey)); } });
+canvas.addEventListener('pointerup', (ev: any) => {
   if (!drag) return;
   setToolUI(tool);
   if (drag.mode === 'measure') {
@@ -1146,7 +1153,7 @@ canvas.addEventListener('pointerup', ev => {
     const m = marquee; marquee = null; drag = null;
     if (!m || Math.hypot(m.b[0] - m.a[0], m.b[1] - m.a[1]) * plan.zoom < 5) { if (!ev.shiftKey) setSel(null); return; }
     const x0 = Math.min(m.a[0], m.b[0]), x1 = Math.max(m.a[0], m.b[0]), z0 = Math.min(m.a[1], m.b[1]), z1 = Math.max(m.a[1], m.b[1]), got = ev.shiftKey ? selList().slice() : [];
-    for (const t of Object.keys(TYPE_NAMES)) for (const o of coll(t)) { if (t === 'connector' ? (o.from !== activeLv && o.to !== activeLv) : lvOfO(o) !== activeLv) continue; const b = boxOf({ type: t, id: o.id }); if (b && b.x0 >= x0 && b.x1 <= x1 && b.z0 >= z0 && b.z1 <= z1 && !got.some(g => g.type === t && g.id === o.id)) got.push({ type: t, id: o.id }); }
+    for (const t of Object.keys(TYPE_NAMES)) for (const o of coll(t)) { if (t === 'connector' ? (o.from !== activeLv && o.to !== activeLv) : lvOfO(o) !== activeLv) continue; const b: any = boxOf({ type: t, id: o.id }); if (b && b.x0 >= x0 && b.x1 <= x1 && b.z0 >= z0 && b.z1 <= z1 && !got.some(g => g.type === t && g.id === o.id)) got.push({ type: t, id: o.id }); }
     multi = got; sel = got[got.length - 1] || null; buildSelection(); buildLinks(); renderSelCard(); renderOutline(); if (got.length) showTab('insp'); return;
   }
   if (drag.mode === 'gmove') { if (drag.moved) commit('layout', { noUndo: true }); else undoStack.pop(); drag = null; return; }
@@ -1157,8 +1164,8 @@ canvas.addEventListener('pointerup', ev => {
   else if (drag.mode === 'orbit' && drag.moved < 4) setSel(pick(drag.w), drag.shift && mode === 'design');
   drag = null;
 });
-document.addEventListener('mousemove', ev => { if (document.pointerLockElement === canvas && view === 'walk') { walk.yaw -= ev.movementX * 0.0025; walk.pitch = Math.max(-1.3, Math.min(1.3, walk.pitch - ev.movementY * 0.0025)); } });
-canvas.addEventListener('wheel', ev => {
+document.addEventListener('mousemove', (ev: any) => { if (document.pointerLockElement === canvas && view === 'walk') { walk.yaw -= ev.movementX * 0.0025; walk.pitch = Math.max(-1.3, Math.min(1.3, walk.pitch - ev.movementY * 0.0025)); } });
+canvas.addEventListener('wheel', (ev: any) => {
   ev.preventDefault();
   if (view === 'plan') { const before = screenToWorld(ev); plan.zoom = Math.min(120, Math.max(2, plan.zoom * Math.exp(-ev.deltaY * 0.0015))); const r = canvas.getBoundingClientRect(); plan.cx = before[0] - (ev.clientX - r.left - r.width / 2) / plan.zoom; plan.cz = before[1] - (ev.clientY - r.top - r.height / 2) / plan.zoom; updatePlanCam(); sizeLabels(); }
   else if (view === 'orbit') orbit.dist = Math.min(400, Math.max(5, orbit.dist * Math.exp(ev.deltaY * 0.0012)));
@@ -1167,8 +1174,8 @@ let liveRaf = 0;
 function liveLayout() { if (liveRaf) return; liveRaf = requestAnimationFrame(() => { liveRaf = 0; if (drag && drag.o && sel && sel.type === 'queue') ana.geo[drag.o.id] = S.queueGeometry(drag.o); if (drag && drag.items) for (const it of drag.items) if (it.s.type === 'queue') ana.geo[it.o.id] = S.queueGeometry(it.o); buildStatic(); renderSelCard(); }); }
 
 const typing = el => el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA');
-document.addEventListener('keydown', ev => {
-  if (typing(document.activeElement)) { if (ev.key === 'Escape') document.activeElement.blur(); return; }
+document.addEventListener('keydown', (ev: any) => {
+  if (typing(document.activeElement)) { if (ev.key === 'Escape') (document.activeElement as HTMLElement).blur(); return; }
   if ($('modal').classList.contains('on')) { if (ev.key === 'Escape') $('modal').classList.remove('on'); return; }
   if ((follow || followPick) && ev.key === 'Escape') { stopFollow(); return; }
   const k = ev.key.toLowerCase(), mod = ev.ctrlKey || ev.metaKey;
@@ -1202,7 +1209,7 @@ document.addEventListener('keydown', ev => {
   else if (k === 'r') rotateSel(ev.shiftKey ? -15 : 15);
   else if (k.startsWith('arrow')) { ev.preventDefault(); pushUndo(); const st = ev.shiftKey ? 1 : 0.1; const dx = k === 'arrowleft' ? -st : k === 'arrowright' ? st : 0, dz = k === 'arrowup' ? -st : k === 'arrowdown' ? st : 0; for (const s of L) moveBy(s, dx, dz); commit('layout', { noUndo: true }); }
 });
-document.addEventListener('keyup', ev => { walk.keys[ev.key.toLowerCase()] = false; if (ev.key === ' ' && spaceDown) { spaceDown = false; setToolUI(tool); } });
+document.addEventListener('keyup', (ev: any) => { walk.keys[ev.key.toLowerCase()] = false; if (ev.key === ' ' && spaceDown) { spaceDown = false; setToolUI(tool); } });
 window.addEventListener('blur', () => { walk.keys = {}; });
 
 function walkStep(dt) {
@@ -1218,7 +1225,7 @@ function walkStep(dt) {
       const p = pts[end]; if (Math.hypot(p[0] - walk.x, p[1] - walk.z) < 0.9) { const q = pts[other]; walk.ride = { a: [walk.x, walk.z, walk.y], b: [q[0] + (q[0] - p[0]) * 0.05, q[1] + (q[1] - p[1]) * 0.05, elevOf(there)], toLv: there, f: 0, dur: c.kind === 'lift' ? 6 : 5 }; toast(c.name || 'Riding…', 1500); return; }
     }
   }
-  const K = walk.keys, sp = (K.shift ? 4.2 : 1.5) * dt;
+  const K: any = walk.keys, sp = (K.shift ? 4.2 : 1.5) * dt;
   let f = (K.w || K.arrowup ? 1 : 0) - (K.s || K.arrowdown ? 1 : 0), s = (K.d || K.arrowright ? 1 : 0) - (K.a || K.arrowleft ? 1 : 0);
   if (!f && !s) return; const l = Math.hypot(f, s); f /= l; s /= l;
   const sy = Math.sin(walk.yaw), cy = Math.cos(walk.yaw);
@@ -1229,23 +1236,23 @@ function walkStep(dt) {
 
 // ---------------------------------------------------------------- simulation control
 let replayJob = 0;
-function resetSim(toTime) {
+function resetSim(toTime?) {
   sim = S.create(scn); const job = ++replayJob;
-  $('tStart').textContent = S.fmtT(sim.t0).slice(0, 5); $('tEnd').textContent = S.fmtT(sim.t1).slice(0, 5);
+  $('tStart').textContent = S.fmtT(sim.t0).replace(/:\d\d$/, ""); $('tEnd').textContent = S.fmtT(sim.t1).replace(/:\d\d$/, "");
   buildHeatPlane(); updateDynamic(); hud(); renderResults(true);
   if (toTime && toTime > sim.t0 + 30) { // replay to where we were, in slices so the page stays responsive
     const wasPlaying = playing; playing = false; updatePlayBtn(); const me = sim;
-    const tick = () => { if (job !== replayJob || sim !== me) return; sim.runUntil(Math.min(toTime, sim.t + 900), 25); hud(); if (sim.t < toTime) { toast('Replaying to ' + S.fmtT(toTime).slice(0, 5) + '…', 800); requestAnimationFrame(tick); } else { updateHeat(); renderResults(true); if (wasPlaying) { playing = true; updatePlayBtn(); } } };
+    const tick = () => { if (job !== replayJob || sim !== me) return; sim.runUntil(Math.min(toTime, sim.t + 900), 25); hud(); if (sim.t < toTime) { toast('Replaying to ' + S.fmtT(toTime).replace(/:\d\d$/, "") + '…', 800); requestAnimationFrame(tick); } else { updateHeat(); renderResults(true); if (wasPlaying) { playing = true; updatePlayBtn(); } } };
     tick();
   }
 }
 function togglePlay() { if (sim && sim.finished()) resetSim(); playing = !playing; updatePlayBtn(); }
 function updatePlayBtn() { $('playTxt').textContent = playing ? 'Pause' : 'Play'; $('playIco').innerHTML = playing ? '<path d="M4 2h3v12H4zM9 2h3v12H9z" fill="currentColor"/>' : '<path d="M4 2l10 6-10 6z" fill="currentColor"/>'; }
 $('bPlay').onclick = togglePlay;
-$('bReset').onclick = () => { resetSim(); toast('Day restarted at ' + S.fmtT(sim.t0).slice(0, 5)); };
+$('bReset').onclick = () => { resetSim(); toast('Day restarted at ' + S.fmtT(sim.t0).replace(/:\d\d$/, "")); };
 $('speed').onchange = e => { speed = +e.target.value; };
 let scrubPending = null;
-$('scrub').addEventListener('input', e => { scrubPending = +e.target.value; });
+$('scrub').addEventListener('input', (e: any) => { scrubPending = +e.target.value; });
 function doScrub() {
   if (scrubPending == null || !sim) return; const v = scrubPending; scrubPending = null;
   const t = sim.t0 + v / 1000 * (sim.t1 - sim.t0);
@@ -1297,7 +1304,7 @@ let lastLegend = '';
 // the selected unit right now: open or closed, staffed positions, its flight, breakdowns
 function unitLive() {
   const el = document.getElementById('unitLive'); if (!el || !sim || !sel) return;
-  const hh = t => S.fmtT(t).slice(0, 5);
+  const hh = t => S.fmtT(t).replace(/:\d\d$/, "");
   if (sel.type === 'venue') { const v = sim.venues.find(x => x.o.id === sel.id); if (!v) { el.textContent = 'Closed all day'; return; } const open = sim.venueOpen(v, sim.t); el.innerHTML = v.kind === 'toilet' ? `<b>${open ? 'Open' : 'Closed'}</b> · ladies ${v.inF}/${v.o.capF}, gents ${v.inM}/${v.o.capM} · ${v.queue.length} waiting · ${v.visits} visits so far` : `<b>${open ? 'Open' : 'Closed'}</b> · ${v.inside} inside of ${v.o.capacity} · ${v.visits} visits so far`; return; }
   const r = sim.res[sel.id]; if (!r) { el.textContent = ''; return; }
   const up = r.servers.filter(s => !s.off).length, down = r.servers.filter(s => s.down), busy = r.servers.filter(s => s.party).length;
@@ -1319,7 +1326,7 @@ function hud() {
     if (p.escort) { escN += p.size; continue; }
     if (p.greeter) { gwN += p.size; continue; }
     if (p.arr) { arrN += p.size; if (p.state === 'claim') beltN += p.size; continue; }
-    const a = sim.area(p); if (a === 'landside') land += p.size; else if (a === 'checks') chk += p.size; else air += p.size; if (a === 'venue') ven += p.size;
+    const a: any = sim.area(p); if (a === 'landside') land += p.size; else if (a === 'checks') chk += p.size; else air += p.size; if (a === 'venue') ven += p.size;
     if (p.state === 'overflow' && p.cur && p.cur.kind !== 'board') spill += p.size;
     if ((p.state === 'queue' || p.state === 'overflow') && p.cur && p.cur.tJoin != null && p.cur.kind !== 'board') maxW = Math.max(maxW, sim.t - p.cur.tJoin);
   }
@@ -1341,7 +1348,7 @@ function commit(kind, opt) {
   renderLayout(); if (kind !== 'layout' && kind !== 'ops') { renderFlights(false); }
   legend(); syncLvSel(); buildSelection(); buildLinks();
 }
-function setSel(s, add) {
+function setSel(s, add?) {
   if (add && s) { if (isSelected(s)) { multi = selList().filter(x => !(x.type === s.type && x.id === s.id)); sel = multi[multi.length - 1] || null; } else { multi = selList().concat([s]); sel = s; } }
   else { sel = s; multi = s ? [s] : []; }
   buildSelection(); buildLinks(); applyLevelVis(); renderSelCard(); renderOutline(); markOpsRow();
@@ -1391,23 +1398,27 @@ function showTab(t) {
   if (t === 'ops') renderOps();
   if (t === 'outline') renderOutline();
 }
-document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+document.querySelectorAll<HTMLElement>('.tabs button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
 
 const QTEMPLATES = { s4: { name: 'Serpentine 4 × 8 m', lanes: 4, L: 8, w: 1.2 }, s6: { name: 'Serpentine 6 × 10 m', lanes: 6, L: 10, w: 1.2 }, s3: { name: 'Serpentine 3 × 6 m', lanes: 3, L: 6, w: 1.2 }, wide: { name: 'Wide lanes (pairs) 4 × 9 m', lanes: 4, L: 9, w: 1.6 }, single: { name: 'Single lane 10 m', lanes: 1, L: 10, w: 1.2 } };
 // ---- design workspace: palette (Add), outline, building
-const CAT_COL = { checkin: '#257de0', queues: '#5b6672', checks: '#f47230', gates: '#6a4ce2', arrivals: '#b5179e', building: '#101418', venues: '#f2a600', props: '#00b894' };
+const CAT_COL = { mine: '#0f766e', checkin: '#257de0', queues: '#5b6672', checks: '#f47230', gates: '#6a4ce2', arrivals: '#b5179e', building: '#101418', venues: '#f2a600', props: '#00b894' };
 function paletteDef() {
-  const st = (k, extra) => { const t = S.STATION_TYPES[k]; return Object.assign({ add: 'station', tpl: k, name: t.name, size: `${t.w} × ${t.d} m` }, extra || {}); };
-  const depSt = Object.keys(S.STATION_TYPES).filter(k => S.flowOf({ kind: k }) !== 'arr' && k !== 'gate');
+  const st = (k, extra?) => { const t: any = S.STATION_TYPES[k]; return Object.assign({ add: 'station', tpl: k, name: t.name, size: `${t.w} × ${t.d} m` }, extra || {}); };
+  const depSt = Object.keys(S.STATION_TYPES).filter(k => S.flowOf({ kind: k }) !== 'arr' && k !== 'gate' && !k.startsWith('tpl:'));
+  const KIND_ADD = { service: 'station', venue: 'venue', seat: 'object', prop: 'object' };
+  const mine = (scn.templates || []).map(T => ({ add: KIND_ADD[T.kind], tpl: 'tpl:' + T.id, flow: T.kind === 'service' && T.flow === 'arr' ? 'arr' : undefined, name: T.name, size: `${T.w} × ${T.d} m${T.model ? ' · 3D' : ''}` }))
+    .concat([{ act: 'templates', name: (scn.templates || []).length ? 'New or edit unit types…' : 'Make your own unit type…', size: 'service, venue, seating, prop' }]);
   return [
+    { id: 'mine', name: 'Your unit types', items: mine },
     { id: 'checkin', name: 'Check-in', items: [{ add: 'counter', name: 'Check-in counter', size: '2.4 × 1 m' }, { add: 'sbd', name: 'Self bag drop', size: '2.4 × 1 m' }, { add: 'kiosk', name: 'Bag tag kiosk', size: '0.6 × 0.6 m' }] },
-    { id: 'queues', name: 'Queues', items: Object.entries(QTEMPLATES).map(([k, t]) => ({ add: 'queue', tpl: k, name: t.name.replace(/ \d.*$/, ''), size: t.name.replace(/^[^\d]*/, '') })).concat([{ tool: 'queue', name: 'Draw a queue', size: 'click its corners' }, { tool: 'path', name: 'Draw an exit path', size: 'the way out of desks or units' }]) },
+    { id: 'queues', name: 'Queues', items: (<any[]>Object.entries<any>(QTEMPLATES).map(([k, t]) => ({ add: 'queue', tpl: k, name: t.name.replace(/ \d.*$/, ''), size: t.name.replace(/^[^\d]*/, '') }))).concat([{ tool: 'queue', name: 'Draw a queue', size: 'click its corners' }, { tool: 'path', name: 'Draw an exit path', size: 'the way out of desks or units' }]) },
     { id: 'checks', name: 'Departure checks', items: depSt.map(k => st(k)) },
     { id: 'gates', name: 'Gates and waiting', items: [st('gate'), { add: 'zone', tpl: 'schengen', name: 'Waiting area, Schengen', size: '20 × 12 m' }, { add: 'zone', tpl: 'nonschengen', name: 'Waiting area, non-Schengen', size: '20 × 12 m' }, { add: 'object', tpl: 'bench', name: 'Bench', size: '2 × 0.6 m' }] },
     { id: 'arrivals', name: 'Arrivals', items: ['arrdoor', 'carousel', 'customs', 'oneway'].map(k => st(k)).concat([st('passport', { flow: 'arr', name: 'Passport booth, arrivals' }), st('egate', { flow: 'arr', name: 'E-gate, arrivals' }), { add: 'zone', tpl: 'meet', name: 'Welcomers area', size: '20 × 12 m' }, { add: 'exit', tpl: 'arr', name: 'Exit for arrivals', size: '4 m wide' }]) },
     { id: 'building', name: 'Building', items: [{ tool: 'wall', name: 'Draw wall', size: 'solid' }, { tool: 'glass', name: 'Draw glass wall', size: 'floor to ceiling' }, { tool: 'window', name: 'Draw window wall', size: 'sill and head' }, { add: 'entrance', name: 'Entrance', size: '6 m wide' }, { add: 'exit', name: 'Exit to gates', size: '4 m wide' }, { add: 'connector', tpl: 'escalator:up', name: 'Escalator up', size: 'between floors' }, { add: 'connector', tpl: 'escalator:down', name: 'Escalator down', size: 'between floors' }, { add: 'connector', tpl: 'stairs', name: 'Stairs', size: 'between floors' }, { add: 'connector', tpl: 'lift', name: 'Lift', size: 'between floors' }] },
-    { id: 'venues', name: 'Shops and services', items: Object.entries(S.VENUE_TYPES).map(([k, t]) => ({ add: 'venue', tpl: k, name: t.name, size: `${t.w} × ${t.d} m` })) },
-    { id: 'props', name: 'Props', items: Object.entries(S.OBJ_TYPES).filter(([k]) => k !== 'bench').map(([k, t]) => ({ add: 'object', tpl: k, name: t.name, size: `${t.w} × ${t.d} m` })) }
+    { id: 'venues', name: 'Shops and services', items: Object.entries<any>(S.VENUE_TYPES).filter(([k]) => !k.startsWith('tpl:')).map(([k, t]) => ({ add: 'venue', tpl: k, name: t.name, size: `${t.w} × ${t.d} m` })) },
+    { id: 'props', name: 'Props', items: Object.entries<any>(S.OBJ_TYPES).filter(([k]) => k !== 'bench' && !k.startsWith('tpl:')).map(([k, t]) => ({ add: 'object', tpl: k, name: t.name, size: `${t.w} × ${t.d} m` })) }
   ];
 }
 let PALETTE_DEF = null;
@@ -1468,20 +1479,20 @@ function chipsAirlines(list, key) {
   const all = !list || !list.length || list.includes('*');
   return `<div class="chips" data-chips="${key}"><span class="chip ${all ? 'on' : ''}" data-v="*">All airlines</span>${scn.airlines.map(a => `<span class="chip ${!all && list.includes(a.code) ? 'on' : ''}" data-v="${esc(a.code)}"><i style="width:8px;height:8px;border-radius:2px;background:${esc(a.color)}"></i>${esc(a.code)}</span>`).join('')}</div>`;
 }
-function fld(label, prop, val, t, extra) { return `<label class="fld">${label}<input ${t === 'str' ? '' : 'type="number"'} data-p="${prop}" data-t="${t}" value="${esc(val)}" ${extra || ''}></label>`; }
+function fld(label, prop, val, t, extra?) { return `<label class="fld">${label}<input ${t === 'str' ? '' : 'type="number"'} data-p="${prop}" data-t="${t}" value="${esc(val)}" ${extra || ''}></label>`; }
 // which fields are operations (set in Simulate) and which are the building (set in Design)
 const OPS_P = new Set(['mode', 'positions', 'hours', 'tPax', 'tPax2', 'tBag', 'cv', 'failRate', 'tFail', 'tAfter', 'active', 'feedRate', 'maxFlights', 'dwellMin', 'dwellMax', 'spend', 'capacity', 'cycle', 'speed', 'headway', 'dispatch', 'area', 'flow', 'capOverride']);
 let renderingCard = false;
 function renderSelCard() {
   const el = $('selCard'); if (!el || renderingCard) return;
   // a field being edited loses focus when the card is redrawn; its blur/change must not redraw the card a second time mid-way
-  renderingCard = true; try { if (el.contains(document.activeElement)) document.activeElement.blur(); renderSelCardNow(el); } finally { renderingCard = false; }
+  renderingCard = true; try { if (el.contains(document.activeElement)) (document.activeElement as HTMLElement).blur(); renderSelCardNow(el); } finally { renderingCard = false; }
 }
 function renderSelCardNow(el) {
   const lock = mode === 'sim' ? '<div class="lock">The layout is locked while you simulate. Here you set how this unit runs. <a href="#" data-m-go="1">Switch to Design</a> to move or reshape it.</div>' : '';
   if (multi.length > 1) {
     const counts = {}; for (const s of multi) counts[s.type] = (counts[s.type] || 0) + 1;
-    el.innerHTML = `<div class="card multi"><h3 style="margin-top:0">${multi.length} selected</h3><p class="note" style="margin:0 0 6px">${Object.entries(counts).map(([t, n]) => n + ' ' + esc((TYPE_NAMES[t] || t).toLowerCase())).join(', ')}</p>
+    el.innerHTML = `<div class="card multi"><h3 style="margin-top:0">${multi.length} selected</h3><p class="note" style="margin:0 0 6px">${Object.entries<any>(counts).map(([t, n]) => n + ' ' + esc((TYPE_NAMES[t] || t).toLowerCase())).join(', ')}</p>
       ${mode === 'design' ? `<div class="note" style="font-weight:700;margin-top:8px">Align</div><div class="row"><button class="btn sm" data-al="left">Left</button><button class="btn sm" data-al="cx">Centre</button><button class="btn sm" data-al="right">Right</button><button class="btn sm" data-al="top">Top</button><button class="btn sm" data-al="cz">Middle</button><button class="btn sm" data-al="bottom">Bottom</button></div>
       <div class="note" style="font-weight:700;margin-top:8px">Distribute evenly</div><div class="row"><button class="btn sm" data-al="dx">Across</button><button class="btn sm" data-al="dz">Down</button><button class="btn sm" data-al="gap">Equal gaps across</button></div>
       <div class="row" style="margin-top:10px"><button class="btn sm" data-act="dup">Duplicate</button><button class="btn sm" data-act="del">Delete</button></div><p class="note">Drag any of them to move them together. Arrows nudge them all.</p>` : lock}</div>`;
@@ -1512,7 +1523,7 @@ function renderSelCardNow(el) {
     const rq = sim && sim.qById[o.id];
     const units = o.kind === 'kiosk' ? scn.kiosks : (o.kind === 'manual' || o.kind === 'sbd') ? scn.counters.filter(c => c.mode === o.kind || o.targets.includes(c.id)) : scn.stations.filter(x => (x.kind === 'gate' ? 'board' : x.kind) === o.kind || o.targets.includes(x.id));
     body = `<h3 style="margin-top:0">Queue ${esc(o.name)}</h3><div class="grid2">${fld('Name', 'name', o.name, 'str')}
-      <label class="fld">Feeds<select data-p="kind" data-t="str">${S.QUEUE_KINDS.map(k => `<option value="${k}">${esc(S.KIND_NAMES[k])}</option>`).join('')}</select></label>
+      <label class="fld">Feeds<select data-p="kind" data-t="str">${liveKinds().map(k => `<option value="${k}">${esc(S.KIND_NAMES[k])}</option>`).join('')}</select></label>
       ${S.isCustomQ(o) ? '' : fld('Lanes', 'lanes', o.lanes, 'int', 'min="1" max="20"') + fld('Lane length (m)', 'L', o.L, 'num', 'step="0.5"')}
       ${fld('Lane width (m)', 'w', o.w, 'num', 'step="0.1"')}${fld('Capacity override (pax, 0 = auto)', 'capOverride', o.capOverride || 0, 'int')}
       ${S.isCustomQ(o) ? '' : '<label class="fld">Entry side<select data-p="flip" data-t="bool"><option value="false">Left (normal)</option><option value="true">Right (mirrored)</option></select></label>'}</div>
@@ -1522,7 +1533,7 @@ function renderSelCardNow(el) {
     </div>
     <h3>${o.kind === 'kiosk' ? 'Kiosks' : o.kind === 'manual' || o.kind === 'sbd' ? 'Counters' : 'Units'} it feeds</h3>
     <div class="chips" data-chips="targets">${units.map(u => `<span class="chip ${o.targets.includes(u.id) ? 'on' : ''}" data-v="${esc(u.id)}">${esc(u.name || u.id)}</span>`).join('') || '<span class="note">None of that type in the hall yet.</span>'}</div>
-    <label class="fld" style="margin-top:6px">Next party goes to<select data-p="dispatch" data-t="str">${Object.entries(S.DISPATCH).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select></label>
+    <label class="fld" style="margin-top:6px">Next party goes to<select data-p="dispatch" data-t="str">${Object.entries<any>(S.DISPATCH).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select></label>
     <p class="note">One target = individual queue. Several = shared queue. In the plan you can also drag from the yellow node at the queue's exit onto a unit to link or unlink it.</p>
     <h3>Airlines allowed</h3>${chipsAirlines(o.airlines, 'airlines')}`;
   } else if (sel.type === 'station' && (o.kind === 'arrdoor' || o.kind === 'carousel')) {
@@ -1591,7 +1602,7 @@ function renderSelCardNow(el) {
       <p class="note">The lower end is on the arrow side, the upper end on the opposite side${o.kind === 'lift' ? ' (a lift opens on the arrow side on both floors)' : ''}. People with trolleys or reduced mobility, and some others, take lifts.</p>`;
   } else if (sel.type === 'object') {
     body = `<h3 style="margin-top:0">${esc(o.name || 'Object')}</h3><div class="grid2">${fld('Name', 'name', o.name, 'str')}
-      <label class="fld">Type<select data-p="type" data-t="str">${Object.entries(S.OBJ_TYPES).map(([k, t]) => `<option value="${k}">${esc(t.name)}</option>`).join('')}</select></label>
+      <label class="fld">Type<select data-p="type" data-t="str">${Object.entries<any>(S.OBJ_TYPES).map(([k, t]) => `<option value="${k}">${esc(t.name)}</option>`).join('')}</select></label>
       ${fld('Width (m)', 'w', o.w, 'num', 'step="0.1"')}${fld('Depth (m)', 'd', o.d, 'num', 'step="0.1"')}</div>
       <p class="note">Blocks passengers.${o.type === 'bench' ? ` Seats ${S.benchSeats(o).length} well-wishers while they wait.` : ''}</p>`;
   } else {
@@ -1621,7 +1632,7 @@ function onLayoutChange(ev) {
   if (t.dataset.k) { pushUndo(); setPath(scn, t.dataset.k, convert(t.value, t.dataset.t)); commit('layout', { noUndo: true }); if (t.dataset.k.startsWith('hall')) fitPlan(); return; }
   if (t.dataset.p && sel) {
     const o = findObj(sel.type, sel.id); if (!o) return; pushUndo();
-    let v = convert(t.value, t.dataset.t);
+    let v: any = convert(t.value, t.dataset.t);
     if ((sel.type === 'object' || sel.type === 'station' || sel.type === 'venue' || sel.type === 'connector') && (t.dataset.p === 'w' || t.dataset.p === 'd' || t.dataset.p === 'len')) v = Math.max(0.1, Math.min(200, v));
     if (sel.type === 'wall' && t.dataset.p === 'thickness') v = Math.max(0.05, Math.min(2, v));
     if (t.dataset.p === 'level') { o.level = v; activeLv = v; }
@@ -1737,10 +1748,12 @@ function renderFlights(withChart) {
     <label class="fld">Average arrival at terminal (min before dep.)<input type="number" data-k="params.showMean" data-t="num" value="${P.showMean}"></label>
     <label class="fld">Arrival spread (± min)<input type="number" data-k="params.showSd" data-t="num" value="${P.showSd}"></label>
     <label class="fld">Demand scale (%)<input type="number" data-k="params.demandScale" data-t="pct" value="${Math.round(P.demandScale * 100)}"></label>
+    <label class="fld">Days to simulate<input type="number" min="1" max="14" data-k="params.days" data-t="int" value="${P.days || 1}"></label>
   </div>
+  <p class="note">With more than one day the schedule repeats every day (a flight's ⚙ can limit it to some days). A time like 00:40+1 is 00:40 the next day; a 00:40 flight on day 1 checks in the evening before.</p>
   <h3>Passengers per 15 min <span class="note" style="font-weight:400"><span style="color:#257de0">■</span> into the terminal to fly · <span style="color:#b5179e">■</span> off arriving aircraft</span></h3><div class="fig" id="arrFig" style="height:150px"><svg></svg><div class="tip"></div></div>
   <h3>Airlines</h3>
-  ${scn.airlines.map((a, i) => { const ap = (k, l, v, t, st) => `<label class="fld">${l}<input type="number" ${st ? `step="${st}"` : ''} data-k="airlines.${i}.${k}" data-t="${t}" value="${v}"></label>`; return `<div class="card" style="padding:9px 10px;margin-bottom:6px">
+  ${scn.airlines.map((a, i) => { const ap = (k, l, v, t, st?) => `<label class="fld">${l}<input type="number" ${st ? `step="${st}"` : ''} data-k="airlines.${i}.${k}" data-t="${t}" value="${v}"></label>`; return `<div class="card" style="padding:9px 10px;margin-bottom:6px">
     <div style="display:grid;grid-template-columns:54px minmax(0,1fr) 34px 26px;gap:6px;align-items:center">
       <input class="ti" data-k="airlines.${i}.code" data-t="str" value="${esc(a.code)}" aria-label="Code"><input class="ti" data-k="airlines.${i}.name" data-t="str" value="${esc(a.name)}" aria-label="Name">
       <input type="color" data-k="airlines.${i}.color" data-t="str" value="${esc(a.color)}" style="width:32px;height:30px;padding:0;border:0;background:none" aria-label="Colour"><button class="del" data-delA="${i}" title="Remove airline">×</button></div>
@@ -1765,7 +1778,7 @@ function renderFlights(withChart) {
   <p class="note">Every flight of an airline uses its settings unless the flight overrides them (⚙ in the departures table). Load factor turns seats into passengers when a flight has no pax figure. Check-in and arrival times left blank use the scenario values above. SBD % = passengers with bags who use self bag drop, when the airline has it. E-tag % = of those, who skip the bag tag kiosk. No bags % = already checked in online; of those, BP at counter % still queue at a counter for a printed boarding pass. Ignore their call % = passengers who go to the gate early; a strict airline sends them back to wait.</p>
   <div class="row" style="margin-top:6px"><button class="btn sm" id="addA">Add airline</button></div>
   <h3>Departures (${scn.flights.length} flights, ${scn.flights.reduce((s, f) => s + S.flightPax(scn, f), 0)} pax)</h3>
-  <datalist id="acList">${Object.entries(S.AC_TYPES).map(([k, a]) => `<option value="${k}">${esc(a.name)} · ${a.seats} seats</option>`).join('')}</datalist>
+  <datalist id="acList">${Object.entries<any>(S.AC_TYPES).map(([k, a]) => `<option value="${k}">${esc(a.name)} · ${a.seats} seats</option>`).join('')}</datalist>
   ${(() => { const i = scn.flights.findIndex(f => f.id === openFlight); return i >= 0 ? flightPanel(scn.flights[i], i) : ''; })()}
   <div class="row" style="margin-bottom:8px"><button class="btn sm" id="addF">Add departure</button><button class="btn sm" id="sortF">Sort by time</button><button class="btn sm" id="impF">Import CSV…</button><button class="btn sm" id="expF">Export CSV</button></div>
   <div class="scroll"><table style="min-width:470px"><thead><tr><th>Flight</th><th>Airline</th><th>Departs</th><th>Aircraft</th><th class="n" title="Blank = seats × load factor">Pax</th><th>Gate</th><th title="Schengen">Sch.</th><th></th><th></th></tr></thead><tbody>
@@ -1804,7 +1817,7 @@ function arrPanel(f, i) {
       ${ARR_FIELDS.map(([k, l, t]) => `<label class="fld">${l}<input type="number" step="any" data-ova2="${i}.${k}" data-t="${t}" value="${show(ov[k], t)}" placeholder="${show(base[k], t)}"${ov[k] != null && ov[k] !== '' ? ' style="border-color:var(--acc)"' : ''}></label>`).join('')}</div>
     <div class="row" style="margin-top:8px"><button class="btn sm" data-ovaclear="${i}">Clear overrides</button><button class="btn sm" data-ova="${esc(f.id)}">Close</button></div></div>`;
 }
-const FLIGHT_FIELDS = [
+const FLIGHT_FIELDS: any[] = [
   ['Passengers', [['seats', 'Seats', 'intb'], ['loadFactor', 'Load factor %', 'pct'], ['to', 'Destination', 'str']]],
   ['Arrival at the terminal and check-in', [['showMean', 'Arrive before dep. (min)', 'num'], ['showSd', 'Spread (± min)', 'num'], ['ciOpen', 'Check-in opens (min)', 'num'], ['ciClose', 'Check-in closes (min)', 'num']]],
   ['Check-in desks', [['ciAlloc', 'Desks', 'alloc'], ['ciDesks', 'Desks for this flight', 'int'], ['ciList', 'Which desks (e.g. 4-5)', 'strov']]],
@@ -1827,6 +1840,7 @@ function flightPanel(f, i) {
   };
   return `<div class="card" id="ovCard" style="padding:9px 10px;margin:0 0 8px;border-color:var(--acc)">
     <b>Flight ${esc(f.id)} · ${esc(f.std)}</b><p class="note" style="margin:2px 0 0">Grey values come from airline ${esc(f.airline)}. Type a value to change it for this flight only; clear it to go back to the airline's.</p>
+    <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;align-items:end;margin-top:6px"><label class="fld">Flies on days <span class="note">blank = every day</span><input data-k="flights.${i}.days" data-t="str" value="${esc(f.days || '')}" placeholder="e.g. 1,3 or 2-5"></label></div>
     ${FLIGHT_FIELDS.map(([h, fs]) => `<div class="note" style="margin:8px 0 2px;font-weight:600">${h}</div><div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;align-items:end">${fs.map(inp).join('')}</div>`).join('')}
     <div class="row" style="margin-top:8px"><button class="btn sm" data-ovclear="${i}">Clear overrides</button><button class="btn sm" data-ovf="${esc(f.id)}">Close</button></div></div>`;
 }
@@ -1840,14 +1854,14 @@ function drawArrivals() {
     let s = '';
     for (let v = 0; v <= mx; v += Math.ceil(mx / 4 / 10) * 10) { const y = pt + (H - pt - pb) * (1 - v / mx); s += `<line x1="${pl}" x2="${W}" y1="${y}" y2="${y}" stroke="currentColor" opacity=".12"/><text x="${pl - 4}" y="${y + 4}" text-anchor="end" font-size="10" fill="currentColor" opacity=".6">${v}</text>`; }
     counts.forEach((c, i) => { const h = (H - pt - pb) * c / mx, h2 = (H - pt - pb) * arrC[i] / mx; s += `<rect x="${pl + i * bw + 1}" y="${H - pb - h}" width="${Math.max(1, bw - 2)}" height="${h}" rx="2" fill="#257de0" data-i="${i}"/>`; if (h2 > 0) s += `<rect x="${pl + i * bw + 1}" y="${H - pb - h - h2 - (h > 0 ? 2 : 0)}" width="${Math.max(1, bw - 2)}" height="${h2}" rx="2" fill="${AREA_COL.arrivals}" data-i="${i}"/>`; });
-    for (let i = 0; i < n; i += 4) s += `<text x="${pl + i * bw}" y="${H - 4}" font-size="10" fill="currentColor" opacity=".6">${S.fmtT(t0 + i * bin).slice(0, 5)}</text>`;
+    for (let i = 0; i < n; i += 4) s += `<text x="${pl + i * bw}" y="${H - 4}" font-size="10" fill="currentColor" opacity=".6">${S.fmtT(t0 + i * bin).replace(/:\d\d$/, "")}</text>`;
     svg.innerHTML = s;
   };
   draw(); new ResizeObserver(draw).observe(svg);
-  svg.onmousemove = e => { const i = e.target.dataset && e.target.dataset.i; if (i == null) { tip.style.display = 'none'; return; } tip.style.display = 'block'; tip.textContent = `${S.fmtT(t0 + i * bin).slice(0, 5)}–${S.fmtT(t0 + (+i + 1) * bin).slice(0, 5)} · ${counts[i]} departing, ${arrC[i]} arriving`; const r = fig.getBoundingClientRect(); tip.style.left = Math.min(r.width - 150, e.clientX - r.left + 8) + 'px'; tip.style.top = (e.clientY - r.top - 30) + 'px'; };
+  svg.onmousemove = e => { const i = e.target.dataset && e.target.dataset.i; if (i == null) { tip.style.display = 'none'; return; } tip.style.display = 'block'; tip.textContent = `${S.fmtT(t0 + i * bin).replace(/:\d\d$/, "")}–${S.fmtT(t0 + (+i + 1) * bin).replace(/:\d\d$/, "")} · ${counts[i]} departing, ${arrC[i]} arriving`; const r = fig.getBoundingClientRect(); tip.style.left = Math.min(r.width - 150, e.clientX - r.left + 8) + 'px'; tip.style.top = (e.clientY - r.top - 30) + 'px'; };
   svg.onmouseleave = () => { tip.style.display = 'none'; };
 }
-$('p-flights').addEventListener('change', ev => {
+$('p-flights').addEventListener('change', (ev: any) => {
   const t = ev.target;
   if (t.dataset.ova2) { const [i, k] = t.dataset.ova2.split('.'), f = scn.arrivals[+i]; pushUndo(); f.over = f.over || {}; if (t.value === '') delete f.over[k]; else f.over[k] = convert(t.value, t.dataset.t); commit('data', { noUndo: true }); return; }
   if (t.dataset.ov) { const [i, k] = t.dataset.ov.split('.'), f = scn.flights[+i]; pushUndo(); f.over = f.over || {}; if (t.value === '') delete f.over[k]; else f.over[k] = convert(t.value, t.dataset.t); commit('data', { noUndo: true }); return; }
@@ -1856,7 +1870,7 @@ $('p-flights').addEventListener('change', ev => {
   else setPath(scn, t.dataset.k, t.dataset.t === 'chk' ? t.checked : convert(t.value, t.dataset.t));
   commit('data', { noUndo: true });
 });
-$('p-flights').addEventListener('click', ev => {
+$('p-flights').addEventListener('click', (ev: any) => {
   const t = ev.target.closest('button'); if (!t) return;
   if (t.dataset.ovf != null) { openFlight = openFlight === t.dataset.ovf ? '' : t.dataset.ovf; renderFlights(false); const c = $('ovCard'); if (c) c.scrollIntoView({ block: 'nearest' }); return; }
   if (t.dataset.ova != null) { openArr = openArr === t.dataset.ova ? '' : t.dataset.ova; renderFlights(false); const c = $('ovCardA'); if (c) c.scrollIntoView({ block: 'nearest' }); return; }
@@ -1885,9 +1899,9 @@ function moduleParamsHtml() {
   if (!kernel) return '';
   return kernel.list().filter(m => m.status !== 'planned' && m.params.length).map(m => {
     const d = (scn.modules && scn.modules[m.id]) || {};
-    const groups = [...new Set(m.params.map(q => q.group || ''))];
+    const groups = [...new Set<any>(m.params.map(q => q.group || ''))];
     return `<h3>${esc(m.name)}${m.status === 'preview' ? ' <span class="tag">preview</span>' : ''}</h3>` + groups.map(g => `${g ? `<p class="note" style="margin:6px 0 2px"><b>${esc(g)}</b></p>` : ''}<div class="grid2">${m.params.filter(q => (q.group || '') === g).map(q => {
-      const v = d[q.key] != null ? d[q.key] : q.default, shown = q.type === 'pct' ? Math.round(v * 1000) / 10 : v;
+      const v: any = d[q.key] != null ? d[q.key] : q.default, shown = q.type === 'pct' ? Math.round(v * 1000) / 10 : v;
       return `<label class="fld" title="${esc(q.help || '')}">${esc(q.label)}${q.unit ? ` (${esc(q.unit)})` : ''}<input type="number" step="any" data-mk="${esc(m.id)}.${esc(q.key)}" data-t="${q.type === 'pct' ? 'pct' : 'num'}" value="${shown}"></label>`;
     }).join('')}</div>`).join('') + `<p class="note">${esc(m.summary)} Shown under Results after a run, and in the HTML report.</p>`;
   }).join('');
@@ -1895,7 +1909,7 @@ function moduleParamsHtml() {
 function setModuleValue(id, key, v) { scn.modules = scn.modules || {}; scn.modules[id] = Object.assign({ v: 1 }, scn.modules[id], { [key]: v }); }
 function renderPax() {
   const P = scn.params, el = $('p-pax');
-  const f = (l, k, v, t, st) => `<label class="fld">${l}<input type="number" ${st ? `step="${st}"` : ''} data-k="params.${k}" data-t="${t}" value="${v}"></label>`;
+  const f = (l, k, v, t, st?) => `<label class="fld">${l}<input type="number" ${st ? `step="${st}"` : ''} data-k="params.${k}" data-t="${t}" value="${v}"></label>`;
   el.innerHTML = `
   <h3>Party size (% of parties)</h3>
   <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px">${P.groupDist.map((v, i) => `<label class="fld">${i + 1}${i === 4 ? '+' : ''}<input type="number" data-k="params.groupDist.${i}" data-t="pct" value="${Math.round(v * 100)}"></label>`).join('')}</div>
@@ -1923,9 +1937,9 @@ function renderPax() {
   <div class="grid2">${f('EU passengers using e-gates (%)', 'egateShare', Math.round(P.egateShare * 100), 'pct')}${f('Prefer to sit while waiting (%)', 'seatShare', Math.round(P.seatShare * 100), 'pct')}
   ${f('Reaction to boarding call, up to (min)', 'callReactMax', P.callReactMax, 'num', '0.5')}${f('Early queuers arrive up to (min before boarding)', 'earlyMax', P.earlyMax, 'num')}</div>
   <h3>Who they are</h3>
-  <div class="grid2">${Object.entries(S.PERSONAS).filter(([k]) => k !== 'family').map(([k, v]) => `<label class="fld">${esc(v.name)} (%)<input type="number" data-k="params.personaMix.${k}" data-t="pct" value="${Math.round((P.personaMix[k] || 0) * 100)}"></label>`).join('')}</div>
+  <div class="grid2">${Object.entries<any>(S.PERSONAS).filter(([k]) => k !== 'family').map(([k, v]) => `<label class="fld">${esc(v.name)} (%)<input type="number" data-k="params.personaMix.${k}" data-t="pct" value="${Math.round((P.personaMix[k] || 0) * 100)}"></label>`).join('')}</div>
   <p class="note">Parties of three or more are mostly families; lounge passengers are mostly business travellers. The rest are drawn from this mix.</p>
-  <div class="scroll"><table><thead><tr><th>Kind</th><th class="n">Shops</th><th class="n">Food</th><th class="n">Toilets</th><th class="n">Spend</th></tr></thead><tbody>${Object.values(S.PERSONAS).map(v => `<tr><td>${esc(v.name)}</td><td class="n">×${v.shop}</td><td class="n">×${v.food}</td><td class="n">×${v.toilet}</td><td class="n">×${v.spend}</td></tr>`).join('')}</tbody></table></div>
+  <div class="scroll"><table><thead><tr><th>Kind</th><th class="n">Shops</th><th class="n">Food</th><th class="n">Toilets</th><th class="n">Spend</th></tr></thead><tbody>${Object.values<any>(S.PERSONAS).map(v => `<tr><td>${esc(v.name)}</td><td class="n">×${v.shop}</td><td class="n">×${v.food}</td><td class="n">×${v.toilet}</td><td class="n">×${v.spend}</td></tr>`).join('')}</tbody></table></div>
   <h3>Shops, food and toilets: chance per hour of waiting</h3>
   <div class="grid2">${f('Go to the toilets (% per hour)', 'needToilet', Math.round(P.needToilet * 100), 'pct')}${f('Go into a shop (% per hour)', 'needShop', Math.round(P.needShop * 100), 'pct')}${f('Eat or drink (% per hour)', 'needFood', Math.round(P.needFood * 100), 'pct')}</div>
   <p class="note">Every five minutes of waiting airside, each passenger may decide to go somewhere: the longer they wait, the likelier they go, times their kind's appetite above. The need for the toilets also grows with time since they arrived at the airport. They only go if there is still time before their boarding call.</p>
@@ -1933,32 +1947,253 @@ function renderPax() {
   <div class="grid2">${f('Reduced mobility, lift only (%)', 'prmShare', Math.round(P.prmShare * 100), 'pct')}${f('Others who prefer the lift (%)', 'liftShare', Math.round(P.liftShare * 100), 'pct')}${f('Guide line pull (0.5 strong – 1 none)', 'guideCost', P.guideCost, 'num', '0.05')}</div>
   <p class="note">Guide lines make walking along them feel shorter, so people follow them when the detour is small. Compare the footfall heatmap with and without them.</p>
   <h3>Service targets (max wait, minutes)</h3>
-  <div class="grid2">${S.QUEUE_KINDS.concat('bp').map(k => f(esc(KIND_NAME[k] || k), 'targets.' + k, P.targets[k] != null ? P.targets[k] : 15, 'num')).join('')}</div>
+  <div class="grid2">${liveKinds().concat('bp').map(k => f(esc(KIND_NAME[k] || S.KIND_NAMES[k] || k), 'targets.' + k, P.targets[k] != null ? P.targets[k] : 15, 'num')).join('')}</div>
   ${moduleParamsHtml()}
   <h3>Simulation</h3>
   <div class="grid2">${f('Random seed', 'seed', P.seed, 'int')}${f('Time step (s)', 'dt', P.dt, 'num', '0.05')}
     <label class="fld">Detail<select data-k="params.detail" data-t="str"><option value="people" ${P.detail !== 'groups' ? 'selected' : ''}>Every person (accurate)</option><option value="groups" ${P.detail === 'groups' ? 'selected' : ''}>Groups only (about 3× faster)</option></select></label></div>
   <p class="note">Same seed and settings give the same day, so layouts compare fairly. Change the seed to test a different day. <b>Every person</b>: each passenger has their own body, pace and personal space, and a group can only move as fast as its members get through the crowd. The live view, the whole-day run, the report and the optimiser all use the same setting, so their figures match. <b>Groups only</b> skips that for quick screening; figures then differ slightly.</p>`;
 }
-$('p-pax').addEventListener('change', ev => { const t = ev.target; if (t.dataset.mk) { const [id, key] = t.dataset.mk.split('.'); pushUndo(); setModuleValue(id, key, convert(t.value, t.dataset.t)); commit('data', { noUndo: true }); renderResults(true); return; } if (!t.dataset.k) return; pushUndo(); setPath(scn, t.dataset.k, convert(t.value, t.dataset.t)); if (t.dataset.k === 'params.dt') scn.params.dt = Math.min(1, Math.max(0.05, scn.params.dt)); commit('data', { noUndo: true }); renderPax(); });
+$('p-pax').addEventListener('change', (ev: any) => { const t = ev.target; if (t.dataset.mk) { const [id, key] = t.dataset.mk.split('.'); pushUndo(); setModuleValue(id, key, convert(t.value, t.dataset.t)); commit('data', { noUndo: true }); renderResults(true); return; } if (!t.dataset.k) return; pushUndo(); setPath(scn, t.dataset.k, convert(t.value, t.dataset.t)); if (t.dataset.k === 'params.dt') scn.params.dt = Math.min(1, Math.max(0.05, scn.params.dt)); commit('data', { noUndo: true }); renderPax(); });
 
 // ---------------------------------------------------------------- results tab
 const KIND_NAME = S.KIND_NAMES;
 let qGroup = 'landside';
 const QGROUPS = { landside: ['manual', 'sbd', 'kiosk'], checks: ['apv', 'security', 'egate', 'passport-eu', 'passport'], gates: ['board'] };
-function renderResults(force) {
+// ---------------------------------------------------------------- unit templates and 3D models (v5.2)
+// queue kinds in use: the built-in ones and this scenario's template service steps
+const liveKinds = () => S.QUEUE_KINDS.filter(k => !k.startsWith('tpl:') || tplOf(k));
+const tplOf = k => k && k.startsWith('tpl:') ? (scn.templates || []).find(T => 'tpl:' + T.id === k) || null : null;
+const TPL_MATS = {};
+function tplMat(T) { const c = (T && T.color) || '#5b6b7d'; return TPL_MATS[c] || (TPL_MATS[c] = new THREE.MeshStandardMaterial({ color: new THREE.Color(c), roughness: 0.6 })); }
+// models: parsed once per asset, then cloned for every unit that uses it
+const MODELS = {}; let gltfLoader = null;
+const b64ToBuf = b => { const s = atob(b), a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a.buffer; };
+const bufToB64 = buf => { const a = new Uint8Array(buf); let s = ''; for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode.apply(null, a.subarray(i, i + 0x8000)); return btoa(s); };
+function parseModel(buf): Promise<any> { gltfLoader = gltfLoader || new GLTFLoader(); return new Promise((res, rej) => gltfLoader.parse(buf, '', g => res(g.scene), e => rej(e instanceof Error ? e : new Error(String(e && e.message || e))))); }
+function modelOf(id) {
+  const a = (scn.assets || []).find(x => x.id === id); if (!a || !a.data) return null;
+  const m = MODELS[id]; if (m && m.sha === a.sha256) return m.state === 'ok' ? m : null;
+  MODELS[id] = { state: 'loading', sha: a.sha256 };
+  parseModel(b64ToBuf(a.data)).then(scene => { scene.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); MODELS[id] = { state: 'ok', sha: a.sha256, scene, box: new THREE.Box3().setFromObject(scene) }; scheduleRelayout(); })
+    .catch(e => { MODELS[id] = { state: 'err', sha: a.sha256 }; toast('Model ' + a.name + ' could not be read: ' + e.message, 5000); });
+  return null;
+}
+let relayoutT = null; function scheduleRelayout() { clearTimeout(relayoutT); relayoutT = setTimeout(() => renderLayout(), 60); }
+// a template unit: its model fitted to the unit's footprint and height, or a coloured block
+function tplUnit(TG, T, o, off, noBlock?) {
+  if (!T) { boxAt(TG, OM.block, o.x, o.z, o.rot || 0, 0, 0, o.w, o.d, 1.0); return; }
+  const h = +T.h || 1, M3 = T.model ? modelOf(T.model) : null;
+  if (M3) {
+    const g = M3.scene.clone(true), sz = new THREE.Vector3(), c = new THREE.Vector3(); M3.box.getSize(sz); M3.box.getCenter(c);
+    const sx = o.w / Math.max(1e-3, sz.x), sz2 = o.d / Math.max(1e-3, sz.z), sy = T.fit === 'uniform' ? Math.min(sx, sz2) : h / Math.max(1e-3, sz.y);
+    const k = T.fit === 'uniform' ? [Math.min(sx, sz2), sy, Math.min(sx, sz2)] : [sx, sy, sz2];
+    const inner = new THREE.Group(); g.position.set(-c.x, -M3.box.min.y, -c.z); inner.add(g); inner.scale.set(k[0], k[1], k[2]);
+    const outer = new THREE.Group(); outer.add(inner); const p = S.tf(o, 0, 0); outer.position.set(p[0], 0, p[1]); outer.rotation.y = -(o.rot || 0) * Math.PI / 180; TG.add(outer);
+    return;
+  }
+  if (!noBlock) boxAt(TG, off ? SM.off : tplMat(T), o.x, o.z, o.rot || 0, 0, 0, o.w, o.d, T.kind === 'seat' ? Math.min(h, 0.5) : h);
+}
+// keep the scenario's model files out of the browser's small local storage: they go to IndexedDB
+const IDB = { db: null, open() { return this.db || (this.db = new Promise((res, rej) => { try { const r = indexedDB.open('tfs-assets', 1); r.onupgradeneeded = () => r.result.createObjectStore('assets'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } })); },
+  async put(id, data) { try { const db = await this.open(); await new Promise((res, rej) => { const t = db.transaction('assets', 'readwrite'); t.objectStore('assets').put(data, id); t.oncomplete = res; t.onerror = () => rej(t.error); }); } catch (e) { } },
+  async get(id) { try { const db = await this.open(); return await new Promise((res, rej) => { const r = db.transaction('assets').objectStore('assets').get(id); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); } catch (e) { return null; } } };
+async function rehydrateAssets() { let n = 0; for (const a of scn.assets || []) if (!a.data) { const d = await IDB.get(a.sha256); if (d) { a.data = d; n++; } } if (n) scheduleRelayout(); }
+async function sha256hex(buf) { try { const h = await crypto.subtle.digest('SHA-256', buf); return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, '0')).join(''); } catch (e) { return String(buf.byteLength) + '-' + Date.now(); } }
+// import a .glb (or a self-contained .gltf) for a template
+async function importModel(T, buf, name) {
+  if (buf.byteLength > 25 * 1024 * 1024) return toast('That model is ' + Math.round(buf.byteLength / 1048576) + ' MB; the limit is 25 MB. Reduce it (e.g. glTF-Transform or Blender "decimate") and try again.', 7000);
+  let scene; try { scene = await parseModel(buf); } catch (e) { return toast('Not a model this app can read (use .glb, or .gltf with everything embedded): ' + e.message, 7000); }
+  const box = new THREE.Box3().setFromObject(scene), sz = new THREE.Vector3(); box.getSize(sz);
+  // models are usually in metres; a building model in millimetres or centimetres is recognised by its size
+  let unit = 1; const mx = Math.max(sz.x, sz.y, sz.z); if (mx > 300) unit = 0.001; else if (mx > 30 && T.kind !== 'venue') unit = 0.01;
+  const sha = await sha256hex(buf), id = 'M' + sha.slice(0, 10);
+  pushUndo(); T = (scn.templates || []).find(x => x.id === T.id) || T; scn.assets = scn.assets || [];
+  if (!scn.assets.some(a => a.id === id)) scn.assets.push({ id, name, mime: 'model/gltf-binary', size: buf.byteLength, sha256: sha, bbox: { w: +(sz.x * unit).toFixed(2), d: +(sz.z * unit).toFixed(2), h: +(sz.y * unit).toFixed(2) }, data: bufToB64(buf) });
+  IDB.put(sha, scn.assets.find(a => a.id === id).data);
+  const a = scn.assets.find(x => x.id === id); T.model = id;
+  if (a.bbox.w > 0.05 && a.bbox.d > 0.05) { T.w = a.bbox.w; T.d = a.bbox.d; T.h = a.bbox.h || T.h; applyTemplate(T); }
+  commit('layout', { noUndo: true }); renderPalette(); showTemplates(T.id);
+  toast(`Model ${name}: ${a.bbox.w} × ${a.bbox.d} m, ${a.bbox.h} m high${unit !== 1 ? ' (read as ' + (unit === 0.001 ? 'millimetres' : 'centimetres') + ')' : ''}. The unit type now has that size.`, 6000);
+}
+// a change to a template reaches every unit made from it
+function applyTemplate(T) {
+  S.registerTemplates(scn);
+  const k = 'tpl:' + T.id, copy = (o, keys) => { for (const x of keys) if (T[x] != null) o[x] = T[x]; };
+  if (T.kind === 'service') for (const o of scn.stations) if (o.kind === k) copy(o, ['w', 'd', 'tPax', 'tPax2', 'cv', 'positions', 'failRate', 'tFail', 'tAfter']);
+  if (T.kind === 'venue') for (const o of scn.venues) if (o.kind === k) copy(o, ['w', 'd', 'capacity', 'dwellMin', 'dwellMax', 'spend', 'seated']);
+  if (T.kind === 'seat' || T.kind === 'prop') for (const o of scn.objects) if (o.type === k) copy(o, ['w', 'd']);
+}
+const TPL_KIND_NAMES = { service: 'Service step', venue: 'Venue', seat: 'Seating', prop: 'Prop' };
+const TPL_FIELDS = {
+  service: [['flow', 'For', 'sel', [['dep', 'Departing passengers'], ['arr', 'Arriving passengers']]], ['after', 'Where in the journey', 'after'], ['share', 'Share who go (%)', 'pct'], ['who', 'Who', 'sel', [['all', 'Everyone'], ['schengen', 'Schengen flights'], ['nonschengen', 'Non-Schengen flights'], ['bags', 'Those with checked bags'], ['nobags', 'Those without checked bags']]], ['airlines', 'Only airlines (codes, blank = all)', 'str'],
+    ['tPax', 'Time per person (s)', 'num'], ['cv', 'Variability (CV)', 'num'], ['positions', 'Staffed positions per unit', 'int'], ['indiv', 'Served', 'sel', [['true', 'One person at a time'], ['false', 'Whole group together']]], ['failRate', 'Problem cases (%)', 'pct'], ['tFail', 'Extra time for a problem (s)', 'num']],
+  venue: [['capacity', 'Capacity (people)', 'int'], ['dwellMin', 'Stay from (min)', 'num'], ['dwellMax', 'Stay up to (min)', 'num'], ['need', 'Chance to go, per hour waiting (%)', 'pct'], ['spend', 'Spend per person (€)', 'num'], ['like', 'Behaves like', 'sel', [['shop', 'a shop (keen shoppers go more)'], ['food', 'food & drink'], ['none', 'neither']]], ['seated', 'People inside', 'sel', [['false', 'stand or walk'], ['true', 'sit']]]],
+  seat: [['seats', 'Seats', 'int']],
+  prop: [['walkable', 'People', 'sel', [['false', 'walk round it'], ['true', 'walk over it (floor finish)']]]]
+};
+const AFTER_OPTS = { dep: [['start', 'On arrival, before check-in'], ['checkin', 'After check-in or bag drop'], ['security', 'After security'], ['passport', 'After passport control'], ['gate', 'Just before going to the gate']], arr: [['start', 'Off the aircraft'], ['passport', 'After passport control'], ['claim', 'After baggage claim'], ['end', 'Before leaving']] };
+let tplOpen = null;
+function showTemplates(openId?) {
+  if (openId !== undefined) tplOpen = openId;
+  const L = scn.templates || [], cnt = T => { const k = 'tpl:' + T.id; return scn.stations.filter(o => o.kind === k).length + scn.venues.filter(o => o.kind === k).length + scn.objects.filter(o => o.type === k).length; };
+  const T = L.find(x => x.id === tplOpen);
+  const field = ([key, label, t, opts]: any[]) => {
+    const v = T[key];
+    if (t === 'sel' || t === 'after') { const os = t === 'after' ? AFTER_OPTS[T.flow || 'dep'] : opts; return `<label class="fld">${label}<select data-tk="${key}" data-t="${t === 'after' ? 'str' : (os[0][0] === 'true' || os[0][0] === 'false' ? 'bool' : 'str')}">${os.map(([val, l]) => `<option value="${val}" ${String(v) === val ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`; }
+    return `<label class="fld">${label}<input ${t === 'str' ? '' : 'type="number" step="any"'} data-tk="${key}" data-t="${t}" value="${esc(t === 'pct' ? Math.round((+v || 0) * 1000) / 10 : v == null ? '' : v)}"></label>`;
+  };
+  const asset = T && T.model ? (scn.assets || []).find(a => a.id === T.model) : null;
+  showHtml('Your unit types', `<p class="note" style="margin-top:0">Make the airport's own kinds of unit from the simulator's building blocks: a <b>service step</b> people are served at (a document check, bag wrapping, a tax refund desk), a <b>venue</b> they may visit while waiting (pharmacy, play area, prayer room), <b>seating</b>, or a <b>prop</b>. Each can carry its own 3D model. Place them from "Your unit types" in the palette; changes here apply to every unit made from the type.</p>
+    <div class="lib"><div><div class="row" style="flex-wrap:wrap">${Object.entries<any>(TPL_KIND_NAMES).map(([k, n]) => `<button class="btn sm" data-newtpl="${k}">+ ${n}</button>`).join('')}</div>
+    <ul id="tplList">${L.map(x => `<li data-tpl="${esc(x.id)}" class="${x.id === tplOpen ? 'on' : ''}"><b><i style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${esc(x.color)};margin-right:6px"></i>${esc(x.name)}</b><small>${TPL_KIND_NAMES[x.kind]} · ${cnt(x)} placed${x.model ? ' · 3D model' : ''}</small></li>`).join('') || '<li class="note">None yet</li>'}</ul></div>
+    <div>${T ? `<h3 style="margin-top:0">${esc(TPL_KIND_NAMES[T.kind])}: ${esc(T.name)}</h3><div class="grid2">${field(['name', 'Name', 'str'])}<label class="fld">Colour<input type="color" data-tk="color" data-t="str" value="${esc(T.color)}"></label>${field(['w', 'Width (m)', 'num'])}${field(['d', 'Depth (m)', 'num'])}${field(['h', 'Height (m)', 'num'])}${TPL_FIELDS[T.kind].map(field).join('')}</div>
+      <h3>3D model</h3><p class="note" style="margin:0 0 6px">${asset ? `${esc(asset.name)}: ${asset.bbox.w} × ${asset.bbox.d} × ${asset.bbox.h} m, ${Math.round(asset.size / 1024)} kB` : 'None: shown as a coloured block. Import a .glb (from SketchUp, Revit, Blender or a supplier) to show the real thing.'}</p>
+      <div class="row" style="flex-wrap:wrap"><button class="btn sm" id="tplModel">${asset ? 'Replace model…' : 'Import model (.glb)…'}</button>${asset ? `<button class="btn sm" id="tplNoModel">Remove model</button><button class="btn sm" id="tplFitSize">Use the model's size</button><label class="fld" style="margin:0">Fit<select data-tk="fit" data-t="str"><option value="stretch" ${T.fit !== 'uniform' ? 'selected' : ''}>stretch to the unit's size</option><option value="uniform" ${T.fit === 'uniform' ? 'selected' : ''}>keep proportions</option></select></label>` : ''}</div>
+      <div class="row" style="margin-top:10px"><button class="btn sm" id="tplDel">${cnt(T) ? `Delete type and its ${cnt(T)} unit${cnt(T) > 1 ? 's' : ''}` : 'Delete type'}</button></div>
+      <p class="note">${T.kind === 'service' ? 'Each unit gets a queue; who goes there is fixed per passenger, so changing the share does not change who the passengers are. Results list it as its own process.' : T.kind === 'venue' ? 'People decide while waiting airside, like for shops; its spend counts in cost and income as what it behaves like.' : T.kind === 'seat' ? 'Waiting passengers and well-wishers use the seats like benches.' : 'Blocks walking unless set to a floor finish.'}</p>`
+    : '<p class="note">Choose a type on the left, or make a new one.</p>'}</div></div>`);
+  $('hBody').querySelectorAll('[data-newtpl]').forEach(b => b.onclick = () => {
+    const kind = b.dataset.newtpl, n = (scn.templates || []).length + 1; let id = 'T' + n; while ((scn.templates || []).some(x => x.id === id)) id = 'T' + Math.floor(Math.random() * 9000 + 1000);
+    pushUndo(); scn.templates = (scn.templates || []).concat([Object.assign({ id, kind, name: { service: 'New service step', venue: 'New venue', seat: 'New seating', prop: 'New prop' }[kind] + ' ' + n, color: ['#0f766e', '#9333ea', '#b45309', '#2563eb', '#be123c'][n % 5] }, JSON.parse(JSON.stringify(S.TPL_DEFAULTS[kind])))]);
+    S.registerTemplates(scn); commit('layout', { noUndo: true }); renderPalette(); showTemplates(id);
+  });
+  const li = $('tplList'); if (li) li.onclick = e => { const x = e.target.closest('li[data-tpl]'); if (x) showTemplates(x.dataset.tpl); };
+  if (!T) return;
+  const tid = T.id, cur = () => (scn.templates || []).find(x => x.id === tid);
+  $('hBody').querySelectorAll('[data-tk]').forEach(inp => inp.onchange = () => {
+    const T = cur(); if (!T) return;
+    const key = inp.dataset.tk; let v: any = convert(inp.value, inp.dataset.t);
+    if (['w', 'd', 'h'].includes(key)) v = Math.max(0.1, Math.min(100, v)); if (key === 'positions' || key === 'capacity' || key === 'seats') v = Math.max(1, v | 0); if (key === 'share') v = Math.max(0, Math.min(1, v));
+    pushUndo(); T[key] = v; if (key === 'flow') T.after = T.flow === 'arr' ? 'passport' : 'security';
+    if (key === 'flow') for (const o of scn.stations) if (o.kind === 'tpl:' + T.id) { if (v === 'arr') o.flow = 'arr'; else delete o.flow; }
+    applyTemplate(T); commit('layout', { noUndo: true }); renderPalette(); if (key === 'flow' || key === 'name') showTemplates(T.id);
+  });
+  $('tplModel').onclick = () => pickFile('.glb,.gltf,model/gltf-binary,model/gltf+json', (buf, name) => importModel(cur(), buf, name), 'buffer');
+  if ($('tplNoModel')) $('tplNoModel').onclick = () => { const T = cur(); pushUndo(); const id = T.model; T.model = ''; if (!(scn.templates || []).some(x => x.model === id)) scn.assets = (scn.assets || []).filter(a => a.id !== id); commit('layout', { noUndo: true }); renderPalette(); showTemplates(T.id); };
+  if ($('tplFitSize')) $('tplFitSize').onclick = () => { const T = cur(); const a = (scn.assets || []).find(x => x.id === T.model); if (!a) return; pushUndo(); T.w = a.bbox.w; T.d = a.bbox.d; T.h = a.bbox.h; applyTemplate(T); commit('layout', { noUndo: true }); showTemplates(T.id); };
+  let armed = false; $('tplDel').onclick = () => {
+    const T = cur(); if (!T) return;
+    if (cnt(T) && !armed) { armed = true; $('tplDel').textContent = 'Click again to delete it and its units'; return; }
+    pushUndo(); const k: any = 'tpl:' + T.id;
+    scn.stations = scn.stations.filter(o => o.kind !== k); scn.venues = scn.venues.filter(o => o.kind !== k); scn.objects = scn.objects.filter(o => o.type !== k);
+    scn.queues = scn.queues.filter(q => q.kind !== k); scn.templates = scn.templates.filter(x => x !== T);
+    if (T.model && !scn.templates.some(x => x.model === T.model)) scn.assets = (scn.assets || []).filter(a => a.id !== T.model);
+    tplOpen = null; sel = null; multi = []; commit('layout', { noUndo: true }); renderPalette(); showTemplates();
+  };
+}
+// ---------------------------------------------------------------- problems found in a run, with a picture of each
+const GRADE_COL = { 'over-design': '#2f6fb2', optimum: '#18794e', 'sub-optimum': '#d32f2f' };
+const PROB_ICON = { wait: '⏱', spill: '⇶', toilet: 'WC', crowd: '▦', missed: '✈' };
+function problemPicture(pr, width) {
+  if (!pr.snap) return '';
+  try {
+    const G = DRW.collect(scn, S, pr.snap.lv);
+    return DRW.snapshotSVG(G, pr.snap.box, pr.snap.pts, { x: pr.x, z: pr.z, r: pr.r }, { width: width || 520, caption: S.fmtT(pr.snap.t).slice(0, -3) + ' · ' + ((scn.levels.find(l => l.id === pr.snap.lv) || {}).name || pr.snap.lv) });
+  } catch (e) { return ''; }
+}
+function problemCard(pr, i, width) {
+  return `<div class="pcard"><div class="ptxt"><b>${i + 1}. ${PROB_ICON[pr.type] || '!'}</b> ${esc(pr.text)}<div class="note">What to try: ${esc(pr.fix)}</div>${pr.id && pr.type !== 'missed' && pr.type !== 'crowd' ? `<button class="btn sm" data-goto="${esc(pr.type === 'toilet' ? 'venue' : 'queue')}:${esc(pr.id)}">Show on the plan</button>` : ''}</div>${problemPicture(pr, width)}</div>`;
+}
+function problemsSummaryHtml(R) {
+  const L = R.problems || []; if (!L.length) return sim && sim.finished() ? '<p class="note" style="color:var(--good)"><b>No problems found:</b> no queue over its target for 3 minutes or more, no spill-over, no crowding, nobody missed a flight.</p>' : '';
+  return `<h3>Problems found (${L.length})</h3>${L.slice(0, 3).map((p, i) => problemCard(p, i, 460)).join('')}${L.length > 3 ? `<button class="btn sm" id="allProbs">All ${L.length} problems with pictures</button>` : ''}`;
+}
+function showProblems(R) {
+  const L = R.problems || [];
+  showHtml(L.length ? `What went wrong: ${L.length} problem${L.length > 1 ? 's' : ''} found` : 'No problems found', (L.length ? `<p class="note" style="margin-top:0">Worst first. Each picture shows everyone near the spot at its worst minute (orange = in a queue). Times are when it started and ended.</p>${L.map((p, i) => problemCard(p, i, 640)).join('')}` : '<p>No queue went over its target for 3 minutes or more, nothing spilled over, no crowding, and nobody missed a flight.</p>')
+    + `<div class="row"><button class="btn pri sm" id="pRep">Full HTML report</button><button class="btn sm" id="pCsv">Tables (CSV)</button></div>`);
+  $('pRep').onclick = () => { $('hModal').classList.remove('on'); htmlReport(baseline); };
+  $('pCsv').onclick = () => exportTablesCsv(R);
+}
+document.addEventListener('click', (e: any) => {
+  const b = e.target.closest('[data-goto]'); if (b) { const [type, id] = b.dataset.goto.split(':'); $('hModal').classList.remove('on'); const o = findObj(type, id); if (o) { activeLv = lvOfO(o); syncLvSel(); setView('plan'); setSel({ type, id }); centreOn({ type, id }); renderLayout(); } return; }
+  if (e.target.id === 'allProbs' && sim) showProblems(sim.results());
+});
+// ---------------------------------------------------------------- the KPIs professional tools report
+function proKpisHtml(R) {
+  let h = '';
+  if ((R.los || []).length) {
+    const g = x => x ? `<span style="color:${GRADE_COL[x]};font-weight:700">${x}</span>` : '–';
+    h += `<h3>IATA level of service</h3><div class="scroll"><table><thead><tr><th>Facility</th><th class="n">95% wait</th><th class="n">Optimum</th><th>Wait</th><th class="n">m²/person</th><th class="n">Optimum</th><th>Space</th><th>Overall</th></tr></thead><tbody>${R.los.map(l => `<tr><td>${esc(l.name)}${l.seatedShare != null ? ` <span class="note">${l.seatedShare}% seated</span>` : ''}</td><td class="n">${l.waitP95 != null ? l.waitP95.toFixed(1) : '–'}</td><td class="n">${l.waitBand ? l.waitBand.join('–') : ''}</td><td>${g(l.gradeWait)}</td><td class="n">${l.spacePerPax != null ? l.spacePerPax.toFixed(2) : '–'}</td><td class="n">${l.spaceBand ? l.spaceBand.join('–') : ''}</td><td>${g(l.gradeSpace)}</td><td>${g(l.grade)}</td></tr>`).join('')}</tbody></table></div>
+    <p class="note">Bands from the IATA Airport Development Reference Manual (10th edition): <b>optimum</b> = sized right; <b>sub-optimum</b> = waits too long or too little space; <b>over-design</b> = more than needed. Waits graded on the 95th percentile (the maximum is in the table above); space = queue area per person when the queue was at its fullest.</p>`;
+  }
+  if (R.walking && (R.walking.departures || R.walking.arrivals)) {
+    const w = R.walking, row = (l, x) => x ? `<tr><td>${l}</td><td class="n">${x.meanM}</td><td class="n">${x.p95M}</td><td class="n">${x.maxM}</td><td class="n">${x.meanMin}</td></tr>` : '';
+    h += `<h3>Walking</h3><div class="scroll"><table><thead><tr><th></th><th class="n">Mean m</th><th class="n">95% m</th><th class="n">Max m</th><th class="n">Mean min on foot</th></tr></thead><tbody>${row('Departures: entrance to aircraft', w.departures)}${row('Arrivals: aircraft to exit', w.arrivals)}</tbody></table></div>`;
+  }
+  if ((R.facility || []).length) {
+    h += `<h3>Throughput and facility requirement</h3><div class="scroll"><table><thead><tr><th>Process</th><th class="n">s/person</th><th class="n">Peak hour</th><th class="n">Demand</th><th>Hours short of positions (open → needed)</th></tr></thead><tbody>${R.facility.map(f => { const sh = f.hours.filter(x => x.short); return `<tr><td>${esc((f.kind.startsWith('arr-') ? 'Arrivals: ' : '') + f.name)}</td><td class="n">${f.secPerPax}</td><td class="n">${f.peakHour || ''}</td><td class="n">${f.peakDemand}</td><td style="${sh.length ? 'color:var(--bad)' : ''}">${sh.length ? sh.map(x => `${x.hour.replace(/:00$/, 'h')} ${x.open} → ${x.need}`).join(' · ') : 'enough every hour'}</td></tr>`; }).join('')}</tbody></table></div>
+    <p class="note">Positions needed so that units are at most 85% busy with the demand of that hour (people joining the queue), at the measured time per person. Open = staffed position-hours in that hour.</p>`;
+  }
+  if ((R.byDay || []).length > 1) h += `<h3>By day</h3><div class="scroll"><table><thead><tr><th>Day</th><th class="n">Movements</th><th class="n">Departing</th><th class="n">Boarded</th><th class="n">Missed</th><th class="n">Arriving</th></tr></thead><tbody>${R.byDay.map(d => `<tr><td>Day ${d.day}</td><td class="n">${d.flights}</td><td class="n">${d.departing}</td><td class="n">${d.boarded}</td><td class="n" style="${d.missed ? 'color:var(--bad)' : ''}">${d.missed}</td><td class="n">${d.arriving}</td></tr>`).join('')}</tbody></table></div>`;
+  return h;
+}
+// every results table as CSV, zipped (for Excel, Power BI …)
+function exportTablesCsv(R) {
+  const csv = (head, rows) => [head.join(','), ...rows.map(r => r.map(v => v == null ? '' : typeof v === 'number' ? String(v) : '"' + String(v).replace(/"/g, '""') + '"').join(','))].join('\r\n');
+  const files = [];
+  files.push({ name: 'waits-by-process.csv', data: csv(['process', 'pax', 'mean_min', 'p95_min', 'max_min', 'target_min'], Object.keys(R.stages).map(k => [k, R.stages[k].pax, R.stages[k].meanWait, R.stages[k].p95, R.stages[k].maxWait, R.stages[k].targetMin])) });
+  files.push({ name: 'level-of-service.csv', data: csv(['facility', 'wait_p95_min', 'wait_max_min', 'grade_wait', 'space_m2_per_pax', 'grade_space', 'grade'], (R.los || []).map(l => [l.name, l.waitP95, l.waitMax, l.gradeWait, l.spacePerPax, l.gradeSpace, l.grade])) });
+  files.push({ name: 'facility-requirement.csv', data: csv(['process', 'hour', 'demand', 'served', 'positions_open', 'positions_needed', 'capacity_per_h', 'short'], (R.facility || []).flatMap(f => f.hours.map(h => [f.kind, h.hour, h.demand, h.served, h.open, h.need, h.capacity, h.short ? 1 : 0]))) });
+  files.push({ name: 'problems.csv', data: csv(['type', 'where', 'start', 'end', 'worst_at', 'value', 'unit', 'target', 'text'], (R.problems || []).map(p => [p.type, p.name, S.fmtT(p.t0), S.fmtT(p.t1), S.fmtT(p.peakT), p.value, p.unit, p.target, p.text])) });
+  files.push({ name: 'flights.csv', data: csv(['flight', 'airline', 'std', 'pax', 'boarded', 'missed'], R.flights.map(f => [f.id, f.airline, f.std, f.pax, f.boarded, f.missed])) });
+  files.push({ name: 'units.csv', data: csv(['unit', 'kind', 'mode', 'positions', 'open_h', 'utilisation_pct', 'parties', 'pax'], R.resources.map(r => [r.id, r.kind, r.mode, r.positions, r.openHours, r.utilization, r.parties, r.pax])) });
+  files.push({ name: 'venues.csv', data: csv(['venue', 'kind', 'visitors', 'peak_inside', 'capacity', 'turned_away', 'queue_max_min', 'spend'], (R.venues || []).map(v => [v.name, v.kind, v.visitors, v.peakInside, v.capacity, v.turnedAway, v.queueMaxMin, v.spend])) });
+  if ((R.byDay || []).length) files.push({ name: 'by-day.csv', data: csv(['day', 'movements', 'departing', 'boarded', 'missed', 'arriving'], R.byDay.map(d => [d.day, d.flights, d.departing, d.boarded, d.missed, d.arriving])) });
+  if (R.walking) files.push({ name: 'walking.csv', data: csv(['flow', 'mean_m', 'p95_m', 'max_m', 'mean_min'], [['departures', ...(R.walking.departures ? [R.walking.departures.meanM, R.walking.departures.p95M, R.walking.departures.maxM, R.walking.departures.meanMin] : [])], ['arrivals', ...(R.walking.arrivals ? [R.walking.arrivals.meanM, R.walking.arrivals.p95M, R.walking.arrivals.maxM, R.walking.arrivals.meanMin] : [])]]) });
+  if (R.modules && R.modules.finance) files.push({ name: 'cost-and-income.csv', data: csv(['group', 'item', 'basis', 'amount'], R.modules.finance.lines.map(l => [l.group, l.item, l.basis, Math.round(l.amount)])) });
+  lastCsvZip = files;
+  saveFile('results-' + slug(scn.name) + '.zip', DRW.zipFiles(files), 'application/zip');
+}
+let lastCsvZip = null;
+// ---------------------------------------------------------------- repeated runs: how sure is each figure?
+const T95 = [12.71, 4.30, 3.18, 2.78, 2.57, 2.45, 2.36, 2.31, 2.26, 2.23, 2.20, 2.18, 2.16, 2.14, 2.13, 2.12, 2.11, 2.10, 2.09, 2.09, 2.08, 2.07, 2.07, 2.06, 2.06, 2.06, 2.05, 2.05, 2.05];
+function ciOf(xs) { const n = xs.length, m = xs.reduce((a, b) => a + b, 0) / n; if (n < 2) return { mean: m, lo: m, hi: m, n }; const sd = Math.sqrt(xs.reduce((a, b) => a + (b - m) ** 2, 0) / (n - 1)), h = T95[Math.min(n - 2, T95.length - 1)] * sd / Math.sqrt(n); return { mean: m, lo: m - h, hi: m + h, sd, n, min: Math.min(...xs), max: Math.max(...xs) }; }
+let lastReps = null;
+function repeatRunsDialog() {
+  showHtml('Repeat runs', `<p class="note" style="margin-top:0">Runs the same layout and schedule several times with different random passengers (seeds), in the background, and shows each figure as a mean with its 95% confidence range. Ten runs are usually enough to see whether a difference between two layouts is real.</p>
+    <div class="grid2"><label class="fld">Runs<input id="repN" type="number" value="10" min="2" max="30"></label><label class="fld">Detail<select id="repD"><option value="groups">Groups only (about 3× faster)</option><option value="people">Every person</option></select></label></div>
+    <div class="row"><button class="btn pri sm" id="repGo">Start</button></div><div class="prog" id="repProg" hidden><i></i></div><div id="repOut">${lastReps ? repsTable(lastReps) : ''}</div>`);
+  $('repGo').onclick = async () => {
+    const n = Math.max(2, Math.min(30, +$('repN').value || 10)), det = $('repD').value, base = (scn.params.seed | 0) || 1;
+    $('repGo').disabled = true; $('repProg').hidden = false; const bar = $('repProg').firstElementChild; let done = 0;
+    const one = seed => runFullDay({}, Object.assign(JSON.parse(JSON.stringify(scn)), { params: Object.assign({}, scn.params, { seed, detail: det }) })).then(r => { done++; bar.style.width = (100 * done / n) + '%'; return r; });
+    try {
+      const pool = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1)), out = [], seeds = Array.from({ length: n }, (_, i) => base + i * 101);
+      for (let i = 0; i < seeds.length; i += pool) out.push(...await Promise.all(seeds.slice(i, i + pool).map(one)));
+      lastReps = repsSummary(out); $('repOut').innerHTML = repsTable(lastReps);
+    } catch (e) { toast('Repeat runs failed: ' + e.message, 6000); }
+    $('repGo').disabled = false; $('repProg').hidden = true;
+  };
+}
+function repsSummary(list) {
+  const rows = [['Missed their flight', r => r.missedFlight, ''], ['Kerb to aircraft, mean', r => r.journeyMin.mean, 'min'], ['Kerb to aircraft, 95%', r => r.journeyMin.p95, 'min'], ['Peak in the hall', r => r.peakInHall, 'people']];
+  const kinds = [...new Set<any>(list.flatMap(r => Object.keys(r.stages)))].filter(k => list.every(r => r.stages[k]) && !k.startsWith('arr-') && k !== 'board');
+  for (const k of kinds) rows.push([`${KIND_NAME[k] || k}: 95% wait`, r => r.stages[k].p95, 'min']);
+  const losKinds = [...new Set<any>(list.flatMap(r => (r.los || []).map(l => l.name)))];
+  return { n: list.length, rows: rows.map(([l, f, u]) => Object.assign({ label: l, unit: u }, ciOf(list.map(f)))), los: losKinds.map(name => { const gs = list.map(r => ((r.los || []).find(l => l.name === name) || {}).grade).filter(Boolean); const c = {}; gs.forEach(g => { c[g] = (c[g] || 0) + 1; }); return { name, counts: c, n: gs.length }; }) };
+}
+function repsTable(S2) {
+  const f = v => v == null ? '–' : Math.abs(v) >= 100 ? Math.round(v) : (+v).toFixed(1);
+  return `<h3>${S2.n} runs</h3><div class="scroll"><table><thead><tr><th>Figure</th><th class="n">Mean</th><th class="n">95% range of the mean</th><th class="n">Lowest–highest run</th></tr></thead><tbody>${S2.rows.map(r => `<tr><td>${esc(r.label)}</td><td class="n">${f(r.mean)} ${esc(r.unit)}</td><td class="n">${f(r.lo)}–${f(r.hi)}</td><td class="n">${f(r.min)}–${f(r.max)}</td></tr>`).join('')}</tbody></table></div>
+  <h3>Level of service across runs</h3><div class="scroll"><table><thead><tr><th>Facility</th><th>Grades</th></tr></thead><tbody>${S2.los.map(l => `<tr><td>${esc(l.name)}</td><td>${Object.entries<any>(l.counts).map(([g, c]) => `<span style="color:${GRADE_COL[g]};font-weight:700">${g}</span> ${c}/${l.n}`).join(' · ')}</td></tr>`).join('')}</tbody></table></div>
+  <p class="note">The 95% range says where the true mean over many such days most likely lies; a narrow range means the figure is stable. Two layouts differ for real when their ranges don't overlap.</p>`;
+}
+function renderResults(force?) {
   const el = $('p-results'); if (el.hidden) return;
   if (!$('resBody')) {
-    el.innerHTML = `<div class="row"><button class="btn pri sm" id="runDay">Run the whole day now</button><button class="btn sm" id="htmlRep">HTML report</button><button class="btn sm" id="keepBase">Keep as baseline</button><button class="btn sm" id="cmpFile">Compare with a saved scenario…</button><button class="btn sm" id="expRep">Export run data (JSON)</button><button class="btn sm" id="copySum">Copy summary for Claude</button></div><p class="note" id="baseNote"></p>
+    el.innerHTML = `<div class="row"><button class="btn pri sm" id="runDay">${(scn.params.days | 0) > 1 ? `Run all ${scn.params.days | 0} days now` : 'Run the whole day now'}</button><button class="btn sm" id="repRuns" title="The same layout on several simulated days with different random passengers: shows how sure each figure is">Repeat runs…</button><button class="btn sm" id="csvTabs">Tables (CSV)</button><button class="btn sm" id="htmlRep">HTML report</button><button class="btn sm" id="keepBase">Keep as baseline</button><button class="btn sm" id="cmpFile">Compare with a saved scenario…</button><button class="btn sm" id="expRep">Export run data (JSON)</button><button class="btn sm" id="copySum">Copy summary for Claude</button></div><p class="note" id="baseNote"></p>
     <div class="prog" id="runProg" hidden><i></i></div><p class="note" id="resNote"></p><div id="resBody"></div>`;
     $('runDay').onclick = runDayFast; $('expRep').onclick = exportReport; $('copySum').onclick = copySummary;
+    $('repRuns').onclick = () => repeatRunsDialog(); $('csvTabs').onclick = () => { if (!sim) return toast('Run first'); exportTablesCsv(sim.results()); };
     $('htmlRep').onclick = () => htmlReport(baseline); $('keepBase').onclick = keepBaseline; $('cmpFile').onclick = () => pickFile('.json,application/json', (txt, name) => { const j = JSON.parse(txt); if (!j || !Array.isArray(j.counters)) throw new Error('not a scenario file'); delete j.appVersion; htmlReport({ scn: S.normalize(j), label: name }); }, 'text');
     showBaseNote();
   }
   if (!sim) return;
   const R = sim.results(); const P = scn.params;
-  $('resNote').textContent = sim.finished() ? `Full day ${R.simStart}–${R.simEnd}.` : `Results so far, up to ${S.fmtT(sim.t).slice(0, 5)}. Play on, or run the whole day (about a minute with every person).`;
-  const st = R.stages, kp = (l, v, s, cls) => `<div class="kpi ${cls || ''}"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
+  $('resNote').textContent = sim.finished() ? `Full day ${R.simStart}–${R.simEnd}.` : `Results so far, up to ${S.fmtT(sim.t).replace(/:\d\d$/, "")}. Play on, or run the whole day (about a minute with every person).`;
+  const st = R.stages, kp = (l, v, s, cls?) => `<div class="kpi ${cls || ''}"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
   const spill = R.queues.filter(q => q.kind !== 'board').reduce((s, q) => s + q.overflowPaxMinutes, 0);
   let worst = null; for (const k in st) { const o = st[k].p95 - st[k].targetMin; if (!worst || o > worst.o) worst = { k, o }; }
   const z = R.zones;
@@ -1975,14 +2210,16 @@ function renderResults(force) {
     ${kp('Well-wishers', R.wellWishers.total, `${R.goodbyes || 0} goodbyes before security · peak ${R.wellWishers.peakInHall} at once`)}
     ${(R.venues || []).length ? kp('Shop and food spend', '€' + R.venues.reduce((a, v) => a + v.spend, 0).toLocaleString(), R.venues.filter(v => v.kind === 'toilet').map(v => `${v.name}: queue up to ${v.queueMaxMin} min`).join(' · ') || 'per day') : ''}
   </div>
+  ${problemsSummaryHtml(R)}
   <h3>People by area</h3>
   <div class="fig" id="aFig" style="height:170px"><svg></svg><div class="tip"></div></div><div class="legend" id="aLeg"></div>
   <h3>Waiting per queue <select id="qGrp" style="height:28px;border:1px solid var(--line);border-radius:6px;margin-left:6px;font-size:12.5px"><option value="landside">Check-in</option><option value="checks">APV, security, passport</option><option value="gates">Boarding gates</option></select></h3>
   <div class="fig" id="qFig"><svg></svg><div class="tip"></div></div><div class="legend" id="qLeg"></div>
   <h3>Waits by process (minutes)</h3>
   <div class="scroll"><table><thead><tr><th>Process</th><th class="n">Pax</th><th class="n">Mean</th><th class="n">95%</th><th class="n">Max</th><th class="n">Target</th><th class="n">Within</th></tr></thead><tbody>
-  ${S.QUEUE_KINDS.concat('bp').filter(k => st[k]).map(k => `<tr><td>${esc(KIND_NAME[k] || k)}</td><td class="n">${st[k].pax}</td><td class="n">${st[k].meanWait.toFixed(1)}</td><td class="n" style="${st[k].p95 > st[k].targetMin ? 'color:var(--bad);font-weight:700' : ''}">${st[k].p95.toFixed(1)}</td><td class="n">${st[k].maxWait.toFixed(1)}</td><td class="n">${st[k].targetMin}</td><td class="n">${st[k].withinTarget}%</td></tr>`).join('') || '<tr><td colspan="7" class="note">No one served yet.</td></tr>'}
+  ${liveKinds().concat('bp').filter(k => st[k]).map(k => `<tr><td>${esc(KIND_NAME[k] || S.KIND_NAMES[k] || k)}</td><td class="n">${st[k].pax}</td><td class="n">${st[k].meanWait.toFixed(1)}</td><td class="n" style="${st[k].p95 > st[k].targetMin ? 'color:var(--bad);font-weight:700' : ''}">${st[k].p95.toFixed(1)}</td><td class="n">${st[k].maxWait.toFixed(1)}</td><td class="n">${st[k].targetMin}</td><td class="n">${st[k].withinTarget}%</td></tr>`).join('') || '<tr><td colspan="7" class="note">No one served yet.</td></tr>'}
   </tbody></table></div><p class="note">From joining a queue to walking up to a free unit. At gates this includes early queuers waiting for boarding to start.</p>
+  ${proKpisHtml(R)}
   <h3>Boarding by flight</h3>
   <div class="scroll"><table><thead><tr><th>Flight</th><th>Dep.</th><th>Gate</th><th>Model</th><th class="n">Pax</th><th class="n">Boarded</th><th class="n">Missed</th><th class="n">Sent back</th><th class="n">Boarding</th><th class="n">Done before dep.</th></tr></thead><tbody>
   ${R.flights.map(f => `<tr><td>${esc(f.id)}${f.schengen ? '' : ' <span class="note">non-Sch.</span>'}</td><td>${esc(f.std)}</td><td>${esc(f.gate)}</td><td>${esc(f.model === 'free' ? 'free' : f.model === 'zones' ? 'back-front' : 'groups')}</td><td class="n">${f.pax}</td><td class="n">${f.boarded}</td><td class="n" style="${f.missed ? 'color:var(--bad);font-weight:700' : ''}">${f.missed}</td><td class="n">${f.rejectedAtGate}</td><td class="n">${f.firstScan ? f.firstScan + '–' + f.lastScan : '–'}</td><td class="n">${f.lastScanBeforeStdMin != null ? f.lastScanBeforeStdMin + ' min' : '–'}</td></tr>`).join('')}
@@ -2009,7 +2246,7 @@ function renderResults(force) {
   $('qGrp').value = qGroup; $('qGrp').onchange = e => { qGroup = e.target.value; drawQueueChart(); };
   drawAreaChart(); drawQueueChart();
 }
-function lineChart(fig, T, series, capFn) {
+function lineChart(fig, T, series, capFn?) {
   if (!fig) return; const svg = fig.querySelector('svg'), tip = fig.querySelector('.tip');
   const draw = () => {
     const W = svg.clientWidth, H = svg.clientHeight; if (W < 50 || H < 50) return; const pl = 34, pr = 8, pb = 18, pt = 8;
@@ -2017,7 +2254,7 @@ function lineChart(fig, T, series, capFn) {
     const X = t => pl + (W - pl - pr) * (t - t0) / (t1 - t0), Y = v => pt + (H - pt - pb) * (1 - v / mx);
     let s = ''; const mag = Math.pow(10, Math.floor(Math.log10(mx / 4))), step = Math.max(1, Math.ceil(mx / 4 / mag) * mag);
     for (let v = 0; v <= mx; v += step) s += `<line x1="${pl}" x2="${W - pr}" y1="${Y(v)}" y2="${Y(v)}" stroke="currentColor" opacity=".12"/><text x="${pl - 4}" y="${Y(v) + 4}" text-anchor="end" font-size="10" fill="currentColor" opacity=".6">${v}</text>`;
-    for (let t = Math.ceil(t0 / 3600) * 3600; t <= t1; t += 3600 * (W < 420 ? 2 : 1)) s += `<text x="${X(t)}" y="${H - 4}" text-anchor="middle" font-size="10" fill="currentColor" opacity=".6">${S.fmtT(t).slice(0, 5)}</text>`;
+    for (let t = Math.ceil(t0 / 3600) * 3600; t <= t1; t += 3600 * (W < 420 ? 2 : 1)) s += `<text x="${X(t)}" y="${H - 4}" text-anchor="middle" font-size="10" fill="currentColor" opacity=".6">${S.fmtT(t).replace(/:\d\d$/, "")}</text>`;
     series.forEach(d => { if (!d.data.length) return; let p = ''; d.data.forEach((v, j) => { p += (j ? 'L' : 'M') + X(T[j]).toFixed(1) + ',' + Y(v).toFixed(1); }); s += `<path d="${p}" fill="none" stroke="${d.color}" stroke-width="2" stroke-linejoin="round"/>`; });
     s += `<line class="xh" y1="${pt}" y2="${H - pb}" stroke="currentColor" opacity="0" />`;
     svg.innerHTML = s;
@@ -2025,7 +2262,7 @@ function lineChart(fig, T, series, capFn) {
       if (!T.length) return; const r = svg.getBoundingClientRect(), x = e.clientX - r.left; const t = t0 + (x - pl) / (W - pl - pr) * (t1 - t0);
       let j = 0, bd = Infinity; T.forEach((tt, k) => { const d = Math.abs(tt - t); if (d < bd) { bd = d; j = k; } });
       const l = svg.querySelector('.xh'); l.setAttribute('x1', X(T[j])); l.setAttribute('x2', X(T[j])); l.setAttribute('opacity', '.4');
-      tip.style.display = 'block'; tip.innerHTML = `<b>${S.fmtT(T[j]).slice(0, 5)}</b><br>` + series.map((d, i) => `<span style="display:inline-block;width:8px;height:8px;background:${d.color};border-radius:2px"></span> ${esc(d.name)}: ${d.data[j] || 0}${capFn ? ' / ' + capFn(i) : ''}`).join('<br>');
+      tip.style.display = 'block'; tip.innerHTML = `<b>${S.fmtT(T[j]).replace(/:\d\d$/, "")}</b><br>` + series.map((d, i) => `<span style="display:inline-block;width:8px;height:8px;background:${d.color};border-radius:2px"></span> ${esc(d.name)}: ${d.data[j] || 0}${capFn ? ' / ' + capFn(i) : ''}`).join('<br>');
       tip.style.left = Math.min(r.width - 200, x + 10) + 'px'; tip.style.top = '6px';
     };
     svg.onmouseleave = () => { tip.style.display = 'none'; const l = svg.querySelector('.xh'); l && l.setAttribute('opacity', '0'); };
@@ -2043,13 +2280,16 @@ function drawQueueChart() {
   lineChart($('qFig'), sim.samples.t, ser, i => caps[i]);
   $('qLeg').innerHTML = ser.map(d => `<span><i style="background:${d.color}"></i>${esc(d.name)}</span>`).join('') + (scn.queues.filter(q => kinds.includes(q.kind)).length > 8 ? '<span>first 8 queues shown</span>' : '');
 }
+// keeps going when the window is in the background (animation frames and timers are paused or slowed there)
+const tickCh = new MessageChannel(); let tickFn = null; tickCh.port1.onmessage = () => { const f = tickFn; tickFn = null; if (f) f(); };
+function nextTick(f) { tickFn = f; tickCh.port2.postMessage(0); }
 function runDayFast() {
   if (!sim) return; playing = false; updatePlayBtn();
   const pr = $('runProg'); pr.hidden = false; const bar = pr.firstElementChild;
   const tick = () => {
     const tEnd = sim.t1 + 3 * 3600; sim.runUntil(Math.min(tEnd, sim.t + 3600), 150);
     bar.style.width = Math.min(100, (sim.t - sim.t0) / (sim.t1 - sim.t0) * 100) + '%'; hud();
-    if (!sim.finished() && sim.t < tEnd) requestAnimationFrame(tick); else { pr.hidden = true; updateHeat(); renderResults(true); toast('Whole day simulated'); if (sim.finished()) { const R = sim.results(); if (kernel) kernel.enrichResults(R, scn); keepRun(R); } }
+    if (!sim.finished() && sim.t < tEnd) nextTick(tick); else { pr.hidden = true; updateHeat(); renderResults(true); toast((scn.params.days | 0) > 1 ? 'All days simulated' : 'Whole day simulated'); if (sim.finished()) { const R = sim.results(); if (kernel) kernel.enrichResults(R, scn); keepRun(R); showProblems(R); } }
   };
   tick();
 }
@@ -2083,7 +2323,7 @@ function renderOpt() {
   $('optRun').onclick = runOpt;
   renderOptResults();
 }
-$('p-opt').addEventListener('change', ev => {
+$('p-opt').addEventListener('change', (ev: any) => {
   const t = ev.target;
   if (t.dataset.o) { const [i, k] = t.dataset.o.split('.'); opt.knobs[+i][k] = t.type === 'checkbox' ? t.checked : (k === 'lanes' ? t.value : +t.value); $('optCount').textContent = variants().length + ' variants'; }
   if (t.dataset.w) { opt.weights[t.dataset.w] = +t.value || 0; opt.results.forEach(r => r.score = score(r.res)); renderOptResults(); }
@@ -2108,7 +2348,7 @@ function variants() {
 function applyOps(base, ops) {
   const s = clone(base); s.params.dt = Math.max(s.params.dt || 0.25, 0.5); // coarser step for sweeps
   for (const op of ops) {
-    const q = s.queues.find(x => x.id === op.qid); if (!q) continue;
+    const q: any = s.queues.find(x => x.id === op.qid); if (!q) continue;
     if (op.t === 'open') {
       const g = S.queueGeometry(q); const units = q.targets.map(id => s.counters.find(c => c.id === id) || s.kiosks.find(k => k.id === id) || s.stations.find(k => k.id === id)).filter(Boolean);
       units.sort((a, b) => Math.hypot(a.x - g.exit[0], a.z - g.exit[1]) - Math.hypot(b.x - g.exit[0], b.z - g.exit[1]));
@@ -2148,7 +2388,7 @@ function renderOptResults() {
     return `<tr><td class="n">${n + 1}</td><td style="min-width:150px;font-size:12px">${r.desc.map(esc).join('<br>') || 'Current layout'}</td><td class="n">${R.staffedCounterHours}</td><td class="n" style="${worst > 0 ? 'color:var(--bad)' : ''}">${w ? w.p95.toFixed(1) + ' min' : '–'}<br><span class="note">${esc(KIND_NAME[wk] || '')}</span></td><td class="n">${Math.round(R.queues.filter(q => q.kind !== 'board').reduce((s, q) => s + q.overflowPaxMinutes, 0))}</td><td class="n">${R.comfort.queueShareBelowBubble}</td><td class="n">${R.lateAfterCutoff}</td><td class="n"><b>${Math.round(r.score)}</b></td><td><button class="btn sm" data-apply="${r.i}">Apply</button></td></tr>`; }).join('')}
   </tbody></table></div>`;
 }
-$('p-opt').addEventListener('click', ev => {
+$('p-opt').addEventListener('click', (ev: any) => {
   const b = ev.target.closest('button[data-apply]'); if (!b) return;
   const r = opt.results.find(x => x.i === +b.dataset.apply); if (!r) return; pushUndo();
   scn = S.normalize(applyOps(scn, r.ops)); commit('layout', { noUndo: true }); toast('Variant applied to the layout · Ctrl+Z to undo');
@@ -2156,8 +2396,8 @@ $('p-opt').addEventListener('click', ev => {
 
 // ---------------------------------------------------------------- files
 let downloads = null;
-(async () => { try { if (window.claude && window.claude.use) downloads = await window.claude.use('downloads'); } catch (e) { downloads = null; } })();
-async function offerFile(filename, text, title) {
+(async () => { try { if ((window as any).claude && (window as any).claude.use) downloads = await (window as any).claude.use('downloads'); } catch (e) { downloads = null; } })();
+async function offerFile(filename, text, title?) {
   if (downloads) { try { await downloads.save({ filename, data: text }); toast('Saved ' + filename); return; } catch (e) { if (e && e.code === 'declined') return; } }
   $('mTitle').textContent = title || filename; $('mNote').textContent = 'Copy this and save it as ' + filename + '. It loads back through the File menu.';
   $('mText').value = text; $('mSave').hidden = true; $('modal').classList.add('on');
@@ -2172,7 +2412,7 @@ function pickFile(accept, cb, as) {
 const menu = $('fileMenu');
 $('bFile').onclick = e => { e.stopPropagation(); $('editMenu').classList.remove('open'); menu.classList.toggle('open'); };
 document.addEventListener('click', () => menu.classList.remove('open'));
-menu.querySelector('div').addEventListener('click', e => {
+menu.querySelector('div').addEventListener('click', (e: any) => {
   const a = e.target.dataset.act; if (!a) return; menu.classList.remove('open');
   if (a === 'new') { pushUndo(); scn = S.defaultScenario(); sel = null; multi = []; commit('layout', { noUndo: true }); fitPlan(); renderPax(); toast('Mock layout loaded · Ctrl+Z to undo'); }
   if (a === 'openScn') pickFile('.json,application/json', txt => { const j = JSON.parse(txt); if (!j.counters && j.scenario) { loadScenario(j.scenario); } else loadScenario(j); }, 'text');
@@ -2227,8 +2467,8 @@ function parseCsv(txt) {
   return rows;
 }
 function guessMap(head) {
-  const h = head.map(x => x.toLowerCase().replace(/[_\-.]+/g, ' ').trim()), used = new Set(), map = {};
-  for (const [k, , al] of CSV_FIELDS) { // exact names first, then "contains"
+  const h: any = head.map(x => x.toLowerCase().replace(/[_\-.]+/g, ' ').trim()), used = new Set(), map = {};
+  for (const [k, , al] of <any[]>CSV_FIELDS) { // exact names first, then "contains"
     let i = h.findIndex((x, j) => !used.has(j) && al.includes(x));
     if (i < 0) i = h.findIndex((x, j) => !used.has(j) && al.some(a => a.length > 2 && x.includes(a)));
     if (i >= 0) { map[k] = i; used.add(i); }
@@ -2251,7 +2491,7 @@ function csvRows(rows, map, opt) {
     const sv = c(r, 'schengen'); if (sv) sch = !/^(n|no|0|false|non|i|int|x)/i.test(sv) || /^(s|schengen|y|yes|1|true)/i.test(sv) && !/non/i.test(sv);
     if (sch === undefined) { const g = schengenOf(ap); sch = g == null ? opt.schDefault : g; }
     const paxS = c(r, 'pax'), seatsS = c(r, 'seats'), ac = c(r, 'acType');
-    const f = { id: fno || al + (dep.length + arr.length + 1), airline: al, pax: paxS === '' || isNaN(parseInt(paxS, 10)) ? '' : parseInt(paxS, 10), schengen: sch };
+    const f: any = { id: fno || al + (dep.length + arr.length + 1), airline: al, pax: paxS === '' || isNaN(parseInt(paxS, 10)) ? '' : parseInt(paxS, 10), schengen: sch };
     if (seatsS && parseInt(seatsS, 10) > 0) f.seats = parseInt(seatsS, 10); if (ac) f.acType = (S.acInfo(ac) || { code: ac.toUpperCase() }).code;
     if (isArr) arr.push(Object.assign(f, { sta: time, from: ap }));
     else { const gn = c(r, 'gate'), gt = scn.stations.find(x => x.kind === 'gate' && (x.id === gn || x.name === gn || x.name === 'Gate ' + gn)); dep.push(Object.assign(f, { std: time, to: ap, gate: gt ? gt.id : '', over: {} })); }
@@ -2266,7 +2506,7 @@ function importCsv(txt) {
   let saved = {}; try { saved = JSON.parse(localStorage.getItem('checkin-sim-csvmap') || '{}'); } catch (e) { }
   const map = Object.assign(guessMap(head), saved[sig] || {});
   const opt = { date: '', schDefault: true, allArr: false };
-  const dates = () => { const n = {}; for (const r of body) { const d = dateOf(map.date >= 0 ? r[map.date] : '') || dateOf(map.time >= 0 ? r[map.time] : ''); if (d) n[d] = (n[d] || 0) + 1; } return Object.entries(n).sort(); };
+  const dates = () => { const n = {}; for (const r of body) { const d = dateOf(map.date >= 0 ? r[map.date] : '') || dateOf(map.time >= 0 ? r[map.time] : ''); if (d) n[d] = (n[d] || 0) + 1; } return Object.entries<any>(n).sort(); };
   const render = () => {
     const ds = dates(); if (ds.length && !ds.some(d => d[0] === opt.date)) opt.date = ds.slice().sort((a, b) => b[1] - a[1])[0][0]; if (!ds.length) opt.date = '';
     const colOpts = k => `<option value="-1">— not in file —</option>` + head.map((h, i) => `<option value="${i}" ${map[k] === i ? 'selected' : ''}>${esc(h || 'column ' + (i + 1))} · e.g. ${esc((body.find(r => r[i]) || [])[i] || '')}</option>`).join('');
@@ -2299,7 +2539,7 @@ function exportCsv() {
   offerFile('flight-schedule.csv', 'type,flight,airline,time,pax,seats,ac_type,gate,schengen,from_to\n' + rows.join('\n') + '\n', 'Flight schedule');
 }
 // whole-day run off the main thread (falls back to the page if workers are blocked)
-function runFullDay(opts, other) {
+function runFullDay(opts, other?) {
   const scnRun = other || scn;
   return new Promise((resolve, reject) => {
     let w; try { w = new Worker('worker.js'); } catch (e) { w = null; }
@@ -2307,7 +2547,7 @@ function runFullDay(opts, other) {
     if (!w) return setTimeout(local, 30);
     w.onmessage = e => { w.terminate(); e.data.ok ? resolve(e.data.results) : reject(new Error(e.data.error)); };
     w.onerror = () => { w.terminate(); local(); };
-    w.postMessage({ id: 0, scenario: scnRun, opts });
+    w.postMessage({ id: 0, scenario: stripAssets(scnRun), opts });
   });
 }
 async function buildReport() {
@@ -2384,10 +2624,11 @@ function keepBaseline() { baseline = { scn: clone(scn), label: 'kept at ' + new 
 async function htmlReport(base) {
   try {
     toast(base ? 'Simulating both days for the comparison…' : 'Simulating the whole day for the report…', 15000);
-    const R = await runFullDay({ series: true, grids: true });
+    const R: any = await runFullDay({ series: true, grids: true });
     const B = base ? { scn: base.scn, label: base.label, R: await runFullDay({ series: true }, base.scn) } : null;
     const images = planImages(R);
-    const extra = kernel ? kernel.resultsSections(R, scn) : [];
+    const extra = [{ top: true, title: 'Problems found', html: (R.problems || []).length ? (R.problems.map((p, i) => `<div style="margin:0 0 18px;break-inside:avoid"><p><b>${i + 1}.</b> ${esc(p.text)}<br><span class="note">What to try: ${esc(p.fix)}</span></p>${problemPicture(p, 720)}</div>`).join('')) : '<p>None: no queue over its target for 3 minutes or more, no spill-over, no crowding, nobody missed a flight.</p>' },
+      { top: true, title: 'Level of service, walking, throughput', html: proKpisHtml(R) + (lastReps ? repsTable(lastReps) : '') }].concat(kernel ? kernel.resultsSections(R, scn) : []);
     const html = buildHtmlReport({ scn, R, base: B, images, version: APP_VERSION, generated: new Date().toLocaleString(), extra });
     lastReportHtml = html;
     await saveFile('report-' + slug(scn.name) + (B ? '-vs-baseline' : '') + '.html', html, 'text/html'); toast('Report ready', 3000);
@@ -2397,7 +2638,7 @@ let lastReportHtml = '';
 // a picture of each floor's plan with the day's footfall over it
 function planImages(R) {
   const out = [], keep = { view, lv: activeLv, cx: plan.cx, cz: plan.cz, zoom: plan.zoom, sel, heat: heatMode };
-  const dyn = Object.values(D).concat(Object.values(HUM).map(h => h.mesh));
+  const dyn = Object.values<any>(D).concat(Object.values<any>(HUM).map(h => h.mesh));
   try {
     sel = null; heatMode = 'off'; if (view !== 'plan') setView('plan');
     dyn.forEach(m => { m.visible = false; }); linkGroup.visible = false; followMark.visible = false;
@@ -2424,7 +2665,7 @@ function planImages(R) {
   }
   return out;
 }
-async function saveFile(filename, data, mime) {
+async function saveFile(filename, data, mime?) {
   if (DESKTOP) { const d = data instanceof Blob ? new Uint8Array(await data.arrayBuffer()) : data; try { await DESKTOP.saveFile(filename, d); } catch (e) { toast('Could not save: ' + e.message, 5000); } return; }
   if (downloads) { try { await downloads.save({ filename, data }); return; } catch (e) { if (e && e.code === 'declined') return; } }
   const url = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type: mime || 'application/octet-stream' }));
@@ -2433,7 +2674,7 @@ async function saveFile(filename, data, mime) {
 // ---- screen recording of the 3D view, for presentations
 let rec = null;
 function toggleRecord() {
-  const b = $('bRec');
+  const b: any = $('bRec');
   if (rec) { rec.r.stop(); return; }
   if (!canvas.captureStream || !window.MediaRecorder) return toast('This browser cannot record video', 4000);
   const mime = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find(m => MediaRecorder.isTypeSupported(m)) || '';
@@ -2466,7 +2707,7 @@ function buildUnderlay() {
   const UG = lv => underGroups[lv || 'L0'] || underGroup;
   const U = scn.underlay; if (!U) { applyLevelVis(); return; }
   const h = view === 'walk' ? scn.hall.h : view === 'orbit' ? 2.6 : 0.4;
-  const mat = (c, kind) => { const m = kind === 'line' ? new THREE.LineBasicMaterial({ color: c }) : new THREE.MeshStandardMaterial({ color: c, roughness: 0.85 }); m.userData.own = true; return m; };
+  const mat = (c, kind?) => { const m = kind === 'line' ? new THREE.LineBasicMaterial({ color: c }) : new THREE.MeshStandardMaterial({ color: c, roughness: 0.85 }); m.userData.own = true; return m; };
   if (U.image && U.image.data) {
     if (underImg.data !== U.image.data) { underImg.tex && underImg.tex.dispose(); underImg = { data: U.image.data, tex: new THREE.TextureLoader().load(U.image.data, () => { underBuilt = null; buildUnderlay(); }) }; underImg.tex.colorSpace = THREE.SRGBColorSpace; }
     const t = underImg.tex; if (t.image && t.image.width) {
@@ -2546,8 +2787,8 @@ function openDrawing() {
   $('drawModal').classList.add('on'); drPreview();
 }
 $('drClose').onclick = () => $('drawModal').classList.remove('open', 'on');
-$('drawModal').addEventListener('change', e => { if (e.target.id === 'drTitle') e.target.dataset.touched = '1'; drPreview(); });
-$('drawModal').addEventListener('input', e => { if (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') { clearTimeout(drPreview.t); drPreview.t = setTimeout(drPreview, 300); } });
+$('drawModal').addEventListener('change', (e: any) => { if (e.target.id === 'drTitle') e.target.dataset.touched = '1'; drPreview(); });
+$('drawModal').addEventListener('input', (e: any) => { if (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') { clearTimeout((drPreview as any).t); (drPreview as any).t = setTimeout(drPreview, 300); } });
 $('drDatumArea').onclick = () => { const a = drBuild().area; $('drDx').value = a.x0.toFixed(2); $('drDy').value = a.z1.toFixed(2); drPreview(); };
 $('drDatumSel').onclick = () => { if (!sel) return toast('Select something on the plan first'); const o = findObj(sel.type, sel.id); const p = o.points ? o.points[0] : [o.x, o.z]; $('drDx').value = (+p[0]).toFixed(2); $('drDy').value = (+p[1]).toFixed(2); drPreview(); };
 const drName = ext => slug((drCache ? drCache.opts.title : 'layout') || 'layout') + '.' + ext;
@@ -2602,7 +2843,7 @@ function setMode(m) {
   if (m === mode) return; mode = m;
   document.body.classList.toggle('m-design', m === 'design'); document.body.classList.toggle('m-sim', m === 'sim');
   $('mDesign').setAttribute('aria-pressed', String(m === 'design')); $('mSim').setAttribute('aria-pressed', String(m === 'sim'));
-  document.querySelectorAll('.tabs button[data-m]').forEach(b => { b.hidden = b.dataset.m !== m; });
+  document.querySelectorAll<HTMLElement>('.tabs button[data-m]').forEach(b => { b.hidden = b.dataset.m !== m; });
   if (m === 'design') {
     playing = false; updatePlayBtn(); if (follow || followPick) stopFollow();
     heatSaved = heatMode; if (heatMode !== 'off') { heatMode = 'off'; buildHeatPlane(); buildLiveHeat(); }
@@ -2619,8 +2860,8 @@ function setMode(m) {
 $('mDesign').onclick = () => setMode('design');
 $('mSim').onclick = () => setMode('sim');
 $('bRight').onclick = () => document.body.classList.toggle('right-on');
-$('legToggle').onclick = () => { const l = document.querySelector('.lay'); l.classList.toggle('noleg'); try { localStorage.setItem('checkin-sim-key', l.classList.contains('noleg') ? 'off' : 'on'); } catch (e) { } };
-try { if (localStorage.getItem('checkin-sim-key') === 'off') document.querySelector('.lay').classList.add('noleg'); } catch (e) { }
+$('legToggle').onclick = () => { const l = document.querySelector<HTMLElement>('.lay'); l.classList.toggle('noleg'); try { localStorage.setItem('checkin-sim-key', l.classList.contains('noleg') ? 'off' : 'on'); } catch (e) { } };
+try { if (localStorage.getItem('checkin-sim-key') === 'off') document.querySelector<HTMLElement>('.lay').classList.add('noleg'); } catch (e) { }
 function renderSimPanels() { if (mode !== 'sim') return; if (!$('p-ops').hidden) renderOps(); if (!$('p-flights').hidden) renderFlights(false); }
 function centreOn(s) {
   const o = findObj(s.type, s.id); if (!o) return; let c;
@@ -2667,33 +2908,40 @@ function selectAllOnFloor() {
 
 // ---- palette: drag a tile onto the plan, or click it
 let palDrag = null;
-$('p-add').addEventListener('pointerdown', ev => {
+$('p-add').addEventListener('pointerdown', (ev: any) => {
   const t = ev.target.closest('.tile'); if (!t || mode !== 'design') return; const it = palItem(+t.dataset.pal); if (!it) return;
   ev.preventDefault(); palDrag = { it, x: ev.clientX, y: ev.clientY, moved: false, ghost: null, id: ev.pointerId };
 });
-document.addEventListener('pointermove', ev => {
+document.addEventListener('pointermove', (ev: any) => {
   if (!palDrag) return;
-  if (!palDrag.moved && Math.hypot(ev.clientX - palDrag.x, ev.clientY - palDrag.y) > 6 && !palDrag.it.tool) { palDrag.moved = true; const g = document.createElement('div'); g.className = 'ghost'; g.textContent = palDrag.it.name + (palDrag.it.size ? ' · ' + palDrag.it.size : ''); document.body.appendChild(g); palDrag.ghost = g; }
+  if (!palDrag.moved && Math.hypot(ev.clientX - palDrag.x, ev.clientY - palDrag.y) > 6 && !palDrag.it.tool && !palDrag.it.act) { palDrag.moved = true; const g = document.createElement('div'); g.className = 'ghost'; g.textContent = palDrag.it.name + (palDrag.it.size ? ' · ' + palDrag.it.size : ''); document.body.appendChild(g); palDrag.ghost = g; }
   if (palDrag.ghost) { palDrag.ghost.style.left = ev.clientX + 'px'; palDrag.ghost.style.top = ev.clientY + 'px'; const r = canvas.getBoundingClientRect(), over = ev.clientX > r.left && ev.clientX < r.right && ev.clientY > r.top && ev.clientY < r.bottom; palDrag.ghost.style.opacity = over ? 1 : 0.6; if (over) cursorW = screenToWorld(ev); }
 });
-document.addEventListener('pointerup', ev => {
+document.addEventListener('pointerup', (ev: any) => {
   if (!palDrag) return; const d = palDrag; palDrag = null; if (d.ghost) d.ghost.remove();
   const it = d.it;
+  if (it.act === 'templates') { showTemplates(); return; }
   if (it.tool) { startDraw(it.tool); return; }
   let at = null;
   if (d.moved) { const r = canvas.getBoundingClientRect(); if (!(ev.clientX > r.left && ev.clientX < r.right && ev.clientY > r.top && ev.clientY < r.bottom)) return; const w = screenToWorld(ev); if (!w) return; at = snap ? [Math.round(w[0] / snap) * snap, Math.round(w[1] / snap) * snap] : w; }
   addObject(it.add, { tpl: it.tpl, flow: it.flow, at });
+  // a template service unit gets a short queue in front of it, already linked
+  if (it.add === 'station' && it.tpl && it.tpl.startsWith('tpl:') && sel && sel.type === 'station') {
+    const o = findObj('station', sel.id), q: any = { id: newId('Q', scn.queues), name: 'Queue ' + (scn.queues.length + 1), kind: it.tpl, level: o.level, x: 0, z: 0, rot: o.rot || 0, L: 6, lanes: 3, w: 1.2, flip: false, airlines: ['*'], targets: [o.id] };
+    const c = S.tf(o, 0, o.d / 2 + 2 + q.L / 2); q.x = +c[0].toFixed(1); q.z = +c[1].toFixed(1); if (it.flow) q.flow = it.flow;
+    scn.queues.push(q); commit('layout', { noUndo: true }); toast('Placed with a short queue in front, linked to it: move or reshape the queue as needed', 4500);
+  }
 });
 
 // ---- canvas tools
-function setToolUI(t) { document.querySelectorAll('.tools button[data-tool]').forEach(b => { const k = b.dataset.tool; if (k === 'snap') b.setAttribute('aria-pressed', String(!!snap)); else if (k === 'grid') b.setAttribute('aria-pressed', String(showGrid)); else if (k === 'labels') b.setAttribute('aria-pressed', String(showLabels)); else if (k !== 'fit') b.setAttribute('aria-pressed', String(k === t)); }); canvas.style.cursor = t === 'pan' ? 'grab' : t === 'measure' || t === 'dimension' || t === 'wall' || t === 'queue' || t === 'path' ? 'crosshair' : ''; }
+function setToolUI(t) { document.querySelectorAll<HTMLElement>('.tools button[data-tool]').forEach(b => { const k = b.dataset.tool; if (k === 'snap') b.setAttribute('aria-pressed', String(!!snap)); else if (k === 'grid') b.setAttribute('aria-pressed', String(showGrid)); else if (k === 'labels') b.setAttribute('aria-pressed', String(showLabels)); else if (k !== 'fit') b.setAttribute('aria-pressed', String(k === t)); }); canvas.style.cursor = t === 'pan' ? 'grab' : t === 'measure' || t === 'dimension' || t === 'wall' || t === 'queue' || t === 'path' ? 'crosshair' : ''; }
 function setTool(t) {
   if (t === 'wall' || t === 'queue' || t === 'path') { if (mode !== 'design') return; startDraw(t); return; }
   if (drawMode) cancelDraw();
   tool = t; if (t !== 'measure') measure = null; setToolUI(t);
 }
 let lastSnap = 0.1;
-$('tools').addEventListener('click', ev => {
+$('tools').addEventListener('click', (ev: any) => {
   const b = ev.target.closest('button[data-tool]'); if (!b) return; const k = b.dataset.tool;
   if (k === 'snap') { if (snap) { lastSnap = snap; snap = 0; } else snap = lastSnap || 0.1; $('snapSel').value = String(snap); setToolUI(tool); return; }
   if (k === 'grid') { showGrid = !showGrid; setToolUI(tool); return; }
@@ -2710,7 +2958,7 @@ const ovl = $('ovl'), og = ovl.getContext('2d');
 const UF = () => units === 'ft' ? 0.3048 : 1;
 function fmtLen(m) { const v = m / UF(); return (Math.abs(v) < 10 ? v.toFixed(2) : Math.abs(v) < 100 ? v.toFixed(1) : Math.round(v)) + ' ' + units; }
 function w2s(x, z, W, H) { return [W / 2 + (x - plan.cx) * plan.zoom, H / 2 + (z - plan.cz) * plan.zoom]; }
-function pill(x, y, text, bg, fg) {
+function pill(x, y, text, bg, fg?) {
   og.font = '600 11px Manrope, system-ui, sans-serif'; const w = og.measureText(text).width + 10;
   og.fillStyle = bg || '#101418'; og.beginPath(); og.roundRect(x - w / 2, y - 9, w, 18, 5); og.fill(); og.fillStyle = fg || '#fff'; og.textAlign = 'center'; og.textBaseline = 'middle'; og.fillText(text, x, y + 0.5);
 }
@@ -2718,11 +2966,11 @@ function dimLine(a, b, off, text) { // dimension line between two screen points,
   const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy); if (l < 24) return; const nx = -dy / l * off, ny = dx / l * off;
   const A = [a[0] + nx, a[1] + ny], B = [b[0] + nx, b[1] + ny];
   og.strokeStyle = '#b08900'; og.lineWidth = 1; og.beginPath(); og.moveTo(a[0], a[1]); og.lineTo(A[0] + nx * 0.25, A[1] + ny * 0.25); og.moveTo(b[0], b[1]); og.lineTo(B[0] + nx * 0.25, B[1] + ny * 0.25); og.moveTo(A[0], A[1]); og.lineTo(B[0], B[1]); og.stroke();
-  for (const [P, s] of [[A, 1], [B, -1]]) { og.beginPath(); og.moveTo(P[0], P[1]); og.lineTo(P[0] + s * dx / l * 7 + nx / off * 3, P[1] + s * dy / l * 7 + ny / off * 3); og.lineTo(P[0] + s * dx / l * 7 - nx / off * 3, P[1] + s * dy / l * 7 - ny / off * 3); og.closePath(); og.fillStyle = '#b08900'; og.fill(); }
+  for (const [P, s] of <any[]>[[A, 1], [B, -1]]) { og.beginPath(); og.moveTo(P[0], P[1]); og.lineTo(P[0] + s * dx / l * 7 + nx / off * 3, P[1] + s * dy / l * 7 + ny / off * 3); og.lineTo(P[0] + s * dx / l * 7 - nx / off * 3, P[1] + s * dy / l * 7 - ny / off * 3); og.closePath(); og.fillStyle = '#b08900'; og.fill(); }
   pill((A[0] + B[0]) / 2, (A[1] + B[1]) / 2, text, '#b08900');
 }
 // corners of desks and units, belt posts, wall and path points: what a dimension or a measurement should hook onto
-function featureSnap(w, skip) {
+function featureSnap(w, skip?) {
   if (!w) return null; const tol = 10 / plan.zoom; let best = null, bd = tol;
   const test = p => { const d = Math.hypot(p[0] - w[0], p[1] - w[1]); if (d < bd) { bd = d; best = [+(+p[0]).toFixed(3), +(+p[1]).toFixed(3)]; } };
   for (const t of ['counter', 'kiosk', 'station', 'venue', 'object', 'zone', 'queue', 'connector']) for (const o of coll(t)) { if (t === 'connector' ? (o.from !== activeLv && o.to !== activeLv) : lvOfO(o) !== activeLv) continue; if (t === 'queue' && S.isCustomQ(o)) continue; S.rectCorners(o, objRect(t, o)).forEach(test); }
@@ -2761,7 +3009,7 @@ function drawOverlay() {
   if (list.length === 1 && !drag) {
     const s = list[0], o = findObj(s.type, s.id);
     if (o && s.type === 'dim') { }
-    else if (o && POLY[s.type]) { for (let k = 1; k < o.points.length; k++) dimLine(w2s(o.points[k - 1][0], o.points[k - 1][1], W, H), w2s(o.points[k][0], o.points[k][1], W, H), 16, fmtLen(Math.hypot(o.points[k][0] - o.points[k - 1][0], o.points[k][1] - o.points[k - 1][1]))); }
+    else if (o && POLY[s.type]) { for (let k: any = 1; k < o.points.length; k++) dimLine(w2s(o.points[k - 1][0], o.points[k - 1][1], W, H), w2s(o.points[k][0], o.points[k][1], W, H), 16, fmtLen(Math.hypot(o.points[k][0] - o.points[k - 1][0], o.points[k][1] - o.points[k - 1][1]))); }
     else if (o && !(s.type === 'queue' && S.isCustomQ(o))) {
       const rr = objRect(s.type, o), cs = S.rectCorners(o, rr).map(p => w2s(p[0], p[1], W, H)), c = w2s(o.x, o.z, W, H);
       const side = (p, q) => { const mx = (p[0] + q[0]) / 2 - c[0], my = (p[1] + q[1]) / 2 - c[1], dx = q[0] - p[0], dy = q[1] - p[1]; return (-dy * mx + dx * my) > 0 ? 18 : -18; };
@@ -2809,7 +3057,7 @@ function drawOverlay() {
 }
 
 // ---- operations table (Simulate): every unit's opening, staffing and timings in one place
-function opsIn(o, type, p, t, v, cls, extra) { return `<input ${t === 'str' ? '' : 'type="number"'} class="${cls || ''}" data-o="${type}|${esc(o.id)}|${p}|${t}" value="${esc(v)}" ${extra || ''}>`; }
+function opsIn(o, type, p, t, v, cls?, extra?) { return `<input ${t === 'str' ? '' : 'type="number"'} class="${cls || ''}" data-o="${type}|${esc(o.id)}|${p}|${t}" value="${esc(v)}" ${extra || ''}>`; }
 function opsChk(o, type, p) { return `<input type="checkbox" data-o="${type}|${esc(o.id)}|${p}|bool" ${o[p] !== false ? 'checked' : ''}>`; }
 const HOURS_TIP = 'auto = follows the flights · demand = opened and closed by queue length · closed · or times like 04:30-09:00@3, 09:00-13:00@1 (@ = how many positions or lanes are staffed)';
 function hoursIn(o, type) { const v = o.hours == null ? 'auto' : o.hours, P = S.parseHours(v); return `<input class="h${P && P.bad ? ' bad' : ''}" data-o="${type}|${esc(o.id)}|hours|str" value="${esc(v)}" title="${esc(HOURS_TIP)}" list="hoursList">`; }
@@ -2817,7 +3065,7 @@ function relIn(o, type, on) { return on ? [opsIn(o, type, 'mtbf', 'num', o.mtbf 
 function renderOps() {
   const el = $('p-ops'); if (!el) return;
   const row = (type, o, cells) => `<tr data-ot="${type}" data-oid="${esc(o.id)}"><td><a href="#" data-loc="1">${esc(o.name || o.id)}</a></td>${cells.map(c => `<td${c.n ? ' class="n"' : ''}>${c.h != null ? c.h : c}</td>`).join('')}</tr>`;
-  const grp = (title, key, head, rows, bulk) => rows.length ? `<div class="grp"><h3>${esc(title)} <span class="note" style="font-weight:500">${rows.length}</span></h3>${bulk ? `<span class="row"><button class="btn sm" data-bulk="${key}|on">Open all</button><button class="btn sm" data-bulk="${key}|off">Close all</button></span>` : ''}</div><div class="scroll"><table><thead><tr><th>Name</th>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '';
+  const grp = (title, key, head, rows, bulk?) => rows.length ? `<div class="grp"><h3>${esc(title)} <span class="note" style="font-weight:500">${rows.length}</span></h3>${bulk ? `<span class="row"><button class="btn sm" data-bulk="${key}|on">Open all</button><button class="btn sm" data-bulk="${key}|off">Close all</button></span>` : ''}</div><div class="scroll"><table><thead><tr><th>Name</th>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '';
   const pct = v => Math.round((v || 0) * 100), P = scn.params;
   let html = `<p class="note" style="margin-top:0">How each unit runs today. <b>Hours</b>: auto follows the flights; <b>demand</b> lets a supervisor open and close lanes as the queue grows and shrinks; or times like <b>05:00-09:00@3, 09:00-13:00@1</b> (@ = staffed positions or lanes). Times in seconds. <b>MTBF</b>: hours between breakdowns (0 = never), <b>Fix</b>: minutes to repair. Click a name to find it on the plan.</p>
   <datalist id="hoursList"><option value="auto"><option value="demand"><option value="closed"><option value="04:30-12:00"><option value="04:30-09:00@3, 09:00-13:00@1"></datalist>
@@ -2831,20 +3079,20 @@ function renderOps() {
     </div><p class="note" style="margin-bottom:0">On demand opens another lane when the expected wait passes 70% of the target in Passengers → Service targets, and closes one when it stays under a quarter of it. Desks given to each flight are set per airline (Schedule → Airlines) or per flight (⚙).</p></div>`;
   html += grp('Check-in desks and self bag drops', 'counter', ['Mode', 'Pos.', 'Hours', 's/pax', 's/bag', 'Fail %', 'MTBF h', 'Fix min'], scn.counters.map(o => row('counter', o, [`<select data-o="counter|${esc(o.id)}|mode|str"><option value="manual" ${o.mode === 'manual' ? 'selected' : ''}>Agent</option><option value="sbd" ${o.mode === 'sbd' ? 'selected' : ''}>SBD</option><option value="closed" ${o.mode === 'closed' ? 'selected' : ''}>Closed</option></select>`, opsIn(o, 'counter', 'positions', 'int', o.positions, '', 'min="1" max="4"'), hoursIn(o, 'counter'), opsIn(o, 'counter', 'tPax', 'num', o.tPax), opsIn(o, 'counter', 'tBag', 'num', o.tBag), opsIn(o, 'counter', 'failRate', 'pct', pct(o.failRate))].concat(relIn(o, 'counter', o.mode === 'sbd')))));
   html += grp('Bag tag kiosks', 'kiosk', ['On', 'Hours', 's/pax', 's/tag', 'Fail %', 'MTBF h', 'Fix min'], scn.kiosks.map(o => row('kiosk', o, [opsChk(o, 'kiosk', 'active'), hoursIn(o, 'kiosk'), opsIn(o, 'kiosk', 'tPax', 'num', o.tPax), opsIn(o, 'kiosk', 'tBag', 'num', o.tBag), opsIn(o, 'kiosk', 'failRate', 'pct', pct(o.failRate))].concat(relIn(o, 'kiosk', true)))), true);
-  const kinds = [...new Set(scn.stations.map(o => o.kind + (o.flow === 'arr' ? ':arr' : '')))];
+  const kinds = [...new Set<any>(scn.stations.map(o => o.kind + (o.flow === 'arr' ? ':arr' : '')))];
   for (const k of kinds) {
     const [kind, fl] = k.split(':'), list = scn.stations.filter(o => o.kind === kind && ((o.flow === 'arr') === (fl === 'arr'))), T = S.STATION_TYPES[kind];
     const hasT = kind !== 'arrdoor' && kind !== 'carousel', isGate = kind === 'gate', rel = !!S.RELIAB[kind];
     const head = hasT ? ['On', isGate ? 'Scanners' : 'Pos.', 'Hours', 's/pax', 'Problem %'].concat(rel ? ['MTBF h', 'Fix min'] : []) : ['On', kind === 'carousel' ? 'Bags/min' : 'Stand'];
     html += grp(T.name + (fl === 'arr' ? ' (arrivals)' : list.length > 1 ? 's' : ''), 'station:' + k, head, list.map(o => row('station', o, hasT ? [opsChk(o, 'station', 'active'), opsIn(o, 'station', 'positions', 'int', o.positions, '', 'min="1" max="4"'), isGate ? '<span class="note" title="Gates open for their flights">flights</span>' : hoursIn(o, 'station'), opsIn(o, 'station', 'tPax', 'num', o.tPax), opsIn(o, 'station', 'failRate', 'pct', pct(o.failRate))].concat(rel ? relIn(o, 'station', true) : []) : [opsChk(o, 'station', 'active'), kind === 'carousel' ? opsIn(o, 'station', 'feedRate', 'num', o.feedRate) : `<select data-o="station|${esc(o.id)}|mode|str"><option value="bridge" ${o.mode !== 'bus' ? 'selected' : ''}>Bridge</option><option value="bus" ${o.mode === 'bus' ? 'selected' : ''}>Bus</option></select>`])), true);
   }
-  html += grp('Queues', 'queue', ['Next party goes to', 'Cap. override'], scn.queues.map(o => row('queue', o, [`<select data-o="queue|${esc(o.id)}|dispatch|str">${Object.entries(S.DISPATCH).map(([k, l]) => `<option value="${k}" ${(o.dispatch || 'free') === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`, opsIn(o, 'queue', 'capOverride', 'int', o.capOverride || 0)])));
+  html += grp('Queues', 'queue', ['Next party goes to', 'Cap. override'], scn.queues.map(o => row('queue', o, [`<select data-o="queue|${esc(o.id)}|dispatch|str">${Object.entries<any>(S.DISPATCH).map(([k, l]) => `<option value="${k}" ${(o.dispatch || 'free') === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`, opsIn(o, 'queue', 'capOverride', 'int', o.capOverride || 0)])));
   html += grp('Shops, food, toilets, lounges', 'venue', ['Open', 'Hours', 'Capacity', 'Spend €'], scn.venues.map(o => row('venue', o, [opsChk(o, 'venue', 'active'), hoursIn(o, 'venue'), o.kind === 'toilet' ? `L ${opsIn(o, 'venue', 'capF', 'int', o.capF, 'xs', 'title="Ladies\' places"')} G ${opsIn(o, 'venue', 'capM', 'int', o.capM, 'xs', 'title="Gents\' places"')}` : opsIn(o, 'venue', 'capacity', 'int', o.capacity), o.kind === 'shop' || o.kind === 'food' ? opsIn(o, 'venue', 'spend', 'num', o.spend) : ''])), true);
   html += grp('Stairs, escalators, lifts', 'connector', ['In service'], scn.connectors.map(o => row('connector', o, [opsChk(o, 'connector', 'active')])), true);
   el.innerHTML = `<div class="ops">${html}</div>`; markOpsRow();
 }
 function markOpsRow() { const el = $('p-ops'); if (!el || el.hidden) return; el.querySelectorAll('tr[data-oid]').forEach(tr => tr.classList.toggle('sel', isSelected({ type: tr.dataset.ot, id: tr.dataset.oid }))); }
-$('p-ops').addEventListener('change', ev => {
+$('p-ops').addEventListener('change', (ev: any) => {
   const t = ev.target;
   if (t.dataset.pk) { pushUndo(); scn.params[t.dataset.pk] = convert(t.value, t.dataset.t); commit('ops', { noUndo: true }); return; }
   if (!t.dataset.o) return; const [type, id, p, ty] = t.dataset.o.split('|'), o = findObj(type, id); if (!o) return;
@@ -2853,7 +3101,7 @@ $('p-ops').addEventListener('change', ev => {
   if (p === 'hours') { const P = S.parseHours(v); t.classList.toggle('bad', !!(P && P.bad)); if (P && P.bad) toast('Hours not understood: use auto, demand, closed or 05:00-09:00@2, 09:00-12:00'); }
   commit('ops', { noUndo: true });
 });
-$('p-ops').addEventListener('click', ev => {
+$('p-ops').addEventListener('click', (ev: any) => {
   const b = ev.target.closest('[data-bulk]');
   if (b) { const [key, on] = b.dataset.bulk.split('|'), [type, k] = key.split(':'); const list = type === 'station' ? scn.stations.filter(o => o.kind + (o.flow === 'arr' ? ':arr' : '') === key.slice(8)) : coll(type); pushUndo(); list.forEach(o => { o.active = on === 'on'; }); commit('ops', { noUndo: true }); renderOps(); return; }
   const a = ev.target.closest('a[data-loc]'); if (a) { ev.preventDefault(); const tr = a.closest('tr'), s = { type: tr.dataset.ot, id: tr.dataset.oid }; const o = findObj(s.type, s.id); if (o && s.type !== 'connector') { activeLv = lvOfO(o); syncLvSel(); } setSel(s); centreOn(s); }
@@ -2863,19 +3111,19 @@ $('p-ops').addEventListener('click', ev => {
 const editMenu = $('editMenu');
 $('bEdit').onclick = e => { e.stopPropagation(); $('fileMenu').classList.remove('open'); editMenu.classList.toggle('open'); editMenu.querySelectorAll('button[data-act]').forEach(b => { const a = b.dataset.act; b.disabled = (a === 'undo' && !undoStack.length) || (a === 'redo' && !redoStack.length) || (['dup', 'del', 'rot', 'all'].includes(a) && mode !== 'design') || (['dup', 'del', 'rot', 'none'].includes(a) && !selList().length); }); };
 document.addEventListener('click', () => editMenu.classList.remove('open'));
-editMenu.querySelector('div').addEventListener('click', e => {
-  const b = e.target.closest('button[data-act]'); if (!b || b.disabled) return; const a = b.dataset.act; editMenu.classList.remove('open');
+editMenu.querySelector('div').addEventListener('click', (e: any) => {
+  const b: any = e.target.closest('button[data-act]'); if (!b || b.disabled) return; const a = b.dataset.act; editMenu.classList.remove('open');
   if (a === 'undo') undo(); if (a === 'redo') redo(); if (a === 'dup') duplicateSel(); if (a === 'del') deleteSel(); if (a === 'all') selectAllOnFloor(); if (a === 'none') setSel(null); if (a === 'keys') showKeys();
   if (a === 'rot') rotateSel(15);
 });
 // File menu actions that live outside the menu handler: modules list, project library, server (desktop)
-menu.querySelector('div').addEventListener('click', e => {
+menu.querySelector('div').addEventListener('click', (e: any) => {
   const a = e.target.closest('[data-act]') && e.target.closest('[data-act]').dataset.act;
   if (a === 'modules') showModules(); if (a === 'library') showLibrary(); if (a === 'saveVersion') saveVersionPrompt(); if (a === 'server') showServer();
 });
 function showHtml(title, html) { $('hTitle').textContent = title; $('hBody').innerHTML = html; $('hModal').classList.add('on'); }
 $('hClose').onclick = () => $('hModal').classList.remove('on');
-$('hModal').addEventListener('click', e => { if (e.target === $('hModal')) $('hModal').classList.remove('on'); });
+$('hModal').addEventListener('click', (e: any) => { if (e.target === $('hModal')) $('hModal').classList.remove('on'); });
 function showModules() {
   if (!kernel) return toast('Modules are still loading');
   const L = kernel.list(), name = { ready: 'ready', preview: 'preview', planned: 'planned' };
@@ -2922,7 +3170,7 @@ async function showServer() {
   $('svNow').onclick = async () => { $('svState').textContent = 'Syncing…'; const r = await DESKTOP.sync.now(); $('svState').textContent = r.ok ? `Done: sent ${r.pushed}, received ${r.pulled}` : 'Could not sync: ' + r.error; };
 }
 if (DESKTOP) {
-  document.querySelectorAll('.desk-only').forEach(b => { b.hidden = false; });
+  document.querySelectorAll<HTMLElement>('.desk-only').forEach(b => { b.hidden = false; });
   DESKTOP.onMenu(a => { if (a === 'library') showLibrary(); if (a === 'saveVersion') saveVersionPrompt(); if (a === 'server') showServer(); });
 }
 function rotateSel(deg) { const L = selList(); if (!L.length || mode !== 'design') return; pushUndo(); for (const s of L) { const o = findObj(s.type, s.id); if (o) { const keep = sel; sel = s; rotateObj(o, deg); sel = keep; } } commit('layout', { noUndo: true }); }
@@ -2960,4 +3208,4 @@ applyQuality(); buildStatic(); computeFlightColors();
 renderLayout(); renderFlights(false); renderPax(); legend(); syncLvSel();
 { let m0 = 'design'; try { m0 = localStorage.getItem('checkin-sim-mode') || 'design'; } catch (e) { } mode = ''; setMode(m0 === 'sim' ? 'sim' : 'design'); setToolUI('select'); }
 requestAnimationFrame(frame);
-window.__app = { get kernel() { return kernel; }, showModules, showLibrary, get frames() { return frames; }, htmlReport, keepBaseline, get lastReport() { return lastReportHtml; }, get recorded() { return recorded; }, toggleRecord, liveHeatCells() { if (!LIVE.mesh) return -1; let n = 0; const d = LIVE.tex.image.data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; }, get geo() { return ana.geo; }, get composer() { return composer; }, get follow() { return follow; }, startFollow, followRandom, stopFollow, findParty, setQuality, drawPath(points) { startDraw('path'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, drawQueue(points) { startDraw('queue'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, get flightCol() { return flightCol; }, get ana() { return ana; }, select(type, id) { setSel({ type, id }); }, drawWall(points, kind) { pushUndo(); const w = { id: newId('W', scn.walls), kind: kind || 'wall', level: activeLv, points, thickness: 0.2 }; scn.walls.push(w); commit('layout', { noUndo: true }); return w.id; }, version: APP_VERSION, setLv(l) { activeLv = l; syncLvSel(); renderLayout(); }, get sim() { return sim; }, get scn() { return scn; }, updatePlanCam, sizeLabels, setSel, setView, togglePlay, fitPlan, plan, orbit, walk, runDayFast, renderResults, showTab, setMode, openDrawing, importParams, DRW, get mode() { return mode; }, addObject, get multi() { return multi; }, get selList() { return selList(); }, setTool, get tool() { return tool; }, alignSel, selectAllOnFloor, undo, redo, get measure() { return measure; }, renderOps, get units() { return units; } };
+(window as any).__app = { resetSim: () => resetSim(0), get kernel() { return kernel; }, showModules, showLibrary, showTemplates, showProblems, repeatRunsDialog, exportTablesCsv, get lastCsvZip() { return lastCsvZip; }, get lastReps() { return lastReps; }, modelState(id) { return (MODELS[id] || {}).state || 'none'; }, findObj, renderPalette, get frames() { return frames; }, htmlReport, keepBaseline, get lastReport() { return lastReportHtml; }, get recorded() { return recorded; }, toggleRecord, liveHeatCells() { if (!LIVE.mesh) return -1; let n = 0; const d = LIVE.tex.image.data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; }, get geo() { return ana.geo; }, get composer() { return composer; }, get follow() { return follow; }, startFollow, followRandom, stopFollow, findParty, setQuality, drawPath(points) { startDraw('path'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, drawQueue(points) { startDraw('queue'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, get flightCol() { return flightCol; }, get ana() { return ana; }, select(type, id) { setSel({ type, id }); }, drawWall(points, kind) { pushUndo(); const w = { id: newId('W', scn.walls), kind: kind || 'wall', level: activeLv, points, thickness: 0.2 }; scn.walls.push(w); commit('layout', { noUndo: true }); return w.id; }, version: APP_VERSION, setLv(l) { activeLv = l; syncLvSel(); renderLayout(); }, get sim() { return sim; }, get scn() { return scn; }, updatePlanCam, sizeLabels, setSel, setView, togglePlay, fitPlan, plan, orbit, walk, runDayFast, renderResults, showTab, setMode, openDrawing, importParams, DRW, get mode() { return mode; }, addObject, get multi() { return multi; }, get selList() { return selList(); }, setTool, get tool() { return tool; }, alignSel, selectAllOnFloor, undo, redo, get measure() { return measure; }, renderOps, get units() { return units; } };

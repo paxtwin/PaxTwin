@@ -25,6 +25,20 @@ export interface Flight { id: string; airline: string; std: string; acType?: str
 export interface ExitPath { id: string; name?: string; level: string; points: Pt[]; units: string[]; next: string }
 export interface Dimension { id: string; level: string; points: [Pt, Pt]; offset: number; text: string }
 
+export interface UnitTemplate {
+  id: string; name: string; kind: 'service' | 'venue' | 'seat' | 'prop';
+  w: number; d: number; h: number; color?: string; model?: string; fit?: 'stretch' | 'uniform';
+  // service
+  tPax?: number; tPax2?: number; cv?: number; positions?: number; failRate?: number; tFail?: number; tAfter?: number;
+  flow?: 'dep' | 'arr'; after?: 'start' | 'checkin' | 'security' | 'passport' | 'gate' | 'claim' | 'end'; share?: number;
+  who?: 'all' | 'schengen' | 'nonschengen' | 'bags' | 'nobags'; airlines?: string; indiv?: boolean;
+  // venue
+  capacity?: number; dwellMin?: number; dwellMax?: number; spend?: number; need?: number; like?: 'shop' | 'food' | 'none'; seated?: boolean;
+  // seat / prop
+  seats?: number; walkable?: boolean;
+}
+export interface Asset { id: string; name: string; mime: 'model/gltf-binary'; size: number; sha256: string; bbox: { w: number; d: number; h: number }; data?: string }
+
 export interface Params {
   seed: number;
   dt: number;
@@ -51,13 +65,17 @@ export interface Scenario {
   paths: ExitPath[];
   dims: Dimension[];
   params: Params;
+  /** the airport's own unit types (service, venue, seat, prop), optionally with a 3D model */
+  templates?: UnitTemplate[];
+  /** imported 3D models (glTF binary, base64) */
+  assets?: Asset[];
   /** Each module keeps its own settings and data here, under its id, with its own schema version. */
   modules?: Record<string, { v: number; [k: string]: unknown }>;
   [k: string]: unknown;
 }
 
 export interface ResourceResult { id: string; name: string; kind: string; mode?: string; positions?: number; openHours: number; utilization: number; parties: number; pax: number }
-export interface VenueResult { id: string; name: string; kind: string; visitors: number; spend: number; capacity: number; peakInside: number; queueMeanMin: number; queueMaxMin: number; ladies?: { capacity: number; queueMeanMin: number; queueMaxMin: number }; gents?: { capacity: number; queueMeanMin: number; queueMaxMin: number } }
+export interface VenueResult { id: string; name: string; kind: string; like?: 'shop' | 'food' | 'none'; visitors: number; spend: number; capacity: number; peakInside: number; queueMeanMin: number; queueMaxMin: number; ladies?: { capacity: number; queueMeanMin: number; queueMaxMin: number }; gents?: { capacity: number; queueMeanMin: number; queueMaxMin: number } }
 
 export interface Results {
   simStart: string; simEnd: string;

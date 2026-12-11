@@ -12,7 +12,7 @@ import { computeFinance, FINANCE_DEFAULTS, financeModule } from '@tfs/module-fin
 import sortationModule from '@tfs/module-sortation';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const S = require(join(ROOT, 'packages/engine/engine.js'));
+const S = require(join(ROOT, 'packages/engine/dist/engine.js'));
 const scenario = (): Scenario => S.defaultScenario();
 const tmp = () => mkdtempSync(join(tmpdir(), 'tfs-'));
 
@@ -107,7 +107,7 @@ test('project library rules: SQLite store, and it reopens with everything kept',
 
 test('server + sync: two desktops offline, then sync; nothing lost, names resolved by revision, nothing sent back twice', async () => {
   const d = tmp(), port = 18000 + Math.floor(Math.random() * 2000);
-  const srv = startServer({ db: join(d, 'server.db'), tokens: { 'tok-alice-0123456789abcdef0123456789': 'alice', 'tok-bob-0123456789abcdef0123456789ab': 'bob' }, port, enginePath: join(ROOT, 'packages/engine/engine.js') });
+  const srv = startServer({ db: join(d, 'server.db'), tokens: { 'tok-alice-0123456789abcdef0123456789': 'alice', 'tok-bob-0123456789abcdef0123456789ab': 'bob' }, port, enginePath: join(ROOT, 'packages/engine/dist/engine.js') });
   const url = `http://127.0.0.1:${port}`;
   try {
     // no token, wrong token

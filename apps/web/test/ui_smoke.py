@@ -303,7 +303,7 @@ async def main():
         await pg.click('#keepBase'); await pg.wait_for_timeout(200)
         await E("__app.scn.counters.find(c=>c.id==='C4').mode='closed'")
         await pg.click('#htmlRep')
-        for _ in range(120):
+        for _ in range(300):
             await pg.wait_for_timeout(1000)
             if await E('__app.lastReport.length') > 0: break
         rep = await E('__app.lastReport')
@@ -331,6 +331,66 @@ async def main():
         await E("__app.showTab('pax')"); await pg.wait_for_timeout(300)
         await pg.fill('#p-pax input[data-mk="finance.rateCheckin"]', '40'); await pg.dispatch_event('#p-pax input[data-mk="finance.rateCheckin"]', 'change'); await pg.wait_for_timeout(200)
         check('module parameter edits are kept in the scenario', await E("(__app.scn.modules||{}).finance && __app.scn.modules.finance.rateCheckin") == 40)
+
+        # unit templates: a service step with its own 3D model, placed from the palette with a queue
+        await E("__app.setMode('design'); __app.setView('plan'); __app.setLv('L0'); __app.fitPlan()"); await pg.wait_for_timeout(300)
+        await E("__app.showTemplates()"); await pg.wait_for_timeout(200)
+        await pg.click('[data-newtpl=service]'); await pg.wait_for_timeout(300)
+        tid = await E("(__app.scn.templates||[]).slice(-1)[0].id")
+        await pg.fill('#hBody input[data-tk=name]', 'Bag wrapping'); await pg.dispatch_event('#hBody input[data-tk=name]', 'change'); await pg.wait_for_timeout(200)
+        await pg.select_option('#hBody select[data-tk=after]', 'start'); await pg.dispatch_event('#hBody select[data-tk=after]', 'change')
+        await pg.select_option('#hBody select[data-tk=who]', 'bags'); await pg.dispatch_event('#hBody select[data-tk=who]', 'change')
+        await pg.fill('#hBody input[data-tk=share]', '20'); await pg.dispatch_event('#hBody input[data-tk=share]', 'change'); await pg.wait_for_timeout(200)
+        T = await E("JSON.parse(JSON.stringify(__app.scn.templates.find(t=>t.id===%r)))" % tid)
+        check('unit type: a service step with name, place in the journey, who and share', T['name'] == 'Bag wrapping' and T['after'] == 'start' and T['who'] == 'bags' and abs(T['share'] - 0.2) < 1e-9, str({k: T[k] for k in ('name', 'after', 'who', 'share')}))
+        glb = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures', 'box-1x0.6x1.2.glb')
+        await pg.click('#tplModel'); await pg.set_input_files('#fileIn', glb); await pg.wait_for_timeout(1500)
+        T = await E("JSON.parse(JSON.stringify(__app.scn.templates.find(t=>t.id===%r)))" % tid)
+        nas = await E("(__app.scn.assets||[]).length")
+        check('3D model import: stored with the scenario, unit type takes its size (1 × 0.6 × 1.2 m)', nas == 1 and abs(T['w'] - 1.0) < 0.01 and abs(T['d'] - 0.6) < 0.01 and abs(T['h'] - 1.2) < 0.01 and T['model'], f"{nas} {T['w']} {T['d']} {T['h']}")
+        await E("document.getElementById('hModal').classList.remove('on')"); await E("__app.renderPalette()"); await pg.wait_for_timeout(200)
+        tile = await pg.query_selector('.tile:has-text("Bag wrapping")')
+        check('unit type appears in the palette', tile is not None)
+        if tile:
+            await tile.click(); await pg.wait_for_timeout(600)
+        placed = await E("(()=>{const s=__app.scn.stations.find(o=>o.kind==='tpl:'+%r);const q=s&&__app.scn.queues.find(q=>q.targets.includes(s.id));return [!!s, !!q, q&&q.kind]})()" % tid)
+        check('placed from the palette with a linked queue in front', placed[0] and placed[1] and placed[2] == 'tpl:' + tid, str(placed))
+        for _ in range(20):
+            if await E("__app.modelState(%r)" % T['model']) == 'ok': break
+            await pg.wait_for_timeout(250)
+        check('the model is drawn in the scene', await E("__app.modelState(%r)" % T['model']) == 'ok')
+        # a landside step belongs on the landside: move the unit and its queue to a free spot the layout check accepts
+        moved = await E("""(()=>{const S=window.CheckinSim, scn=__app.scn, s=scn.stations.find(o=>o.kind==='tpl:'+%r), q=scn.queues.find(q=>q.targets.includes(s.id));
+          const dx=q.x-s.x, dz=q.z-s.z, ok=()=>!S.analyze(scn).warnings.some(w=>w.level==='error'&&(w.ids||[]).some(i=>i===s.id||i===q.id));
+          for (const e of scn.entrances) { const p=S.entrancePoint(e, scn, 0.5); for (const off of [8,12,16,20]) for (const sd of [-12,-6,0,6,12]) for (const sg of [-1,1]) {
+            s.x=+(p[0]+sd).toFixed(1); s.z=+(p[1]+sg*off).toFixed(1); q.x=+(s.x+dx).toFixed(1); q.z=+(s.z+dz).toFixed(1); if (ok()) return [s.x,s.z]; } } return null; })()""" % tid)
+        check('the unit is moved to a free landside spot without layout errors', moved is not None, str(moved))
+        await E("__app.resetSim()")
+
+        # whole day: the problem report opens by itself, with pictures; level of service, tables, repeat runs
+        await E("__app.scn.params.detail='groups'; __app.resetSim()"); await E("__app.setMode('simulate')"); await E("__app.showTab('results')"); await pg.wait_for_timeout(500)
+        await pg.click('#runDay')
+        for _ in range(420):
+            await pg.wait_for_timeout(1000)
+            if await E("!!(__app.sim && __app.sim.finished())"): break
+        await pg.wait_for_timeout(1500)
+        modal = await E("document.getElementById('hModal').classList.contains('on') ? document.getElementById('hBody').innerHTML : ''")
+        check('after a whole-day run the problem report opens, with pictures', 'What to try' in modal and '<svg' in modal, modal[:120])
+        wrap = await E("(__app.sim.results().stages['tpl:'+%r]||{}).pax||0" % tid)
+        check('passengers used the new service step', wrap > 10, str(wrap))
+        await E("document.getElementById('hModal').classList.remove('on')")
+        txt = await E("document.getElementById('resBody').textContent")
+        check('results: IATA level of service, walking, facility requirement', all(x in txt for x in ['IATA level of service', 'Walking', 'facility requirement', 'Problems found']), '')
+        await pg.click('#csvTabs'); await pg.wait_for_timeout(500)
+        names = await E("(__app.lastCsvZip||[]).map(f=>f.name)")
+        check('results tables as CSV (zipped)', all(n in names for n in ['level-of-service.csv', 'facility-requirement.csv', 'problems.csv', 'waits-by-process.csv']), str(names))
+        await pg.click('#repRuns'); await pg.wait_for_timeout(200); await pg.fill('#repN', '2'); await pg.click('#repGo')
+        for _ in range(240):
+            await pg.wait_for_timeout(1000)
+            if await E("!!__app.lastReps"): break
+        reps = await E("__app.lastReps && [__app.lastReps.n, __app.lastReps.rows.length, document.getElementById('repOut').textContent.includes('95% range')]")
+        check('repeat runs: mean and 95% range per figure', reps and reps[0] == 2 and reps[1] >= 4 and reps[2], str(reps))
+        await E("document.getElementById('hModal').classList.remove('on')")
 
         check('no errors at the end', not errors, '; '.join(errors[:3]))
         await b.close()

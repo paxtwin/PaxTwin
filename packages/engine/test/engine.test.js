@@ -2,7 +2,7 @@
 // Unit checks for geometry, grids and validation, then one full sample day with invariants checked every 10 minutes.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const S = require('../engine.js');
+const S = require('../dist/engine.js');
 
 const sample = () => S.defaultScenario();
 const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a} vs ${b} (±${tol})`);

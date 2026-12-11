@@ -1,7 +1,7 @@
 // Operations: opening schedules, desks given to flights, lanes opened on demand, equipment breakdowns, every-person detail.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const S = require('../engine.js');
+const S = require('../dist/engine.js');
 const fast = () => { const s = S.defaultScenario(); s.params.detail = 'groups'; return s; };
 
 test('opening hours: auto, demand, closed, spans with staffed positions; bad text is flagged', () => {

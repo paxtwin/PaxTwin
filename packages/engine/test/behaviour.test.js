@@ -2,7 +2,7 @@
 // One morning of the sample terminal with bodies on, checked every 30 s.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const S = require('../engine.js');
+const S = require('../dist/engine.js');
 
 const sim = S.create(S.defaultScenario(), { bodies: true });
 const obs = { splits: new Set(), sepServers: 0, trips: 0, tripSeen: new Set(), splitSeats: new Set(), seatClash: 0, serverClash: 0, close: 0, people: 0, closeGroup: 0, groupPairs: 0, escortEdge: [], insideNeg: 0, tripOutsideDwell: 0 };

@@ -9,8 +9,8 @@ const f2 = v => (Math.round(v * 100) / 100).toFixed(2);
 const INK = '#1b2330', MUTE = '#5b6672', BELT = '#c0392b', DIM = '#1f5fbf';
 
 // ---------------------------------------------------------------- what is on the floor, as plain geometry
-export function collect(scn, S, lv, opts = {}) {
-  const A = S.analyze(scn), on = o => S.lvOf(o) === lv, out = { walls: [], rects: [], zones: [], queues: [], doors: [], under: [], grid: [], paths: [], dims: [] };
+export function collect(scn, S, lv, opts: any = {}) {
+  const A = S.analyze(scn), on = o => S.lvOf(o) === lv, out: any = { walls: [], rects: [], zones: [], queues: [], doors: [], under: [], grid: [], paths: [], dims: [] };
   const L = (scn.levels || []).find(l => l.id === lv) || scn.levels[0];
   const B = L && L.bounds ? L.bounds : { x0: 0, z0: 0, x1: scn.hall.w, z1: scn.hall.d };
   out.bounds = B; out.levelName = L ? (L.name || L.id) : '';
@@ -77,7 +77,7 @@ export function drawingSVG(G, area, opts, Lw) {
   const D = opts.datum || [0, 0], dimOn = opts.dims !== false, postNo = opts.postNumbers !== false && k >= 4;
   const ts = Math.max(1.8, Math.min(3, k * 0.35)), small = Math.max(1.4, ts * 0.72);
   const P = p => `${X(p[0]).toFixed(2)},${Y(p[1]).toFixed(2)}`;
-  const poly = (pts, close) => pts.map((p, i) => (i ? 'L' : 'M') + P(p)).join('') + (close ? 'Z' : '');
+  const poly = (pts, close?) => pts.map((p, i) => (i ? 'L' : 'M') + P(p)).join('') + (close ? 'Z' : '');
   let s = '';
   // frame, drawing clip
   s += `<rect x="${frame.x}" y="${frame.y}" width="${frame.w}" height="${frame.h}" fill="none" stroke="${INK}" stroke-width="0.7"/>`;
@@ -190,7 +190,7 @@ export function drawingSVG(G, area, opts, Lw) {
     <line x1="${lx}" y1="${ly + 8}" x2="${lx + 8}" y2="${ly + 8}" stroke="${DIM}" stroke-width="0.25"/><text x="${lx + 10}" y="${ly + 8.7}">Dimension (m)</text></g>`;
   // title block
   const tb = { x: frame.x + frame.w - 190, y: frame.y + frame.h - tbH, w: 190, h: tbH };
-  const cell = (x, y, w, h, label, value, big) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#fff" stroke="${INK}" stroke-width="0.3"/><text x="${x + 1.5}" y="${y + 2.8}" font-size="1.8" fill="${MUTE}">${esc(label)}</text><text x="${x + 1.5}" y="${y + h - 2.2}" font-size="${big ? 4 : 2.8}" font-weight="${big ? 'bold' : 'normal'}" fill="${INK}">${esc(value)}</text>`;
+  const cell = (x, y, w, h, label, value, big?) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#fff" stroke="${INK}" stroke-width="0.3"/><text x="${x + 1.5}" y="${y + 2.8}" font-size="1.8" fill="${MUTE}">${esc(label)}</text><text x="${x + 1.5}" y="${y + h - 2.2}" font-size="${big ? 4 : 2.8}" font-weight="${big ? 'bold' : 'normal'}" fill="${INK}">${esc(value)}</text>`;
   s += cell(tb.x, tb.y, 190, 12, 'Drawing', opts.title || 'Queue layout', true);
   s += cell(tb.x, tb.y + 12, 120, 10, 'Project', opts.project || '') + cell(tb.x + 120, tb.y + 12, 70, 10, 'Floor', G.levelName);
   s += cell(tb.x, tb.y + 22, 40, 10, 'Scale', `1:${scale} (${opts.paper || 'A3'})`) + cell(tb.x + 40, tb.y + 22, 40, 10, 'Date', opts.date || '') + cell(tb.x + 80, tb.y + 22, 55, 10, 'Drawn by', opts.author || '') + cell(tb.x + 135, tb.y + 22, 55, 10, 'Drawing no.', opts.number || '');
@@ -252,7 +252,7 @@ export function drawingDXF(G, area, opts) {
   put(0, 'ENDTAB', 0, 'ENDSEC', 0, 'SECTION', 2, 'ENTITIES');
   const line = (ly, a, b) => put(0, 'LINE', 8, ly, 10, X(a[0]), 20, Y(a[1]), 30, 0, 11, X(b[0]), 21, Y(b[1]), 31, 0);
   const pl = (ly, pts, close) => { put(0, 'POLYLINE', 8, ly, 66, 1, 70, close ? 1 : 0); for (const p of pts) put(0, 'VERTEX', 8, ly, 10, X(p[0]), 20, Y(p[1]), 30, 0); put(0, 'SEQEND', 8, ly); };
-  const text = (ly, p, h, t, align) => { const s = String(t).replace(/[\r\n]/g, ' '); if (align) put(0, 'TEXT', 8, ly, 10, X(p[0]), 20, Y(p[1]), 30, 0, 40, h, 1, s, 72, 1, 11, X(p[0]), 21, Y(p[1]), 31, 0); else put(0, 'TEXT', 8, ly, 10, X(p[0]), 20, Y(p[1]), 30, 0, 40, h, 1, s); };
+  const text = (ly, p, h, t, align?) => { const s = String(t).replace(/[\r\n]/g, ' '); if (align) put(0, 'TEXT', 8, ly, 10, X(p[0]), 20, Y(p[1]), 30, 0, 40, h, 1, s, 72, 1, 11, X(p[0]), 21, Y(p[1]), 31, 0); else put(0, 'TEXT', 8, ly, 10, X(p[0]), 20, Y(p[1]), 30, 0, 40, h, 1, s); };
   for (const w of G.walls) pl('WALLS', w.pts, false);
   for (const u of G.under) pl('UNDERLAY', u.pts, false);
   for (const g of G.grid) pl('GRID', g.pts, false);
@@ -296,3 +296,25 @@ export function zipFiles(files) { // [{name, data: string|Uint8Array}]
 }
 
 export const DRAWING_SCALES = SCALES, DRAWING_PAPER = Object.keys(PAPER);
+
+// ---------------------------------------------------------------- a picture of one moment: plan crop + people + the problem ringed
+// box = [x0, z0, x1, z1] in metres; pts = flat [x, z, kind, …] (kind 0 = moving/standing, 1 = in a queue, 2 = well-wisher/welcomer)
+export function snapshotSVG(G, box, pts, mark, opts: any = {}) {
+  const [x0, z0, x1, z1] = box, W = x1 - x0, H = z1 - z0, px = opts.width || 560, sc = px / W, ph = Math.round(H * sc);
+  const P = p => `${((p[0] - x0) * sc).toFixed(1)},${((p[1] - z0) * sc).toFixed(1)}`;
+  const inBox = cs => cs.some(c => c[0] >= x0 - 5 && c[0] <= x1 + 5 && c[1] >= z0 - 5 && c[1] <= z1 + 5);
+  let s = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${px} ${ph}" width="100%" style="max-width:${px}px;background:#fbfaf7;border:1px solid #d9dde2;border-radius:8px" font-family="Arial, sans-serif">`;
+  for (const z of G.zones) if (inBox(z.c)) s += `<polygon points="${z.c.map(P).join(' ')}" fill="#eef3ea" stroke="#c9d6c2" stroke-width="1"/>`;
+  for (const r of G.rects) if (inBox(r.c)) s += `<polygon points="${r.c.map(P).join(' ')}" fill="${r.type === 'venue' ? '#efe7f6' : r.type === 'object' ? '#ece9e2' : '#dfe5ec'}" stroke="#8b96a3" stroke-width="1"/>`;
+  for (const q of G.queues) if (inBox(q.path.length ? q.path : q.posts)) for (const b of q.belts) s += `<line x1="${((b[0] - x0) * sc).toFixed(1)}" y1="${((b[1] - z0) * sc).toFixed(1)}" x2="${((b[2] - x0) * sc).toFixed(1)}" y2="${((b[3] - z0) * sc).toFixed(1)}" stroke="${BELT}" stroke-width="1.2" opacity=".7"/>`;
+  for (const w of G.walls) if (inBox(w.pts)) s += `<polyline points="${w.pts.map(P).join(' ')}" fill="none" stroke="${w.kind === 'glass' ? '#7fb3d5' : INK}" stroke-width="${Math.max(1.5, w.t * sc).toFixed(1)}"/>`;
+  for (const r of G.rects) if (inBox(r.c) && r.w * sc > 26) s += `<text x="${((r.x - x0) * sc).toFixed(1)}" y="${((r.z - z0) * sc + 3).toFixed(1)}" font-size="9" text-anchor="middle" fill="${MUTE}">${esc(r.label)}</text>`;
+  const col = ['#1f6fb2', '#e07b00', '#8a8f96'];
+  for (let i = 0; i + 2 < pts.length; i += 3) { const x = pts[i], z = pts[i + 1]; if (x < x0 || x > x1 || z < z0 || z > z1) continue; s += `<circle cx="${((x - x0) * sc).toFixed(1)}" cy="${((z - z0) * sc).toFixed(1)}" r="${Math.max(1.6, 0.25 * sc).toFixed(1)}" fill="${col[pts[i + 2]] || col[0]}"/>`; }
+  if (mark) { const cx = (mark.x - x0) * sc, cy = (mark.z - z0) * sc, rr = Math.max(14, (mark.r || 6) * sc * 0.6); s += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${rr.toFixed(1)}" fill="none" stroke="#d32f2f" stroke-width="3" stroke-dasharray="7 4"/>`; }
+  // scale bar and legend
+  const bar = W > 60 ? 10 : 5; s += `<g transform="translate(10,${ph - 12})"><line x1="0" y1="0" x2="${(bar * sc).toFixed(1)}" y2="0" stroke="${INK}" stroke-width="2"/><text x="${(bar * sc + 5).toFixed(1)}" y="4" font-size="10" fill="${INK}">${bar} m</text></g>`;
+  if (opts.caption) s += `<text x="${px - 8}" y="14" font-size="11" text-anchor="end" fill="${INK}" font-weight="700">${esc(opts.caption)}</text>`;
+  s += `<g transform="translate(${px - 250},${ph - 12})" font-size="10" fill="${MUTE}"><circle cx="0" cy="-3" r="3" fill="${col[1]}"/><text x="6" y="0">in a queue</text><circle cx="80" cy="-3" r="3" fill="${col[0]}"/><text x="86" y="0">others</text><circle cx="140" cy="-3" r="3" fill="${col[2]}"/><text x="146" y="0">well-wishers</text></g>`;
+  return s + '</svg>';
+}

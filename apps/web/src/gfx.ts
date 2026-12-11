@@ -72,7 +72,7 @@ export function setM(a, o, x, y, z, sn, cs, pitch, s) {
 }
 // pose one person. out: the instanced meshes' matrix arrays and their next free slot (n).
 // pose: 'stand' | 'walk' | 'sit' | 'push'; phase in radians; amp = stride size (0…0.5)
-export function poseHuman(out, x, y, z, sn, cs, s, pose, phase, amp, longHair) {
+export function poseHuman(out, x, y, z, sn, cs, s, pose, phase, amp, longHair?) {
   const B = BODY, sit = pose === 'sit';
   const hipY = y + (sit ? 0.47 : B.hip * s + (pose === 'walk' ? Math.abs(Math.cos(phase)) * 0.018 * amp * 4 * s : 0));
   const rx = cs, rz = -sn; // body's right-hand direction

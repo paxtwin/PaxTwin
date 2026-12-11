@@ -1,7 +1,7 @@
 // People: women and men, ladies' and gents' toilets, exit paths after desks and kiosks.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const S = require('../engine.js');
+const S = require('../dist/engine.js');
 const fast = () => { const s = S.defaultScenario(); s.params.detail = 'groups'; return s; };
 const everyone = sim => sim.active.concat(sim.done).filter(p => p.mem);
 

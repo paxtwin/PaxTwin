@@ -54,7 +54,7 @@ body.m-sim .tools,body.m-sim .ruler-note{display:none!important}
 #bRight{display:none}
 </style>
 <claude-header class="top" id="top">
-  <span class="brand">Terminal flow simulator <span id="ver" class="ver" title="App version">v5.1.0</span></span>
+  <span class="brand">Terminal flow simulator <span id="ver" class="ver" title="App version">v5.2.0</span></span>
   <div class="seg mode" role="group" aria-label="Workspace">
     <button id="mDesign" aria-pressed="true" title="Design the terminal: walls, units, queues, shops (D)">Design</button><button id="mSim" aria-pressed="false" title="Set operations and run the day (S)">Simulate</button>
   </div>
@@ -210,6 +210,7 @@ td input,td select{height:28px;border:1px solid var(--line);border-radius:6px;ba
 .loading{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute);font-weight:600}
 .modal{position:fixed;inset:0;background:rgba(10,14,18,.45);display:none;place-items:center;z-index:50;padding:16px}
 .modal.on{display:grid}
+.pcard{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:6px 0;font-size:12.5px}.pcard .ptxt .note{margin:3px 0}.pcard .btn{margin-top:4px}
 #hBody table{width:100%;border-collapse:collapse;font-size:12.5px}#hBody td,#hBody th{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}#hBody .st{font-size:11px;font-weight:800;border-radius:6px;padding:1px 6px;white-space:nowrap}
 #hBody .st.ready{background:#d7f0e1;color:#14532d}#hBody .st.preview{background:#fdf1c7;color:#6b4e00}#hBody .st.planned{background:#e6e8ec;color:#3b4350}
 #hBody .lib{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:14px}#hBody .lib ul{list-style:none;margin:0;padding:0;max-height:52vh;overflow:auto}#hBody .lib li{padding:6px 8px;border-radius:8px;cursor:pointer}#hBody .lib li.on{background:color-mix(in srgb,var(--yel) 35%,transparent)}#hBody .lib li small{display:block;color:var(--mute)}

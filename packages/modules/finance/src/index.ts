@@ -88,8 +88,9 @@ export function computeFinance(r: Results, f: FinanceData): FinanceResult {
   lines.push({ group: 'income', item: 'Passenger service charge', basis: `${depPax.toLocaleString('en-GB')} boarded × ${f.paxCharge}`, amount: depPax * f.paxCharge });
   if (f.securityCharge) lines.push({ group: 'income', item: 'Security charge', basis: `${depPax.toLocaleString('en-GB')} × ${f.securityCharge}`, amount: depPax * f.securityCharge });
   if (f.deskHourCharge) lines.push({ group: 'income', item: 'Check-in desk rent', basis: `${h1(deskH)} desk-hours × ${f.deskHourCharge}`, amount: deskH * f.deskHourCharge });
-  const shop = (r.venues ?? []).filter(v => v.kind === 'shop').reduce((a, v) => a + (v.spend || 0), 0);
-  const food = (r.venues ?? []).filter(v => v.kind === 'food').reduce((a, v) => a + (v.spend || 0), 0);
+  // template venues count as what they behave like (a pharmacy as a shop, a juice bar as food)
+  const shop = (r.venues ?? []).filter(v => v.kind === 'shop' || v.like === 'shop').reduce((a, v) => a + (v.spend || 0), 0);
+  const food = (r.venues ?? []).filter(v => v.kind === 'food' || v.like === 'food').reduce((a, v) => a + (v.spend || 0), 0);
   if (shop) lines.push({ group: 'income', item: 'Shop concessions', basis: `${Math.round(shop).toLocaleString('en-GB')} sales × ${Math.round(f.shopConcession * 100)} %`, amount: shop * f.shopConcession });
   if (food) lines.push({ group: 'income', item: 'Food & drink concessions', basis: `${Math.round(food).toLocaleString('en-GB')} sales × ${Math.round(f.foodConcession * 100)} %`, amount: food * f.foodConcession });
 
