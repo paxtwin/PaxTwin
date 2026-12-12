@@ -23,6 +23,7 @@ This file is internal: it stays in the private repository and is left out of the
 | Code (private, working copy) | github.com/paxtwin/PaxTwin, branch `main` |
 | Company material: customer layouts, real airport data, business plan, sales | github.com/paxtwin/internal (private). Never put these in PaxTwin. |
 | Competitors, maturity and business model (Dec 2026) | paxtwin/internal `market/competitors-and-maturity.md`. Read it before product or priority decisions. |
+| UX rules for several modules in one app | `docs/specs/ux-modules.md`. Read it before adding a workspace, a module panel or a module's results. |
 | Design system: logo files, colours, type, components, **Reports** and **Technical drawings** rules | Claude artifact `bdc90e3a-e2ca-4ca4-95c5-45eb0d75842d` (https://claude.ai/artifact/QSG3eGTTCkTF1vo6rQpKqW). Read its README and the two sections before touching the interface, the report or the drawing export. |
 | Web version | Claude artifact `fd743609-52e4-420e-9e3c-07b59c8b5efc`, republished from `dist/web` (index.html, app.js, engine.js, worker.js) at each build |
 | User manual | Claude Doc, project `6db0d00f-d329-4f3a-a825-87eccbb017d9`, body node `44296ccb-7c18` (https://claude.ai/artifact/EYcd7tSMMPnq2Ne8rvpBbv). Update it with every build. |
@@ -34,6 +35,19 @@ This file is internal: it stays in the private repository and is left out of the
 | Domains | paxtwin.com, .eu, .net (registered). Not yet pointed anywhere. |
 
 ## Decisions
+- **Product family (decided 2026-12-12).** PaxTwin is the umbrella brand and one platform:
+  - **PaxTwin Flow**: the passenger flow simulator and validator (today's app). Call the app just "PaxTwin" until a
+    second module ships, then "PaxTwin Flow".
+  - **PaxTwin Roster**: staffing needs, shift plans and a light roster (see priority 9).
+  - **PaxTwin Baggage**: hold-baggage sortation and screening simulation (`docs/specs/sortation.md`), only if
+    airports ask for it.
+  - **No cargo module:** cargo management is a different business and stretches the "Pax" name.
+  - **The closed loop is the point:** build a roster, then test it in a simulation of next day, week or season
+    with the expected traffic, and adjust.
+  - **One repository, one platform:** all module code lives in this repo as `packages/modules/<id>`, sharing the
+    engine, the scenario file, the kernel and the design system. Never a separate codebase per product.
+  - **Market only what works:** no module is announced before it runs on the sample airport.
+  - **UX first:** simplicity of use is the differentiator; every module follows `docs/specs/ux-modules.md`.
 - **Focus on airports.** Stay a light, easy, enterprise-ready tool for small and regional airports, not a game. Other venues
   (concerts, fairs) are out of scope for now.
 - **Name: PaxTwin.** No conflicting trademark was found in WIPO's brand database for classes 9 and 42. An EU trademark
@@ -115,7 +129,17 @@ nearly doubled missed flights. Always run `tools/compare_seeds.js` with 20 seeds
    browser version loads them at all.
 8. **Priority passengers, next steps:** priority bags first on the arrivals belt; assistance for passengers with reduced
    mobility; priority share by flight, not only by airline.
-9. **Rostering module** (spec in `docs/specs/staff.md`).
+9. **PaxTwin Roster, in stages** (spec `docs/specs/staff.md`, UX `docs/specs/ux-modules.md`). Start only after R1, the
+   Ljubljana calibration and outside interest from airports (checkpoint 2 in paxtwin/internal). Stages:
+   1. Staffing needs from the simulation: people per role every 15 minutes, and opening plans for lanes, desks and
+      gates (the engine already records open positions).
+   2. Shift plan without names: fewest shifts covering the need, with user-set minimum staffing and safety margins.
+   3. Light roster with names under the airport's own rules (EU working-time floor plus national rules and
+      collective agreements as settings), exported to Excel or the airport's HR system. Server version only:
+      employee data stays on the airport's server.
+   4. The closed loop: *Test roster* runs the day with the roster's staff as limits and compares it with the plan.
+   Not in scope: real-time reassignment, staff mobile app, payroll or time-clock integration. Solver: the spec's
+   HiGHS (WebAssembly), or Google OR-Tools or Timefold Community (both Apache-2.0) if HiGHS falls short.
 10. **Signed Windows installer** (needs a certificate). The icon comes from the design system (`paxtwin-mark.svg`).
 11. **Methodology document:** add templates, multi-day runs, problems, level of service, repeat runs, the flow map, layers,
    gates and RiMEA.
