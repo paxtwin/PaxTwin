@@ -54,7 +54,7 @@ body.m-sim .tools,body.m-sim .ruler-note{display:none!important}
 #bRight{display:none}
 </style>
 <claude-header class="top" id="top">
-  <span class="brand">Terminal flow simulator <span id="ver" class="ver" title="App version">v5.5.0</span></span>
+  <span class="brand">Terminal flow simulator <span id="ver" class="ver" title="App version">v5.6.0</span></span>
   <div class="seg mode" role="group" aria-label="Workspace">
     <button id="mDesign" aria-pressed="true" title="Design the terminal: walls, units, queues, shops (D)">Design</button><button id="mSim" aria-pressed="false" title="Set operations and run the day (S)">Simulate</button>
   </div>
@@ -197,6 +197,7 @@ td input,td select{height:28px;border:1px solid var(--line);border-radius:6px;ba
 .lay .legend{margin-top:6px;max-width:250px}
 .follow{position:absolute;left:12px;top:12px;width:min(320px,calc(100% - 24px));max-height:calc(100% - 130px);overflow:auto;background:color-mix(in srgb,var(--bg) 95%,transparent);border:1px solid var(--line);border-left:4px solid #f2a600;border-radius:12px;padding:10px 12px;font-size:12.5px;display:none;z-index:5}
 .follow.on{display:block}
+.follow .pcard-me{margin:6px 0 2px;padding:5px 8px;border-left:3px solid #f2a600;background:color-mix(in srgb,#f2a600 10%,transparent);border-radius:4px;font-size:12.5px}
 .follow h4{margin:0 0 2px;font-size:14px}
 .follow ol{margin:8px 0;padding-left:0;list-style:none}
 .follow li{display:grid;grid-template-columns:18px 1fr auto;gap:4px;padding:3px 0;border-top:1px solid var(--line)}

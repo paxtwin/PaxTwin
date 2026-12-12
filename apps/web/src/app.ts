@@ -11,7 +11,7 @@ import * as DRW from './drawing';
 import * as FM from './flowmap';
 import { createKernel } from './kernel';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-export const APP_VERSION = '5.5.0';
+export const APP_VERSION = '5.6.0';
 
 const S: any = (window as any).CheckinSim;
 const $ = (id: string): any => document.getElementById(id);
@@ -938,6 +938,31 @@ function pickParty(w) {
   for (const p of sim.active) { if (p.lv !== activeLv && view !== 'walk') continue; const d = Math.hypot(p.x - w[0], p.z - w[1]) + (p.escort ? 0.6 : 0); if (d < bd) { bd = d; best = p; } }
   return best;
 }
+// click a passenger (Simulate): the person nearest the pointer on screen, in plan or 3D
+const _pv = new THREE.Vector3();
+function pickPerson(ev) {
+  if (!sim || view === 'walk') return null;
+  const r = canvas.getBoundingClientRect(), mx = ev.clientX - r.left, my = ev.clientY - r.top, cam = view === 'plan' ? camPlan : camPersp, actE = elevOf(activeLv);
+  let best = null, bd = view === 'plan' ? Math.max(9, 0.45 * plan.zoom) : 16;
+  for (const p of sim.active) {
+    if (p.state === 'gone') continue;
+    if (view === 'plan' ? (p.lv !== activeLv && !(p.ride && p.ride.toLv === activeLv)) : (p.elev || 0) > actE + 0.5) continue;
+    const pe = p.elev || 0;
+    sim.drawItems(p, (t, x, z, hx, hz, it) => {
+      if (t !== 0) return; _pv.set(x, pe + (view === 'plan' ? 0 : 1.0), z).project(cam); if (_pv.z > 1) return;
+      const d = Math.hypot((_pv.x + 1) / 2 * r.width - mx, (1 - _pv.y) / 2 * r.height - my); if (d < bd) { bd = d; best = { p, m: it.m || 0 }; }
+    });
+  }
+  return best;
+}
+// the card for one person; the camera stays where it is until they press Follow
+function inspectPerson(h) {
+  followPick = false; canvas.style.cursor = ''; const p = h.p;
+  follow = { id: p.id, m: h.m, mode: follow ? follow.mode : 'eyes', yaw: Math.atan2(-(p.hx || 0), -(p.hz || -1)), since: sim.t, inspect: true };
+  followMark.visible = true; followMark.scale.setScalar(0.6); renderFollow(); $('follow').classList.add('on');
+}
+// where one member of a party stands
+function memberPos(p, m) { let at = null; sim.drawItems(p, (t, x, z, hx, hz, it) => { if (t === 0 && (it.m || 0) === m && !at) at = [x, z]; }); return at || [p.x, p.z]; }
 function followRandom() {
   if (!sim || !sim.active.length) return toast('Nobody in the terminal yet · press Play first');
   const pool = sim.active.filter(p => !p.escort && p.route.length && p.stage < 2 && (view === 'walk' || p.lv === activeLv));
@@ -948,21 +973,23 @@ function followRandom() {
 function startFollow(p) {
   followPick = false; canvas.style.cursor = ''; $('help').style.display = 'none';
   const prevMode = follow ? follow.mode : 'eyes';
-  follow = { id: p.id, mode: prevMode, yaw: Math.atan2(-(p.hx || 0), -(p.hz || -1)), since: sim.t };
+  follow = { id: p.id, m: follow && follow.id === p.id ? follow.m : null, mode: prevMode, yaw: Math.atan2(-(p.hx || 0), -(p.hz || -1)), since: sim.t }; followMark.scale.setScalar(1);
   if (view === 'orbit') { orbit.dist = Math.min(orbit.dist, 16); orbit.pitch = Math.min(Math.max(orbit.pitch, 0.35), 0.6); }
   if (view === 'plan') plan.zoom = Math.max(plan.zoom, 12);
   if (view === 'walk' && document.pointerLockElement) document.exitPointerLock();
   followMark.visible = true; $('bFollow').textContent = 'Stop following'; renderFollow(); $('follow').classList.add('on');
 }
 function stopFollow() {
-  follow = null; followPick = false; canvas.style.cursor = ''; followMark.visible = false; $('follow').classList.remove('on'); $('bFollow').textContent = 'Follow';
+  follow = null; followPick = false; canvas.style.cursor = ''; followMark.visible = false; followMark.scale.setScalar(1); $('follow').classList.remove('on'); $('bFollow').textContent = 'Follow';
   if (view !== 'walk' || !$('help').textContent.includes('W A S D')) $('help').style.display = 'none';
   if (view === 'walk') { walk.pitch = -0.05; walk.y = elevOf(walk.lv); }
 }
 function followStep(dt) {
   const p = findParty(follow.id); if (!p) { followMark.visible = false; return; }
   const el = p.elev != null ? p.elev : elevOf(p.lv), gone = p.state === 'gone';
-  followMark.visible = !gone; followMark.position.set(p.x, el, p.z); const ar = followMark.getObjectByName('arrow'); ar.position.y = 2.6 + Math.sin(performance.now() / 300) * 0.12; ar.visible = view !== 'walk';
+  const mp = follow.m != null && !gone ? memberPos(p, follow.m) : [p.x, p.z];
+  followMark.visible = !gone && (!follow.inspect || view !== 'plan' || p.lv === activeLv); followMark.position.set(mp[0], el, mp[1]); const ar = followMark.getObjectByName('arrow'); ar.position.y = 2.6 + Math.sin(performance.now() / 300) * 0.12; ar.visible = view !== 'walk';
+  if (follow.inspect) return; // just looking: the camera stays put
   if (p.lv !== activeLv && !gone) { activeLv = p.lv; syncLvSel(); applyLevelVis(); }
   // heading, smoothed so the camera doesn't jitter when people shuffle in a queue
   const sp = Math.hypot(p.vx || 0, p.vz || 0), hx = sp > 0.15 ? p.vx / sp : (p.hx || 0), hz = sp > 0.15 ? p.vz / sp : (p.hz || -1);
@@ -1029,17 +1056,39 @@ function renderFollow() {
     }).join('') + '</ol>';
   }
   const inT = (p.state === 'gone' ? p.tExit : sim.t) - p.tArr;
+  // the person clicked
+  let person = '';
+  const m = follow.m, mm = m != null && p.mem ? p.mem[m] : null;
+  if (mm) {
+    const kid = p.size >= 3 && m >= 2 && GFX.hash(p.id, m) < 0.7, fem = mm.sex === 'f';
+    const what = kid ? (fem ? 'girl' : 'boy') : (fem ? 'woman' : 'man');
+    const carry = [];
+    const cb = p.arr ? (mm.claim || 0) : (mm.bags || 0); if (cb) carry.push(cb + ' checked bag' + (cb > 1 ? 's' : '') + (p.arr ? ' to collect' : ''));
+    if (mm.cabin) carry.push('cabin bag'); if (mm.bp) carry.push('backpack');
+    const spd = mm.spd || p.speed;
+    person = `<div class="pcard-me"><b>${p.size > 1 ? `Person ${m + 1} of ${p.size}: ` : ''}${what}</b> · ${carry.length ? esc(carry.join(', ')) : 'nothing to carry'}${spd ? ` · walks at ${(spd * 3.6).toFixed(1)} km/h` : ''}</div>`;
+  }
+  const facts = [];
+  if (!p.escort && !p.greeter) {
+    if (p.pri) facts.push('★ priority passenger');
+    const T = !p.arr && sim.ft && sim.ft[p.f]; if (T && T.model !== 'free') facts.push(p.group === 0 ? 'boards with the priority group' : 'boarding group ' + p.group);
+    facts.push(p.eu ? (p.egate ? 'EU passport, uses e-gates' : 'EU passport') : 'non-EU passport');
+    if (p.walked) facts.push('walked ' + Math.round(p.walked) + ' m so far');
+  }
   put('fb', `<h4>${esc(who)}${f ? ' · ' + esc(f.id) : ''}</h4>
     <div class="note">${al ? esc(al.name) : esc(p.al)}${f ? (p.arr ? ' · arrived ' + esc(f.sta) : ' · departs ' + esc(f.std)) : ''}${gate ? (p.arr ? ' · ' : ' · gate ') + esc(gate) : ''}${p.escort ? '' : ` · ${bags} bag${bags === 1 ? '' : 's'}${p.trolley ? ', trolley' : ''}${p.prm ? ' · reduced mobility' : ''}${p.lounge ? ' · lounge access' : ''}`}</div>
     ${pers ? `<div class="note">${esc(pers)}${needs ? ' · stopped at: ' + esc(needs) : ''}${p.meet && !p.greeter ? ' · being met' : ''}</div>` : p.meet && !p.greeter ? '<div class="note">Someone is coming to meet them</div>' : ''}
+    ${person}${facts.length ? `<div class="note">${esc(facts.join(' · '))}</div>` : ''}
     <div class="st">${esc(doingNow(p))}</div>
     ${steps}
     <div class="note">In the terminal ${mmss(inT)} (arrived ${S.fmtT(p.tArr).replace(/:\d\d$/, "")})${std != null && p.state !== 'gone' ? ` · departure in ${mmss(std - sim.t)}` : ''}</div>`);
+  if (follow.inspect) { put('fbtn', `<div class="row" style="margin-top:8px;flex-wrap:wrap"><button class="btn sm" data-fl="follow">Follow them</button><button class="btn sm" data-fl="stop">Close (Esc)</button></div>`); return; }
   put('fbtn', `<div class="row" style="margin-top:8px;flex-wrap:wrap">${view === 'walk' ? `<button class="btn sm" data-fl="eyes" aria-pressed="${follow.mode === 'eyes'}">Their eyes</button><button class="btn sm" data-fl="behind" aria-pressed="${follow.mode === 'behind'}">Behind them</button>` : `<button class="btn sm" data-fl="walk">Ride along in 3D</button>`}<button class="btn sm" data-fl="next">Another</button><button class="btn sm" data-fl="stop">Stop (Esc)</button></div>`);
 }
 $('follow').addEventListener('click', (ev: any) => {
   const b = ev.target.closest('button'); if (!b) return; const a = b.dataset.fl;
   if (a === 'stop') stopFollow(); else if (a === 'next') followRandom();
+  else if (a === 'follow') { const p = findParty(follow.id); if (p) startFollow(p); }
   else if (a === 'eyes' || a === 'behind') { follow.mode = a; renderFollow(); }
   else if (a === 'walk') { follow.mode = 'behind'; setView('walk'); $('help').style.display = 'none'; $('cross').style.display = 'none'; renderFollow(); }
 });
@@ -1203,11 +1252,11 @@ canvas.addEventListener('pointerup', (ev: any) => {
     multi = got; sel = got[got.length - 1] || null; buildSelection(); buildLinks(); renderSelCard(); renderOutline(); if (got.length) showTab('insp'); return;
   }
   if (drag.mode === 'gmove') { if (drag.moved) commit('layout', { noUndo: true }); else undoStack.pop(); drag = null; return; }
-  if (drag.mode === 'pan' && drag.click && drag.moved < 4 && mode === 'sim') { setSel(pick(drag.w)); drag = null; return; }
+  if (drag.mode === 'pan' && drag.click && drag.moved < 4 && mode === 'sim') { const hp = pickPerson(ev); if (hp) inspectPerson(hp); else setSel(pick(drag.w)); drag = null; return; }
   if (drag.mode === 'link') { const w = screenToWorld(ev), hit = w && pick(w); buildLinks(); const u = hit && (hit.type === 'counter' || hit.type === 'kiosk' || hit.type === 'station') ? findObj(hit.type, hit.id) : null; if (u) toggleLink(drag.q, u); else if (drag.moved > 2) toast('Drop the line on a counter, kiosk or station to link it'); drag = null; return; }
   if (drag.mode === 'move' || drag.mode === 'wall' || drag.mode === 'qvert') { if (drag.moved) commit('layout', { noUndo: true }); else undoStack.pop(); }
   else if (drag.mode === 'pan' && drag.click && drag.moved < 4) setSel(null);
-  else if (drag.mode === 'orbit' && drag.moved < 4) setSel(pick(drag.w), drag.shift && mode === 'design');
+  else if (drag.mode === 'orbit' && drag.moved < 4) { const hp = mode === 'sim' ? pickPerson(ev) : null; if (hp) inspectPerson(hp); else setSel(pick(drag.w), drag.shift && mode === 'design'); }
   drag = null;
 });
 document.addEventListener('mousemove', (ev: any) => { if (document.pointerLockElement === canvas && view === 'walk') { walk.yaw -= ev.movementX * 0.0025; walk.pitch = Math.max(-1.3, Math.min(1.3, walk.pitch - ev.movementY * 0.0025)); } });
@@ -1318,7 +1367,7 @@ $('vWalk').onclick = () => setView('walk');
 $('bRec').onclick = toggleRecord;
 $('bFlowMap').onclick = () => setFlowMap(!flowMap);
 $('bFmPng').onclick = saveFlowMapPng;
-$('bFollow').onclick = () => { if (follow) return stopFollow(); followPick = true; if (view === 'walk') return followRandom(); const h = $('help'); h.style.display = 'block'; h.textContent = 'Click a passenger to follow them · F picks a random one · Esc cancels'; canvas.style.cursor = 'crosshair'; };
+$('bFollow').onclick = () => { if (follow && follow.inspect) { const p = findParty(follow.id); if (p) return startFollow(p); } if (follow) return stopFollow(); followPick = true; if (view === 'walk') return followRandom(); const h = $('help'); h.style.display = 'block'; h.textContent = 'Click a passenger to follow them · F picks a random one · Esc cancels'; canvas.style.cursor = 'crosshair'; };
 $('colorBy').onchange = e => { colorBy = e.target.value; colorBeforeWalk = null; $('fSel').hidden = colorBy !== 'oneflight'; lastLegend = ''; legend(); };
 $('fSel').onchange = e => { oneFlight = e.target.value; legend(); };
 $('quality').value = quality;
@@ -3288,4 +3337,4 @@ applyQuality(); buildStatic(); computeFlightColors();
 renderLayout(); renderFlights(false); renderPax(); legend(); syncLvSel();
 { let m0 = 'design'; try { m0 = localStorage.getItem('checkin-sim-mode') || 'design'; } catch (e) { } mode = ''; setMode(m0 === 'sim' ? 'sim' : 'design'); setToolUI('select'); }
 requestAnimationFrame(frame);
-(window as any).__app = { lookAt: (x, z, zoom) => { plan.cx = x; plan.cz = z; if (zoom) plan.zoom = zoom; updatePlanCam(); }, get flowMap() { return flowMap; }, setFlowMap, flowMapImage, resetSim: () => resetSim(0), get kernel() { return kernel; }, showModules, showLibrary, showTemplates, showProblems, repeatRunsDialog, exportTablesCsv, get lastCsvZip() { return lastCsvZip; }, get lastReps() { return lastReps; }, modelState(id) { return (MODELS[id] || {}).state || 'none'; }, findObj, renderPalette, get frames() { return frames; }, htmlReport, keepBaseline, get lastReport() { return lastReportHtml; }, get recorded() { return recorded; }, toggleRecord, liveHeatCells() { if (!LIVE.mesh) return -1; let n = 0; const d = LIVE.tex.image.data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; }, get geo() { return ana.geo; }, get composer() { return composer; }, get follow() { return follow; }, startFollow, followRandom, stopFollow, findParty, setQuality, drawPath(points) { startDraw('path'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, drawQueue(points) { startDraw('queue'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, get flightCol() { return flightCol; }, get ana() { return ana; }, select(type, id) { setSel({ type, id }); }, drawWall(points, kind) { pushUndo(); const w = { id: newId('W', scn.walls), kind: kind || 'wall', level: activeLv, points, thickness: 0.2 }; scn.walls.push(w); commit('layout', { noUndo: true }); return w.id; }, version: APP_VERSION, setLv(l) { activeLv = l; syncLvSel(); renderLayout(); }, get sim() { return sim; }, get scn() { return scn; }, updatePlanCam, sizeLabels, setSel, setView, togglePlay, fitPlan, plan, orbit, walk, runDayFast, renderResults, showTab, setMode, openDrawing, importParams, DRW, get mode() { return mode; }, addObject, get multi() { return multi; }, get selList() { return selList(); }, setTool, get tool() { return tool; }, alignSel, selectAllOnFloor, undo, redo, get measure() { return measure; }, renderOps, get units() { return units; } };
+(window as any).__app = { screenOf: (x, y, z) => { const r = canvas.getBoundingClientRect(); _pv.set(x, y, z).project(view === 'plan' ? camPlan : camPersp); return [r.left + (_pv.x + 1) / 2 * r.width, r.top + (1 - _pv.y) / 2 * r.height]; }, get followState() { return follow && { id: follow.id, m: follow.m, inspect: !!follow.inspect }; }, get planPos() { return [plan.cx, plan.cz, plan.zoom]; }, lookAt: (x, z, zoom) => { plan.cx = x; plan.cz = z; if (zoom) plan.zoom = zoom; updatePlanCam(); }, get flowMap() { return flowMap; }, setFlowMap, flowMapImage, resetSim: () => resetSim(0), get kernel() { return kernel; }, showModules, showLibrary, showTemplates, showProblems, repeatRunsDialog, exportTablesCsv, get lastCsvZip() { return lastCsvZip; }, get lastReps() { return lastReps; }, modelState(id) { return (MODELS[id] || {}).state || 'none'; }, findObj, renderPalette, get frames() { return frames; }, htmlReport, keepBaseline, get lastReport() { return lastReportHtml; }, get recorded() { return recorded; }, toggleRecord, liveHeatCells() { if (!LIVE.mesh) return -1; let n = 0; const d = LIVE.tex.image.data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; }, get geo() { return ana.geo; }, get composer() { return composer; }, get follow() { return follow; }, startFollow, followRandom, stopFollow, findParty, setQuality, drawPath(points) { startDraw('path'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, drawQueue(points) { startDraw('queue'); for (const p of points) drawClick(p, false); finishDraw(); return sel && sel.id; }, get flightCol() { return flightCol; }, get ana() { return ana; }, select(type, id) { setSel({ type, id }); }, drawWall(points, kind) { pushUndo(); const w = { id: newId('W', scn.walls), kind: kind || 'wall', level: activeLv, points, thickness: 0.2 }; scn.walls.push(w); commit('layout', { noUndo: true }); return w.id; }, version: APP_VERSION, setLv(l) { activeLv = l; syncLvSel(); renderLayout(); }, get sim() { return sim; }, get scn() { return scn; }, updatePlanCam, sizeLabels, setSel, setView, togglePlay, fitPlan, plan, orbit, walk, runDayFast, renderResults, showTab, setMode, openDrawing, importParams, DRW, get mode() { return mode; }, addObject, get multi() { return multi; }, get selList() { return selList(); }, setTool, get tool() { return tool; }, alignSel, selectAllOnFloor, undo, redo, get measure() { return measure; }, renderOps, get units() { return units; } };

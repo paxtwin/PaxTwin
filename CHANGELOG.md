@@ -1,5 +1,12 @@
 # Changelog
 
+## v5.6.0 — 2026-12-12
+New
+- **Click a passenger** (Simulate, plan or 3D): the person nearest the pointer gets an orange ring and a card that updates as the day plays — party and flight, who this person is in the party (person 2 of 3, woman, man, girl or boy), what they carry and how fast they walk, priority, passport and e-gates, boarding group, distance walked, what they are doing now and for how long, and every step with its wait. The camera stays put; Follow them rides along, Close or Esc closes. A click away from people still selects the unit under the pointer.
+
+Tests
+- Browser: a click on a person in the plan opens the right person's card (person 2 of a party), the card's contents, the camera staying put, Follow them, Esc, and a click on a person in 3D. 88 checks.
+
 ## v5.5.0 — 2026-12-12
 New
 - **Priority passengers** (business class, frequent flyers, fast-track holders): each airline's priority share, carried through the whole journey. In group boarding they are exactly the passengers who already boarded first (same random draws, so nobody changes); arriving passengers have a priority share too.

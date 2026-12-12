@@ -68,3 +68,5 @@ v5.3 adds the flow map: with it on, at least half of the middle of the view is b
 v5.4 adds gates without a boarding queue: a warning (not an error) in the layout check, the two settings offered and saved, and a morning without gate queues that boards everyone through loose lines. 79 checks.
 
 v5.5 adds priority: a security lane and a queue set to priority only on their cards, a run where priority passengers wait under a third of the others at security with the Priority passengers table in Results, and colouring people by priority. 82 checks.
+
+v5.6 adds clicking a passenger: real mouse clicks on a person in a queue in the plan and in 3D open their card (the right member of the party), which names who they are, what they carry, their walking pace, passport and what they are doing; the camera stays put; Follow them follows; Esc closes. 88 checks.
