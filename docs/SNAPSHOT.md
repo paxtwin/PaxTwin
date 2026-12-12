@@ -23,6 +23,7 @@ This file is internal: it stays in the private repository and is left out of the
 | Code (private, working copy) | github.com/paxtwin/PaxTwin, branch `main` |
 | Company material: customer layouts, real airport data, business plan, sales | github.com/paxtwin/internal (private). Never put these in PaxTwin. |
 | Competitors, maturity and business model (Dec 2026) | paxtwin/internal `market/competitors-and-maturity.md`. Read it before product or priority decisions. |
+| Design system: logo files, colours, type, components, **Reports** and **Technical drawings** rules | Claude artifact `bdc90e3a-e2ca-4ca4-95c5-45eb0d75842d` (https://claude.ai/artifact/QSG3eGTTCkTF1vo6rQpKqW). Read its README and the two sections before touching the interface, the report or the drawing export. |
 | Web version | Claude artifact `fd743609-52e4-420e-9e3c-07b59c8b5efc`, republished from `dist/web` (index.html, app.js, engine.js, worker.js) at each build |
 | User manual | Claude Doc, project `6db0d00f-d329-4f3a-a825-87eccbb017d9`, body node `44296ccb-7c18` (https://claude.ai/artifact/EYcd7tSMMPnq2Ne8rvpBbv). Update it with every build. |
 | Methodology document | Claude Doc / Word, outside the repository |
@@ -45,8 +46,10 @@ This file is internal: it stays in the private repository and is left out of the
 - **Going public.** Never make paxtwin/PaxTwin public. At a release, publish a reviewed copy to a new public repository as
   one clean commit, leaving out this file and other internal notes and any session links. Each later release is copied the
   same way. The README's "Developed with AI assistance" line stays. `tools/public-copy.mjs` does this; it never pushes.
-- **Licence:** not chosen. Apache-2.0 is recommended (patent grant, enterprise-friendly); MIT is the simple alternative.
-  Every dependency is permissive (THIRD_PARTY_NOTICES.md). Until a licence is chosen, the code stays private.
+- **Licence (decided 2026-12-12):** AGPL-3.0 for the client only (browser and desktop app). The backend (`apps/server` and
+  the enterprise parts: AODB, time-and-attendance and Entra/AD integration, central calibration, shared storage) stays
+  private and out of the public copy. Ask outside contributors to sign a contributor agreement before merging, so the
+  copyright stays with one owner. Every dependency is permissive (THIRD_PARTY_NOTICES.md).
 - **Renamed in 5.9.** Packages are `@paxtwin/*`; the app id is `com.paxtwin.app`. Environment variables are `PAXTWIN_*`
   (the old `TFS_*` still work). The desktop app copies the project library from the old "Terminal flow simulator" folder
   the first time it starts, so users keep their projects.
@@ -69,8 +72,26 @@ the spread (±8). Lesson: the crowd slow-down must count only people on the move
 nearly doubled missed flights. Always run `tools/compare_seeds.js` with 20 seeds after a walking change, not 3.
 
 1. **Release R1.** Set `release` to "R1" in package.json, review the five Ljubljana mentions that `public-copy --check`
-   flags (docs/specs/airside.md, packages/core/src/store.ts, tests/core.test.ts), choose the licence, then make the public
-   copy. File the EU trademark first if it is to be named in the README.
+   flags (docs/specs/airside.md, packages/core/src/store.ts, tests/core.test.ts), then make the public copy. File the
+   trademark first if it is to be named in the README. Before that:
+   - **Licence and boundary:** add the AGPL-3.0 LICENSE; add `.publicignore` so `apps/server` and the other backend
+     parts stay out (decide where the shared storage package belongs: the desktop project library uses it too).
+   - **Brand:** use the design system's logo files in the top bar, About box, favicon and the installer and exe icon.
+     Serve Manrope from the app's own files, never from fonts.googleapis.com (GDPR: a Munich court ruled against
+     Google-hosted fonts in 2022), with its OFL file; update THIRD_PARTY_NOTICES.md.
+   - **Report template** (design system, Reports): fixed order (header, key figures, what to look at, detail, method and
+     assumptions), a provenance block (release and build, engine version, scenario SHA-256, seeds, number of runs,
+     workbook version, calibration status), the exact disclaimer on the last page and in every page footer, median and
+     range over seeds or a "single run" label, Manrope embedded, A4 print CSS with a 20 mm left margin, readable in
+     greyscale.
+   - **Drawing export to ISO** (design system, Technical drawings; `apps/web/src/drawing.ts`): left border 20 mm (now
+     10); centring marks and a 50 mm grid reference (letters and numbers 3.5 mm); title block fields for legal owner,
+     revision index with a revision table, sheet n/m, approved by, document type, language and the fixed status line
+     "Planning drawing from a simulation model. Not for construction. Check dimensions on site."; line widths from the
+     ISO series only, wide twice narrow (now 0.1–0.45 mixed); text at least 2.5 mm (now 1.7–2.8); osifont instead of
+     Arial (add the font file and its licence; get it from github.com/hikikomori82/osifont); black on white by
+     default with colour as an option (now blue dimensions, red belts, green paths); scales 1:20, 1:50, 1:100, 1:200,
+     1:500, 1:1000, 1:2000 only (drop 1:25 and 1:250); DXF with `$INSUNITS` and the layer names in the design system.
 2. **Interface, next steps.** A wording pass over every panel with an operations user; the store fields in
    `apps/web/src/state.ts` are typed loosely (`any`) and should get real types; `app.ts` (~1,900 lines) still holds the
    3D view, selection and run controls and could be split further. Layouts under 1,000 px wide work but are cramped.
@@ -95,7 +116,7 @@ nearly doubled missed flights. Always run `tools/compare_seeds.js` with 20 seeds
 8. **Priority passengers, next steps:** priority bags first on the arrivals belt; assistance for passengers with reduced
    mobility; priority share by flight, not only by airline.
 9. **Rostering module** (spec in `docs/specs/staff.md`).
-10. **Signed Windows installer** (needs a certificate) and an icon.
+10. **Signed Windows installer** (needs a certificate). The icon comes from the design system (`paxtwin-mark.svg`).
 11. **Methodology document:** add templates, multi-day runs, problems, level of service, repeat runs, the flow map, layers,
    gates and RiMEA.
 12. **Model gaps listed in the manual:** transfers, PRM assistance, delays, evacuation, landside traffic, and passengers who
