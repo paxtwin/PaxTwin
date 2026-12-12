@@ -21,7 +21,7 @@ export function collect(scn, S, lv, opts: any = {}) {
   if (scn.underlay) for (const ly of scn.underlay.layers || []) { if (ly.level && ly.level !== lv) continue; for (const pl of ly.polylines || []) (ly.role === 'reference' ? out.grid : out.under).push({ pts: pl, role: ly.role, name: ly.name }); }
   const KN = { manual: 'Check-in desk', sbd: 'Self bag drop', closed: 'Desk (closed)', kiosk: 'Bag tag kiosk' };
   const kindName = (type, k) => KN[k] || (type === 'station' ? (S.STATION_TYPES[k] || {}).name : type === 'venue' ? (S.VENUE_TYPES[k] || {}).name : type === 'object' ? (S.OBJ_TYPES[k] || {}).name : type === 'connector' ? (S.CONNECTOR_TYPES[k] || {}).name : '') || k;
-  const rect = (type, o, r, label, kind) => out.rects.push({ type, id: o.id, kind: kindName(type, kind), label, c: S.rectCorners(o, r), w: r.x1 - r.x0, d: r.z1 - r.z0, x: o.x, z: o.z, rot: o.rot || 0 });
+  const rect = (type, o, r, label, kind) => out.rects.push({ type, id: o.id, kind: kindName(type, kind) + (o.priority ? ' (priority only)' : ''), label: (o.priority ? '★ ' : '') + label, c: S.rectCorners(o, r), w: r.x1 - r.x0, d: r.z1 - r.z0, x: o.x, z: o.z, rot: o.rot || 0 });
   for (const c of scn.counters || []) if (on(c)) rect('counter', c, S.counterRect(c), (c.mode === 'sbd' ? 'SBD ' : 'Desk ') + (c.name || c.id), c.mode);
   for (const k of scn.kiosks || []) if (on(k)) rect('kiosk', k, S.kioskRect(k), k.name || k.id, 'kiosk');
   for (const s of scn.stations || []) if (on(s)) rect('station', s, S.stationRect(s), s.name || s.id, s.kind);
@@ -36,7 +36,7 @@ export function collect(scn, S, lv, opts: any = {}) {
     const custom = S.isCustomQ(q);
     const r = custom ? null : S.queueRect(q);
     const beltLen = g.belts.reduce((a, b) => a + Math.hypot(b[2] - b[0], b[3] - b[1]), 0);
-    out.queues.push({ id: q.id, label: q.name || q.id, kind: q.kind, custom, lanes: q.lanes, L: q.L, w: q.w, c: r ? S.rectCorners(q, r) : null, rw: r ? r.x1 - r.x0 : null, rd: r ? r.z1 - r.z0 : null,
+    out.queues.push({ id: q.id, label: (q.priority ? '★ ' : '') + (q.name || q.id), kind: q.kind, custom, lanes: q.lanes, L: q.L, w: q.w, c: r ? S.rectCorners(q, r) : null, rw: r ? r.x1 - r.x0 : null, rd: r ? r.z1 - r.z0 : null,
       posts: g.posts.map(p => [p[0], p[1]]), belts: g.belts, path: g.path, entry: g.entry, exit: g.exit, len: g.len, beltLen, cap: (A.caps[q.id] || {}).pax || 0 });
   }
   return out;

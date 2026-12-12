@@ -16,6 +16,7 @@ Sim.prototype.stageKinds = function (p, kind) {
   return [kind];
 };
 Sim.prototype.targetFits = function (r, qkind, p) {
+  if (r.o && r.o.priority && !p.pri) return false; // a priority-only desk, lane, booth or gate
   if (r.pkind !== qkind && !(r.kind === 'counter' && r.mode === 'closed' && qkind === 'manual')) return false;
   if (r.kind === 'counter' && !this.serves(r, p.al)) return false;
   if (r.alloc && !r.alloc.some(a => a[2] === p.f)) return false; // a desk given to other flights
@@ -28,7 +29,8 @@ Sim.prototype.chooseQueue = function (p, kinds) {
     if (kinds.indexOf(q.kind) < 0) continue;
     if (q.flow !== (p.arr ? 'arr' : 'dep')) continue;
     if (!acceptsAirline(q.o.airlines, p.al)) continue;
-    if (q.o.crowd && q.o.crowd !== 'any' && q.o.crowd !== this.crowdMode(p.f)) continue; // this flight forms the other kind of line
+    if (q.o.priority && !p.pri && !(q.kind === 'board' && q.targets.some(r => this.crowdFail[r.id]))) continue; // fast track: priority passengers only
+    if (q.o.crowd && q.o.crowd !== 'any' && q.o.crowd !== this.crowdModeAt(p.f, q.targets[0].id)) continue; // this flight forms the other kind of line
     let open = 0, any = false;
     for (const r of q.targets) {
       if (!this.targetFits(r, q.kind, p)) continue;
@@ -40,7 +42,7 @@ Sim.prototype.chooseQueue = function (p, kinds) {
     if (!any || !open) continue;
     if (!this.canReach(p, q)) continue;
     let pax = 0; for (const x of q.list) pax += x.size; for (const x of q.overflow) pax += x.size;
-    const score = pax / open * 60 + Math.hypot(q.g.entry[0] - p.x, q.g.entry[1] - p.z) / 1.2;
+    const score = pax / open * 60 + Math.hypot(q.g.entry[0] - p.x, q.g.entry[1] - p.z) / 1.2 - (q.o.priority && p.pri ? 900 : 0); // priority passengers take the fast track when it is open
     if (score < bs) { bs = score; best = q; }
   }
   return best;
@@ -107,9 +109,9 @@ Sim.prototype.goWait = function (p) {
   // plan the time airside: lounge for eligible passengers, else maybe toilets, a shop, food
   const T = this.ft[p.f], area = T && T.schengen ? 'schengen' : 'nonschengen', P = this.P;
   const spare = (this.goTime(p) - this.t) / 60;
-  const pick = kind => { let best = null, bd = Infinity; for (const v of this.venues) { if (v.kind !== kind || (v.o.area !== area && v.o.area !== 'any')) continue; const d = Math.hypot(v.door[0] - p.x, v.door[1] - p.z) + (v.lv === p.lv ? 0 : 40); if (d < bd) { bd = d; best = v; } } return best; };
+  const pick = kind => { let best = null, bd = Infinity; for (const v of this.venues) { if (v.kind !== kind || (v.o.area !== area && v.o.area !== 'any') || (v.o.priority && !p.pri)) continue; const d = Math.hypot(v.door[0] - p.x, v.door[1] - p.z) + (v.lv === p.lv ? 0 : 40); if (d < bd) { bd = d; best = v; } } return best; };
   p.visits = [];
-  const lounge = p.lounge && pick('lounge');
+  const lounge = (p.lounge || (p.pri && this.venues.some(v => v.kind === 'lounge' && v.o.priority))) && pick('lounge'); // a priority-only lounge takes the priority passengers
   if (lounge && spare > 15) p.visits.push(lounge);
   else p.visits = this.checkNeeds(p, 0.25, 2); // first look round on reaching airside
   p.needT = this.t; p.gate = g; this.nextVisit(p);

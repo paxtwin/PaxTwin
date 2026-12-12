@@ -62,6 +62,22 @@ Sim.prototype.kpisPro = function (R) {
   }
   return { los, walking, facility, byDay, days: this.days };
 };
+// priority passengers against everyone else: waits per process and kerb to gate (departures)
+Sim.prototype.priorityStats = function () {
+  const by = {}, sys = { pri: [], other: [] }; let pri = 0, all = 0;
+  for (const p of this.done.concat(this.active)) {
+    if (p.arr || p.escort || p.greeter || !p.route || !p.route.length) continue;
+    const w = p.pri ? 'pri' : 'other'; all += p.size; if (p.pri) pri += p.size;
+    if (p.boarded && p.tExit) sys[w].push((p.tExit - p.tArr) / 60);
+    for (const r of p.rec) { if (r.kind === 'wait' || r.tDisp == null || r.tJoin == null) continue; const b = by[r.kind] || (by[r.kind] = { pri: [], other: [] }); b[w].push((r.tDisp - r.tJoin) / 60); }
+  }
+  const sum = a => ({ n: a.length, mean: +mean(a).toFixed(2), p95: +pct(a, 95).toFixed(2) });
+  const stages = {}; for (const k in by) stages[k] = { name: KIND_NAMES[k] || k, pri: sum(by[k].pri), other: sum(by[k].other) };
+  const units = []; const add = (o, kind) => { if (o.priority) units.push({ id: o.id, name: o.name || o.id, kind }); };
+  for (const c of this.scn.counters) add(c, c.mode); for (const k of this.scn.kiosks) add(k, 'kiosk'); for (const o of this.scn.stations) add(o, o.kind);
+  for (const q of this.scn.queues) add(q, 'queue'); for (const v of this.scn.venues || []) add(v, v.kind);
+  return { pax: pri, share: all ? +(pri / all).toFixed(3) : 0, units, stages, kerbToGate: { pri: sum(sys.pri), other: sum(sys.other) } };
+};
 Sim.prototype.results = function (opts) {
   opts = opts || {};
   const P = this.P, scn = this.scn;
@@ -139,6 +155,7 @@ Sim.prototype.results = function (opts) {
   if (opts.series) out.series = { t: this.samples.t, hall: this.samples.hall, landside: this.samples.landside, checks: this.samples.checks, airside: this.samples.airside, arrivals: this.samples.arrivals, welcomers: this.samples.welcomers, wellWishers: this.samples.esc, queues: this.samples.queues };
   if (opts.grids) out.grids = { cell: 2, cols: this.dcols, rows: this.drows, levels: this.levels.map(l => l.id), occupancy: Array.from(this.occ, (v: any) => Math.round(v)), overLimitSec: Array.from(this.over, (v: any) => Math.round(v)), maxDensity: Array.from(this.dmax, (v: any) => +v.toFixed(2)) };
   out.problems = this.problemList();
+  out.priority = this.priorityStats();
   Object.assign(out, this.kpisPro(out));
   return out;
 };

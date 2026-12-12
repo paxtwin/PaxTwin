@@ -11,7 +11,7 @@ import * as DRW from './drawing';
 import * as FM from './flowmap';
 import { createKernel } from './kernel';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-export const APP_VERSION = '5.4.0';
+export const APP_VERSION = '5.5.0';
 
 const S: any = (window as any).CheckinSim;
 const $ = (id: string): any => document.getElementById(id);
@@ -174,6 +174,8 @@ const selGroup = new THREE.Group(); scene.add(selGroup);
 let labels = [];
 const disposables = [];
 
+// priority-only units, queues and venues carry a star on their label
+const PRI = o => (o && o.priority ? '★ ' : '');
 function makeLabel(text, opt) {
   opt = opt || {};
   const fs = 44, pad = 14, c = document.createElement('canvas'), g = c.getContext('2d');
@@ -321,7 +323,7 @@ function buildStatic() {
       boxAt(TG, M.signBox, c.x, c.z, c.rot, -0.1, -0.55, Math.min(1.6, w - 0.4), 0.12, 0.4, 2.35); const f = boxAt(TG, sm, c.x, c.z, c.rot, -0.1, -0.488, Math.min(1.5, w - 0.5), 0.005, 0.32, 2.39); f.castShadow = false;
     }
     const codes = (c.airlines || ['*']).includes('*') ? 'all' : c.airlines.join('+');
-    const l = makeLabel(`${c.name || c.id} · ${c.mode === 'sbd' ? 'SBD' : c.mode === 'closed' ? 'closed' : codes}`, { size: 0.55, bg: c.mode === 'sbd' ? '#0e7490' : c.mode === 'closed' ? '#a3abb4' : '#ffffff', fg: c.mode === 'manual' ? '#101418' : '#ffffff' });
+    const l = makeLabel(`${PRI(c)}${c.name || c.id} · ${c.mode === 'sbd' ? 'SBD' : c.mode === 'closed' ? 'closed' : codes}`, { size: 0.55, bg: c.mode === 'sbd' ? '#0e7490' : c.mode === 'closed' ? '#a3abb4' : '#ffffff', fg: c.mode === 'manual' ? '#101418' : '#ffffff' });
     const p = S.tf(c, 0, -0.2); l.position.set(p[0], 2.1, p[1]); TG.add(l);
   }
   // kiosks
@@ -329,7 +331,7 @@ function buildStatic() {
     TG = LG(k); boxAt(TG, k.active === false ? M.closed : M.kiosk, k.x, k.z, k.rot, 0, 0, 0.62, 0.45, 1.55);
     boxAt(TG, isReal() ? M.kioskScreen : M.screen, k.x, k.z, k.rot, 0, 0.23, 0.46, 0.02, 0.34, 1.05);
     if (isReal()) { boxAt(TG, M.signBox, k.x, k.z, k.rot, 0, 0.18, 0.5, 0.12, 0.05, 0.85); boxAt(TG, M.post, k.x, k.z, k.rot, 0.2, 0.24, 0.08, 0.02, 0.03, 0.9); }
-    const l = makeLabel(k.name || k.id, { size: 0.5, bg: k.active === false ? '#a3abb4' : '#a15c00', fg: '#fff' });
+    const l = makeLabel(PRI(k) + (k.name || k.id), { size: 0.5, bg: k.active === false ? '#a3abb4' : '#a15c00', fg: '#fff' });
     const p = S.tf(k, 0, 0); l.position.set(p[0], 2.0, p[1]); TG.add(l);
   }
   buildStations();
@@ -360,7 +362,7 @@ function buildStatic() {
       lp.set([b[0], 0.95, b[1], b[2], 0.95, b[3]], bi * 6); bi++;
     }
     const cap = q.capOverride || (ana.caps[q.id] && ana.caps[q.id].pax) || 0;
-    const l = makeLabel(`${q.name || q.id} · ${cap} pax`, { size: 0.65, bg: q.kind === 'sbd' ? '#0e7490' : q.kind === 'kiosk' ? '#a15c00' : '#1d4ed8', fg: '#fff' });
+    const l = makeLabel(`${PRI(q)}${q.name || q.id} · ${cap} pax`, { size: 0.65, bg: q.priority ? '#b45309' : q.kind === 'sbd' ? '#0e7490' : q.kind === 'kiosk' ? '#a15c00' : '#1d4ed8', fg: '#fff' });
     const lpnt = S.tf(q, 0, 0); l.position.set(lpnt[0], 2.4, lpnt[1]); TG.add(l);
     // entry / exit arrows
     const ar = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.7, 3).rotateX(Math.PI / 2), M.ent); ar.userData.ownGeo = true;
@@ -471,7 +473,7 @@ function buildStations() {
       boxAt(TG, M.desk, o.x, o.z, r, 0, 0, o.w, o.d, 1.05); boxAt(TG, off ? SM.off : SM.gate, o.x, o.z, r, 0, o.d / 2 + 0.01, o.w, 0.03, 1.0);
       boxAt(TG, SM.frame, o.x, o.z, r, o.w / 2 + 0.3, 0, 0.12, 0.12, 2.4); boxAt(TG, SM.gate, o.x, o.z, r, o.w / 2 + 0.3, 0.07, 0.9, 0.04, 0.5, 2.0);
     }
-    const l = makeLabel(o.name || o.id, { size: k === 'gate' ? 1.2 : k === 'carousel' ? 1.0 : 0.5, bg: off ? '#a3abb4' : ST_COL[k] || (tplOf(k) || {}).color || '#101418', fg: '#fff' });
+    const l = makeLabel(PRI(o) + (o.name || o.id), { size: k === 'gate' ? 1.2 : k === 'carousel' ? 1.0 : 0.5, bg: off ? '#a3abb4' : ST_COL[k] || (tplOf(k) || {}).color || '#101418', fg: '#fff' });
     const p = S.tf(o, 0, k === 'gate' ? 0 : 0); l.position.set(p[0], k === 'gate' ? 3 : 2.3, p[1]); TG.add(l);
   }
 }
@@ -534,7 +536,7 @@ function buildVenues() {
     if (v.kind === 'shop') for (let i = 0; i < 3; i++) boxAt(TG, OM.planter, v.x, v.z, r, (i - 1) * v.w / 3.5, -hd * 0.2, v.w / 5, 0.6, 1.4);
     if (v.kind.startsWith('tpl:')) { const T = tplOf(v.kind); if (T && T.model) tplUnit(TG, Object.assign({}, T, { h: Math.min(T.h, H - 0.4) }), { x: v.x, z: v.z, rot: r, w: v.w * 0.8, d: v.d * 0.7 }, off, true); }
     if (v.kind === 'lounge') for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) boxAt(TG, OM.bench, v.x, v.z, r, (i - 1.5) * v.w / 4.6, (j - 1) * v.d / 3.4, 1.6, 0.8, 0.45);
-    const l = makeLabel(`${v.name || (S.VENUE_TYPES[v.kind] || {}).name || v.kind} · ${v.capacity}`, { size: 0.7, bg: off ? '#a3abb4' : VEN_COL[v.kind] || (tplOf(v.kind) || {}).color || '#101418', fg: '#fff' });
+    const l = makeLabel(`${PRI(v)}${v.name || (S.VENUE_TYPES[v.kind] || {}).name || v.kind} · ${v.capacity}`, { size: 0.7, bg: off ? '#a3abb4' : VEN_COL[v.kind] || (tplOf(v.kind) || {}).color || '#101418', fg: '#fff' });
     const lp = S.tf(v, 0, hd); l.position.set(lp[0], H + 0.6, lp[1]); TG.add(l);
   }
 }
@@ -694,8 +696,10 @@ function computeFlightColors() {
   const fs = $('fSel'); if (fs) { if (!scn.flights.some(f => f.id === oneFlight)) oneFlight = scn.flights[0] ? scn.flights[0].id : ''; fs.innerHTML = scn.flights.map(f => `<option value="${esc(f.id)}" ${f.id === oneFlight ? 'selected' : ''}>${esc(f.id)} ${esc(f.std)}</option>`).join('') + scn.arrivals.map(f => `<option value="${esc(f.id)}" ${f.id === oneFlight ? 'selected' : ''}>${esc(f.id)} arr. ${esc(f.sta)}</option>`).join(''); }
 }
 const SEX_COL = { f: '#b5338a', m: '#1f6fb2' };
+const PRI_COL = '#d97706';
 function partyColor(p) {
   if (p.escort || p.greeter) return col(ESC_COL);
+  if (colorBy === 'priority') return col(p.pri ? PRI_COL : '#c3c8cf');
   if (colorBy === 'flight') return col(flightCol[p.f] || '#888');
   if (colorBy === 'oneflight') { if (p.f !== oneFlight) return col('#d3d7dc'); const k = p.cur ? p.cur.kind : p.route[p.stage]; return col(k === 'board' ? AREA_COL.board : AREA_COL[sim.area(p)] || '#888'); }
   if (colorBy === 'airline') { const a = sim.airline[p.al]; return col(a ? a.color : '#888'); }
@@ -1335,6 +1339,7 @@ function legend() {
   else if (colorBy === 'comfort') items = [['#18794e', 'Comfortable'], ['#f2a600', 'Close'], ['#d32f2f', `Inside ${scn.params.bubble} m bubble`]];
   else if (colorBy === 'natural') items = [];
   else if (colorBy === 'sex') items = [[SEX_COL.f, 'Women'], [SEX_COL.m, 'Men']];
+  else if (colorBy === 'priority') items = [[PRI_COL, 'Priority passengers'], ['#c3c8cf', 'Everyone else']];
   else items = [[STATE_COL.walk, 'Walking'], [STATE_COL.queue, 'In queue'], [STATE_COL.overflow, 'Spill-over'], [STATE_COL.service, 'Being served'], [STATE_COL.dwell, 'Waiting / seated']];
   if (colorBy !== 'natural') items.push([ESC_COL, 'Well-wishers, welcomers']);
   $('legend').innerHTML = items.map(i => `<span><i style="background:${esc(i[0])}"></i>${esc(i[1])}</span>`).join('');
@@ -1525,7 +1530,7 @@ function chipsAirlines(list, key) {
 }
 function fld(label, prop, val, t, extra?) { return `<label class="fld">${label}<input ${t === 'str' ? '' : 'type="number"'} data-p="${prop}" data-t="${t}" value="${esc(val)}" ${extra || ''}></label>`; }
 // which fields are operations (set in Simulate) and which are the building (set in Design)
-const OPS_P = new Set(['mode', 'positions', 'hours', 'tPax', 'tPax2', 'tBag', 'cv', 'failRate', 'tFail', 'tAfter', 'active', 'feedRate', 'maxFlights', 'dwellMin', 'dwellMax', 'spend', 'capacity', 'cycle', 'speed', 'headway', 'dispatch', 'area', 'flow', 'capOverride']);
+const OPS_P = new Set(['priority', 'mode', 'positions', 'hours', 'tPax', 'tPax2', 'tBag', 'cv', 'failRate', 'tFail', 'tAfter', 'active', 'feedRate', 'maxFlights', 'dwellMin', 'dwellMax', 'spend', 'capacity', 'cycle', 'speed', 'headway', 'dispatch', 'area', 'flow', 'capOverride']);
 let renderingCard = false;
 function renderSelCard() {
   const el = $('selCard'); if (!el || renderingCard) return;
@@ -1552,6 +1557,7 @@ function renderSelCardNow(el) {
     body = `<h3 style="margin-top:0">Counter ${esc(o.name)}</h3>
     <div class="grid2">${fld('Name', 'name', o.name, 'str')}
       <label class="fld">Mode<select data-p="mode" data-t="str"><option value="manual">Manual (agent)</option><option value="sbd">Self bag drop</option><option value="closed">Closed</option></select></label>
+      <label class="fld">Who<select data-p="priority" data-t="bool"><option value="false">Everyone</option><option value="true">Priority only</option></select></label>
       ${fld('Positions (parallel)', 'positions', o.positions, 'int', 'min="1" max="4"')}
       ${fld('Open hours (auto or 06:00-12:00)', 'hours', o.hours, 'str')}
       ${fld('Time per passenger (s)', 'tPax', o.tPax, 'num')}${fld('Time per bag (s)', 'tBag', o.tBag, 'num')}
@@ -1560,6 +1566,7 @@ function renderSelCardNow(el) {
   } else if (sel.type === 'kiosk') {
     body = `<h3 style="margin-top:0">Bag tag kiosk ${esc(o.name)}</h3><div class="grid2">${fld('Name', 'name', o.name, 'str')}
       <label class="fld">Status<select data-p="active" data-t="bool"><option value="true">In use</option><option value="false">Switched off</option></select></label>
+      <label class="fld">Who<select data-p="priority" data-t="bool"><option value="false">Everyone</option><option value="true">Priority only</option></select></label>
       ${fld('Time per passenger (s)', 'tPax', o.tPax, 'num')}${fld('Time per tag (s)', 'tBag', o.tBag, 'num')}
       ${fld('Variability (%)', 'cv', Math.round(o.cv * 100), 'pct')}${fld('Fails → manual (%)', 'failRate', r1(o.failRate * 100), 'pct')}</div>`;
   } else if (sel.type === 'queue') {
@@ -1568,6 +1575,7 @@ function renderSelCardNow(el) {
     const units = o.kind === 'kiosk' ? scn.kiosks : (o.kind === 'manual' || o.kind === 'sbd') ? scn.counters.filter(c => c.mode === o.kind || o.targets.includes(c.id)) : scn.stations.filter(x => (x.kind === 'gate' ? 'board' : x.kind) === o.kind || o.targets.includes(x.id));
     body = `<h3 style="margin-top:0">Queue ${esc(o.name)}</h3><div class="grid2">${fld('Name', 'name', o.name, 'str')}
       <label class="fld">Feeds<select data-p="kind" data-t="str">${liveKinds().map(k => `<option value="${k}">${esc(S.KIND_NAMES[k])}</option>`).join('')}</select></label>
+      <label class="fld">Who<select data-p="priority" data-t="bool"><option value="false">Everyone</option><option value="true">Priority only (fast track)</option></select></label>
       ${S.isCustomQ(o) ? '' : fld('Lanes', 'lanes', o.lanes, 'int', 'min="1" max="20"') + fld('Lane length (m)', 'L', o.L, 'num', 'step="0.5"')}
       ${fld('Lane width (m)', 'w', o.w, 'num', 'step="0.1"')}${fld('Capacity override (pax, 0 = auto)', 'capOverride', o.capOverride || 0, 'int')}
       ${S.isCustomQ(o) ? '' : '<label class="fld">Entry side<select data-p="flip" data-t="bool"><option value="false">Left (normal)</option><option value="true">Right (mirrored)</option></select></label>'}</div>
@@ -1594,6 +1602,7 @@ function renderSelCardNow(el) {
     const fl = sim ? scn.flights.filter(f => sim.gateOf[f.id] === o.id).map(f => f.id + ' ' + f.std) : [];
     body = `<h3 style="margin-top:0">${esc(S.STATION_TYPES[k] ? S.STATION_TYPES[k].name : k)}: ${esc(o.name)}</h3><div class="grid2">${fld('Name', 'name', o.name, 'str')}
       <label class="fld">Status<select data-p="active" data-t="bool"><option value="true">Open</option><option value="false">Closed</option></select></label>
+      <label class="fld">Who<select data-p="priority" data-t="bool"><option value="false">Everyone</option><option value="true">Priority only</option></select></label>
       ${['passport', 'passport-eu', 'egate', 'apv', 'security'].includes(k) ? `<label class="fld">Serves<select data-p="flow" data-t="str"><option value="undefined">Departing passengers</option><option value="arr">Arriving passengers</option></select></label>` : ''}
       ${fld(k === 'gate' ? 'Scanners' : k === 'customs' ? 'Officers' : k === 'oneway' ? 'Lanes' : 'Positions (parallel)', 'positions', o.positions, 'int', 'min="1" max="4"')}${fld('Open hours (auto or 06:00-12:00)', 'hours', o.hours || 'auto', 'str')}
       ${fld(k === 'passport' ? 'Time per EU passenger (s)' : 'Time per passenger (s)', 'tPax', o.tPax, 'num')}${k === 'passport' ? fld('Time per non-EU passenger (s)', 'tPax2', o.tPax2, 'num') : ''}
@@ -1630,6 +1639,7 @@ function renderSelCardNow(el) {
   } else if (sel.type === 'venue') {
     body = `<h3 style="margin-top:0">${esc(S.VENUE_TYPES[o.kind].name)}: ${esc(o.name)}</h3><div class="grid2">${fld('Name', 'name', o.name, 'str')}
       <label class="fld">Status<select data-p="active" data-t="bool"><option value="true">Open</option><option value="false">Closed</option></select></label>
+      <label class="fld">Who<select data-p="priority" data-t="bool"><option value="false">Everyone</option><option value="true">Priority only</option></select></label>
       <label class="fld">Serves<select data-p="area" data-t="str"><option value="schengen">Schengen side</option><option value="nonschengen">Non-Schengen side</option><option value="any">Everyone airside</option></select></label>
       ${o.kind === 'toilet' ? fld("Ladies' places (cubicles)", 'capF', o.capF, 'int') + fld("Gents' places (cubicles + urinals)", 'capM', o.capM, 'int') : fld('Capacity (people)', 'capacity', o.capacity, 'int')}
       ${o.kind !== 'lounge' ? fld('Stay from (min)', 'dwellMin', o.dwellMin, 'num') + fld('Stay up to (min)', 'dwellMax', o.dwellMax, 'num') : ''}${o.kind === 'shop' || o.kind === 'food' ? fld('Spend per person (€)', 'spend', o.spend, 'num') : ''}
@@ -2157,6 +2167,20 @@ document.addEventListener('click', (e: any) => {
   if (e.target.id === 'allProbs' && sim) showProblems(sim.results());
 });
 // ---------------------------------------------------------------- the KPIs professional tools report
+// priority passengers against everyone else
+function priorityHtml(R) {
+  const P = R.priority; if (!P || !P.pax) return '';
+  const vs = d => d >= 0.05 ? d.toFixed(1) + ' less' : d <= -0.05 ? (-d).toFixed(1) + ' more' : 'same';
+  const rows = Object.entries<any>(P.stages).filter(([, v]) => v.pri.n && v.other.n).map(([k, v]) => {
+    const d = v.other.mean - v.pri.mean;
+    return `<tr><td>${esc(v.name)}</td><td class="n">${v.pri.mean.toFixed(1)}</td><td class="n">${v.pri.p95.toFixed(1)}</td><td class="n">${v.other.mean.toFixed(1)}</td><td class="n">${v.other.p95.toFixed(1)}</td><td class="n">${vs(d)}</td></tr>`;
+  }).join('');
+  const k = P.kerbToGate;
+  return `<h3>Priority passengers</h3><p class="note">${P.pax} priority passengers (${Math.round(P.share * 100)} % of departing passengers, from each airline's priority share). ${P.units.length ? 'For them only: ' + P.units.map(u => '★ ' + esc(u.name)).join(', ') + '.' : 'Nothing is marked priority only, so they queue with everyone else (apart from boarding first).'}</p>
+  <div class="scroll"><table><thead><tr><th>Waiting (min)</th><th class="n">Priority mean</th><th class="n">Priority 95%</th><th class="n">Others mean</th><th class="n">Others 95%</th><th class="n">Priority vs others</th></tr></thead><tbody>${rows}
+  ${k.pri.n && k.other.n ? `<tr><td><b>Kerb to aircraft</b></td><td class="n">${k.pri.mean.toFixed(1)}</td><td class="n">${k.pri.p95.toFixed(1)}</td><td class="n">${k.other.mean.toFixed(1)}</td><td class="n">${k.other.p95.toFixed(1)}</td><td class="n">${vs(k.other.mean - k.pri.mean)}</td></tr>` : ''}</tbody></table></div>
+  <p class="note">Kerb to aircraft includes the time people choose to spend airside, so it differs even without priority units. A priority-only unit also takes capacity from everyone else: compare the others' waits with a run without it.</p>`;
+}
 function proKpisHtml(R) {
   let h = '';
   if ((R.los || []).length) {
@@ -2266,6 +2290,7 @@ function renderResults(force?) {
   ${liveKinds().concat('bp').filter(k => st[k]).map(k => `<tr><td>${esc(KIND_NAME[k] || S.KIND_NAMES[k] || k)}</td><td class="n">${st[k].pax}</td><td class="n">${st[k].meanWait.toFixed(1)}</td><td class="n" style="${st[k].p95 > st[k].targetMin ? 'color:var(--bad);font-weight:700' : ''}">${st[k].p95.toFixed(1)}</td><td class="n">${st[k].maxWait.toFixed(1)}</td><td class="n">${st[k].targetMin}</td><td class="n">${st[k].withinTarget}%</td></tr>`).join('') || '<tr><td colspan="7" class="note">No one served yet.</td></tr>'}
   </tbody></table></div><p class="note">From joining a queue to walking up to a free unit. At gates this includes early queuers waiting for boarding to start.</p>
   ${proKpisHtml(R)}
+  ${priorityHtml(R)}
   <h3>Boarding by flight</h3>
   <div class="scroll"><table><thead><tr><th>Flight</th><th>Dep.</th><th>Gate</th><th>Model</th><th class="n">Pax</th><th class="n">Boarded</th><th class="n">Missed</th><th class="n">Sent back</th><th class="n">Boarding</th><th class="n">Done before dep.</th></tr></thead><tbody>
   ${R.flights.map(f => `<tr><td>${esc(f.id)}${f.schengen ? '' : ' <span class="note">non-Sch.</span>'}</td><td>${esc(f.std)}</td><td>${esc(f.gate)}</td><td>${esc(f.model === 'free' ? 'free' : f.model === 'zones' ? 'back-front' : 'groups')}</td><td class="n">${f.pax}</td><td class="n">${f.boarded}</td><td class="n" style="${f.missed ? 'color:var(--bad);font-weight:700' : ''}">${f.missed}</td><td class="n">${f.rejectedAtGate}</td><td class="n">${f.firstScan ? f.firstScan + '–' + f.lastScan : '–'}</td><td class="n">${f.lastScanBeforeStdMin != null ? f.lastScanBeforeStdMin + ' min' : '–'}</td></tr>`).join('')}
@@ -2683,7 +2708,7 @@ async function htmlReport(base) {
     const B = base ? { scn: base.scn, label: base.label, R: await runFullDay({ series: true }, base.scn) } : null;
     const images = planImages(R);
     const extra = [{ top: true, title: 'Problems found', html: (R.problems || []).length ? (R.problems.map((p, i) => `<div style="margin:0 0 18px;break-inside:avoid"><p><b>${i + 1}.</b> ${esc(p.text)}<br><span class="note">What to try: ${esc(p.fix)}</span></p>${problemPicture(p, 720)}</div>`).join('')) : '<p>None: no queue over its target for 3 minutes or more, no spill-over, no crowding, nobody missed a flight.</p>' },
-      { top: true, title: 'Level of service, walking, throughput', html: proKpisHtml(R) + (lastReps ? repsTable(lastReps) : '') }, flowMapSection()].filter(Boolean).concat(kernel ? kernel.resultsSections(R, scn) : []);
+      { top: true, title: 'Level of service, walking, throughput', html: proKpisHtml(R) + (lastReps ? repsTable(lastReps) : '') }, R.priority && R.priority.pax ? { title: 'Priority passengers', html: priorityHtml(R).replace('<h3>Priority passengers</h3>', '') } : null, flowMapSection()].filter(Boolean).concat(kernel ? kernel.resultsSections(R, scn) : []);
     const html = buildHtmlReport({ scn, R, base: B, images, version: APP_VERSION, generated: new Date().toLocaleString(), extra });
     lastReportHtml = html;
     await saveFile('report-' + slug(scn.name) + (B ? '-vs-baseline' : '') + '.html', html, 'text/html'); toast('Report ready', 3000);

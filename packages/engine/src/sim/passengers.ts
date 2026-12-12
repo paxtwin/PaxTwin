@@ -29,7 +29,7 @@ Sim.prototype.checkNeeds = function (p, hours, max) {
   for (const [k, rate] of want) {
     if (out.length >= max) break;
     if (rnd() >= 1 - Math.exp(-rate * hours)) continue;
-    let best = null, bd = Infinity; for (const v of this.venues) { if (v.kind !== k || (v.o.area !== area && v.o.area !== 'any') || !this.venueOpen(v, this.t)) continue; const d = Math.hypot(v.door[0] - p.x, v.door[1] - p.z) + (v.lv === p.lv ? 0 : 40); if (d < bd) { bd = d; best = v; } }
+    let best = null, bd = Infinity; for (const v of this.venues) { if (v.kind !== k || (v.o.area !== area && v.o.area !== 'any') || (v.o.priority && !p.pri) || !this.venueOpen(v, this.t)) continue; const d = Math.hypot(v.door[0] - p.x, v.door[1] - p.z) + (v.lv === p.lv ? 0 : 40); if (d < bd) { bd = d; best = v; } }
     if (best && budget > best.o.dwellMin + 4) { out.push(best); if (k === 'toilet') p.wcWho = who; p.need[k] = (p.need[k] || 0) + 1; if (k === 'toilet' && who != null && p.mem[who]) p.mem[who].wc = this.t; budget -= (best.o.dwellMin + best.o.dwellMax) / 2 + 3; }
   }
   return out;
@@ -45,7 +45,7 @@ Sim.prototype.spawn = function (a) {
     id: this.nextId++, body: null, bk: null, bodyF: 1, crowd: 0, f: a.f, al: a.al, size: a.shape.size, mem: a.shape.mem, bags: a.shape.bags, trolley: a.shape.trolley,
     route: a.route.slice(), etag: a.etag, stage: -1, speed: a.speed, react: a.react, eu: a.eu, egate: a.egate, group: a.group, ignorer: a.ignorer, react2: a.react2,
     x: sp[0], z: sp[1] - 0.6, vx: 0, vz: -0.5, hx: 0, hz: -1, state: 'walk', tArr: this.t, rec: [], failed: false, near: 9,
-    lounge: a.lounge, persona: a.persona, prm: a.prm, liftPref: a.liftPref, vr: a.vr, lv: this.entLv, elev: this.elev[this.entLv] || 0
+    lounge: a.lounge, persona: a.persona, prm: a.prm, liftPref: a.liftPref, vr: a.vr, lv: this.entLv, elev: this.elev[this.entLv] || 0, pri: !!a.pri
   });
   p.liftOnly = !!(p.trolley || p.prm || p.liftPref); p.li = this.lvIndex[p.lv] || 0; this.assignSex(p);
   // each person walks at their own pace when alone; together the group goes at the pace of its slowest

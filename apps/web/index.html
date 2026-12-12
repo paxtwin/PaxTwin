@@ -54,7 +54,7 @@ body.m-sim .tools,body.m-sim .ruler-note{display:none!important}
 #bRight{display:none}
 </style>
 <claude-header class="top" id="top">
-  <span class="brand">Terminal flow simulator <span id="ver" class="ver" title="App version">v5.4.0</span></span>
+  <span class="brand">Terminal flow simulator <span id="ver" class="ver" title="App version">v5.5.0</span></span>
   <div class="seg mode" role="group" aria-label="Workspace">
     <button id="mDesign" aria-pressed="true" title="Design the terminal: walls, units, queues, shops (D)">Design</button><button id="mSim" aria-pressed="false" title="Set operations and run the day (S)">Simulate</button>
   </div>
@@ -271,7 +271,7 @@ body.m-sim #p-insp>h3,body.m-sim #warnList{display:none}
   <div class="follow" id="follow" aria-live="polite"></div>
   <div class="lay">
     <div class="box">
-      <div class="row"><label>Colour <select id="colorBy"><option value="natural">natural look</option><option value="area">journey stage</option><option value="airline">airline</option><option value="flight">flight</option><option value="oneflight">one flight</option><option value="route">process</option><option value="comfort">personal space</option><option value="sex">women and men</option><option value="state">activity</option></select></label>
+      <div class="row"><label>Colour <select id="colorBy"><option value="natural">natural look</option><option value="area">journey stage</option><option value="airline">airline</option><option value="flight">flight</option><option value="oneflight">one flight</option><option value="route">process</option><option value="comfort">personal space</option><option value="sex">women and men</option><option value="priority">priority passengers</option><option value="state">activity</option></select></label>
       <select id="fSel" hidden aria-label="Flight to highlight"></select>
       <label>Heat <select id="heat"><option value="off">off</option><option value="now">people per m² now</option><option value="flow">walked, last 10 min</option><option value="over">crowding, whole day</option><option value="occ">footfall, whole day</option></select></label>
       <button class="btn sm" id="bFlowMap" title="Flow map: the plan in white on black with only the heat map, no people drawn (the run is unchanged)">Flow map</button>

@@ -40,7 +40,9 @@ Four tests for several days, problems and KPIs (packages/engine/test/kpis.test.j
 
 Three crowd tests (packages/engine/test/crowd.test.js): with no boarding queues the layout check only warns, everyone boards and the morning matches one with queues (boarded within 2 %, missed flights no more than 3 extra), at normal speed, through short loose lines without barriers; one line or one per scanner side as the share says (all one at 100 %, all two at 0 %, both at the default, the same every run); the crowd spots are never beside the scanners, not on anything that blocks walking, and keep to their line's side; people in a loose line are not ruler-straight.
 
-The engine is TypeScript (packages/engine/src) and the tests run against the built engine (dist/engine.js), so `npm run test:engine` builds it first. 48 tests.
+Six priority tests (packages/engine/test/priority.test.js): priority passengers are about the airlines' priority share and, in group boarding, exactly the priority group; a fast-track security lane with its own queue serves only priority passengers, nobody skips security, and priority waits fall below a third of the others'; a priority-only check-in desk serves only priority passengers; a narrow priority boarding lane at a gate takes the priority passengers while the rest board through loose crowds; priority-only lounge and shop admit only priority passengers and the lounge is used; the layout check warns when every security unit is priority only.
+
+The engine is TypeScript (packages/engine/src) and the tests run against the built engine (dist/engine.js), so `npm run test:engine` builds it first. 54 tests.
 
 ## Type check
     npm run typecheck
@@ -64,3 +66,5 @@ v5.2 adds: a unit type of your own (service step: name, place in the journey, wh
 v5.3 adds the flow map: with it on, at least half of the middle of the view is black (under a tenth without), the heat is chosen and Save PNG appears; the PNG has a black background, white outlines and coloured footfall; switching to 3D turns it off; the HTML report has a flow map picture per floor. 76 checks.
 
 v5.4 adds gates without a boarding queue: a warning (not an error) in the layout check, the two settings offered and saved, and a morning without gate queues that boards everyone through loose lines. 79 checks.
+
+v5.5 adds priority: a security lane and a queue set to priority only on their cards, a run where priority passengers wait under a third of the others at security with the Priority passengers table in Results, and colouring people by priority. 82 checks.

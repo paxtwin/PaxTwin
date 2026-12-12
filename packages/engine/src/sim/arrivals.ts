@@ -3,7 +3,8 @@ import { edgeScore, lvOf, mkParty } from '../catalogue';
 import { formation, rectPerim } from '../geometry';
 import { flightParams, flightPax, makePartyShape } from '../scenario';
 import { Sim } from './core';
-import { gauss, hm, tf } from '../util';
+import { gauss, hashStr, hm, mix32, tf } from '../util';
+const share01 = (k: string) => (mix32(hashStr(k)) >>> 0) / 4294967296;
 
 Sim.prototype.buildArrivals = function () {
   const scn = this.scn, P = this.P, rnd = this.rnd, out = [];
@@ -31,8 +32,11 @@ Sim.prototype.buildArrivals = function () {
       this.tplSteps(route, 'dep', f, shape, out.length);
       const eu = rnd() < (al.euShare != null ? al.euShare : 0.7);
       const T = this.ft[f.id];
-      const group = !T || T.model === 'free' ? 0 : (rnd() < (al.priorityShare || 0) ? 0 : 1 + Math.floor(rnd() * T.groups));
-      out.push({ t: std - before * 60, f: f.id, al: f.airline, shape, route, etag, eu, egate: eu && rnd() < (P.egateShare || 0), group, ignorer: rnd() < (al.ignoreShare || 0), react2: rnd(),
+      const g0 = !T || T.model === 'free' ? null : rnd() < (al.priorityShare || 0);
+      const group = g0 == null ? 0 : (g0 ? 0 : 1 + Math.floor(rnd() * T.groups));
+      // priority passengers (business class, frequent flyers, fast track): in group boarding they are the priority group, as before
+      const pri = g0 != null ? g0 : share01('pri:' + f.id + ':' + out.length) < (al.priorityShare || 0);
+      out.push({ t: std - before * 60, f: f.id, al: f.airline, shape, route, etag, eu, egate: eu && rnd() < (P.egateShare || 0), group, pri, ignorer: rnd() < (al.ignoreShare || 0), react2: rnd(),
         lounge: rnd() < (al.loungeShare || 0), persona: null, prm: rnd() < (P.prmShare || 0), liftPref: rnd() < (P.liftShare || 0), vr: [rnd(), rnd(), rnd(), rnd()],
         speed: (1 - 0.15 * (shape.trolley ? 1 : 0) - 0.08 * (shape.size > 2 ? 1 : 0)) * P.walkSpeed * (0.85 + 0.3 * rnd()), react: rnd() });
       const a0 = out[out.length - 1]; a0.persona = this.pickPersona(a0);
@@ -96,7 +100,7 @@ Sim.prototype.buildArrivingPax = function () {
       if (shape.bags > 0 && this.carousels.length) route.push('claim');
       if (H.customs && rnd() < (+fp.customsShare || 0)) route.push('customs');
       this.tplSteps(route, 'arr', f, shape, parties.length);
-      parties.push({ t, arr: true, f: f.id, al: f.airline, shape, route, eu, egate: eu && rnd() < (P.egateShare || 0), door, vr: [rnd(), rnd(), rnd(), rnd()], react: rnd(),
+      parties.push({ t, arr: true, f: f.id, al: f.airline, shape, route, eu, egate: eu && rnd() < (P.egateShare || 0), door, pri: share01('pri:' + f.id + ':' + parties.length) < ((this.scn.airlines.find(a => a.code === f.airline) || {}).priorityShare || 0), vr: [rnd(), rnd(), rnd(), rnd()], react: rnd(),
         speed: (1 - 0.08 * (shape.size > 2 ? 1 : 0)) * P.walkSpeed * (0.85 + 0.3 * rnd()), bagReady: 0, car: null });
       st.pax += shape.size;
     }
@@ -153,7 +157,7 @@ Sim.prototype.spawnArr = function (a) {
   const mem = a.shape.mem.map(m => ({ bags: 0, bp: m.bp, cabin: m.bags ? rnd() < 0.4 : rnd() < 0.7, claim: m.bags }));
   const p = mkParty({ id: this.nextId++, body: null, bk: null, bodyF: 1, crowd: 0, arr: true, f: a.f, al: a.al, size: a.shape.size, mem, bags: 0, claimBags: a.shape.bags, trolley: false, route: a.route.slice(), stage: -1, speed: a.speed, react: a.react,
     eu: a.eu, egate: a.egate, group: 0, ignorer: false, react2: 0, x: sp[0], z: sp[1], vx: 0, vz: 0, hx: h0[0] - h1[0], hz: h0[1] - h1[1], state: 'walk', tArr: this.t, rec: [], failed: false, near: 9,
-    lounge: false, prm: false, liftPref: false, liftOnly: false, vr: a.vr, lv, elev: this.elev[lv] || 0, bagReady: a.bagReady, car: a.car });
+    lounge: false, prm: false, liftPref: false, liftOnly: false, vr: a.vr, lv, elev: this.elev[lv] || 0, bagReady: a.bagReady, car: a.car, pri: !!a.pri });
   p.li = this.lvIndex[p.lv] || 0; p.formF = formation(p, 2);
   if (a.meet) { p.meet = a.meet; a.meet.p = p; }
   this.assignSex(p); this.active.push(p); this.nextStage(p);

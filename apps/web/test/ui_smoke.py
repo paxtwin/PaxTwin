@@ -423,6 +423,22 @@ async def main():
         await E("__app.scn.params.crowdOneLine = 0.4; __app.resetSim(); __app.sim.runUntil(CheckinSim.hm('07:00'), 1e9)")
         cr = await E("(()=>{const sim=__app.sim; let b=0; for (const v of Object.values(sim.flightStats)) b+=v.boarded; return [b, sim.queues.filter(q=>q.o.loose && q.maxPax>0).length]})()")
         check('without gate queues everyone still boards, through loose lines and crowds', cr[0] > 300 and cr[1] >= 2, str(cr))
+
+        # priority passengers: a fast-track security lane marked on its card, then a run
+        await E("__app.setMode('design')")
+        await E("(()=>{const s=__app.scn; s.queues=s.queues.filter(q=>!q.id.includes('~')); const q=s.queues.find(q=>q.kind==='security'); q.L=16; q.z=12; const lanes=s.stations.filter(o=>o.kind==='security'), ft=lanes[lanes.length-1]; q.targets=q.targets.filter(t=>t!==ft.id); s.queues.push({id:'QFT',name:'Fast track',kind:'security',level:ft.level,x:ft.x,z:ft.z,rot:ft.rot||0,w:1.0,path:[[0,ft.d/2+8.2],[0,ft.d/2+1.2]],targets:[ft.id],airlines:['*']}); window.__ft=ft.id; __app.commit && __app.commit('layout')})()")
+        await E("__app.select('station', window.__ft)"); await pg.wait_for_timeout(300)
+        who = await E("(()=>{const el=document.querySelector('#selCard select[data-p=\"priority\"]'); if(!el) return null; el.value='true'; el.dispatchEvent(new Event('change',{bubbles:true})); return true})()")
+        await E("__app.select('queue','QFT')"); await pg.wait_for_timeout(300)
+        who2 = await E("(()=>{const el=document.querySelector('#selCard select[data-p=\"priority\"]'); if(!el) return null; el.value='true'; el.dispatchEvent(new Event('change',{bubbles:true})); return [...el.options].map(o=>o.text).join('/')})()")
+        pri = await E("[__app.scn.stations.find(o=>o.id===window.__ft).priority, __app.scn.queues.find(q=>q.id==='QFT').priority]")
+        check('a unit and a queue can be set to priority only on their cards', who and who2 and pri == [True, True], f"{who} {who2} {pri}")
+        await E("__app.scn.params.detail='groups'; __app.setMode('sim'); __app.resetSim(); __app.sim.runUntil(CheckinSim.hm('09:00'), 1e9); __app.showTab('results')"); await pg.wait_for_timeout(1500)
+        pr = await E("(()=>{const R=__app.sim.results().priority; return [R.pax, R.stages.security.pri.mean, R.stages.security.other.mean, R.units.length]})()")
+        txt = await E("document.getElementById('resBody').textContent")
+        check('fast track: priority passengers wait far less at security, and Results shows the comparison', pr[0] > 0 and pr[1] < pr[2] / 3 and pr[3] == 2 and 'Priority passengers' in txt and 'Priority vs others' in txt, str(pr))
+        await pg.select_option('#colorBy', 'priority'); await pg.wait_for_timeout(300)
+        check('people can be coloured by priority', 'Priority passengers' in await E("document.getElementById('legend').innerText"))
         await E("document.getElementById('hModal').classList.remove('on')")
 
         check('no errors at the end', not errors, '; '.join(errors[:3]))

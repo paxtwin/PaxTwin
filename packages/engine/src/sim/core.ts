@@ -173,9 +173,10 @@ export function Sim(scnIn, opts) {
 }
 
 Sim.prototype.crowdLines = function (scn, A) {
+  this.crowdAt = {}; this.crowdFail = {};
   const P = this.P, maxL = Math.max(2, +P.crowdLineLen || 4.5);
   for (const o of scn.stations) {
-    if (o.kind !== 'gate' || o.active === false || scn.queues.some(q => q.kind === 'board' && (q.targets || []).includes(o.id))) continue;
+    if (o.kind !== 'gate' || o.active === false || o.priority || scn.queues.some(q => q.kind === 'board' && !q.priority && (q.targets || []).includes(o.id))) continue;
     const g = this.G(lvOf(o)), n = Math.max(1, o.positions | 0), y0 = o.d / 2 + 1.0; // a step in front of where people stand to scan
     // a line from (lx, y0) outward, fanning out by ang; cut short before a wall, seat or unit
     const line = (id, name, lx, ang, mode) => {
@@ -183,11 +184,12 @@ Sim.prototype.crowdLines = function (scn, A) {
       if (L < 2) return;
       const q = { id, name, kind: 'board', level: o.level, x: o.x, z: o.z, rot: o.rot || 0, w: 0.9, path: [[lx + Math.sin(ang) * L, y0 + Math.cos(ang) * L], [lx, y0]], targets: [o.id], airlines: ['*'], loose: true, crowd: mode, auto: true };
       const geo: any = queueGeometry(q); geo.belts = []; geo.posts = []; geo.loose = true;
-      A.geo[id] = geo; A.caps[id] = queueCapacity(scn, q, geo); scn.queues.push(q);
+      A.geo[id] = geo; A.caps[id] = queueCapacity(scn, q, geo); scn.queues.push(q); (this.crowdAt[o.id] || (this.crowdAt[o.id] = {}))[mode] = true;
     };
     const nm = 'Gate ' + (o.name || o.id) + ' crowd';
     line(o.id + '~c', nm, 0, 0, n > 1 ? 'one' : 'any');
     if (n > 1) for (let i = 0; i < n; i++) { const lx = (i - (n - 1) / 2) * (o.w / n); line(o.id + '~c' + (i + 1), nm + ' ' + (i + 1), lx, Math.sign(lx) * 0.2, 'two'); }
+    if (!this.crowdAt[o.id]) this.crowdFail[o.id] = true; // no room in front of the scanners: everyone may use the gate's (priority) queue
   }
 };
 // one line or one per scanner side, per flight (by hash, so it never changes who the passengers are)
@@ -195,6 +197,10 @@ Sim.prototype.crowdMode = function (f) {
   const c = this.crowdOf || (this.crowdOf = {});
   if (c[f] == null) c[f] = ((mix32(hashStr('crowd:' + f)) >>> 0) / 4294967296) < (this.P.crowdOneLine ?? 0.4) ? 'one' : 'two';
   return c[f];
+};
+// the line type this flight forms at this gate, if that type fits there
+Sim.prototype.crowdModeAt = function (f, gid) {
+  const m = this.crowdMode(f), av = this.crowdAt[gid]; if (!av || av[m] || av.any) return m; return av.one ? 'one' : 'two';
 };
 Sim.prototype.G = function (lv) { return this.grids[lv] || this.grid; };
 Sim.prototype.connTime = function (c) { const o = c.o; return o.kind === 'lift' ? o.cycle * 0.5 + 15 : o.len / (o.speed || 0.5) + o.headway * 2; };

@@ -1,5 +1,22 @@
 # Changelog
 
+## v5.5.0 — 2026-12-12
+New
+- **Priority passengers** (business class, frequent flyers, fast-track holders): each airline's priority share, carried through the whole journey. In group boarding they are exactly the passengers who already boarded first (same random draws, so nobody changes); arriving passengers have a priority share too.
+- **Priority only** on any unit, queue or venue (card → Who): check-in desks, bag drops and kiosks, boarding-pass printing, APV, security, passport booths and e-gates, gates, unit types of your own, queues (fast track), lounges, shops, food and toilets. A priority-only unit serves only priority passengers; a priority-only queue admits only them, and they take it whenever it is open; a priority-only venue admits only them, and a priority-only lounge takes every priority passenger with time to spare. Priority passengers may still use everything else.
+- A gate whose only boarding queue is a priority lane: everyone else bunches up loosely in front of the scanners (v5.4); if there is no room, everyone uses the priority queue rather than being stranded.
+- Layout check warnings: a step where every unit or every queue is priority only (everyone else would skip it), a normal queue feeding only priority-only units, the only toilets of an area priority only, a gate whose only boarding queue is priority only.
+- Results and HTML report: **Priority passengers** — waits per process (mean and 95 %) for priority passengers against everyone else, kerb to aircraft, and which units are priority only. Labels, technical drawings and problem pictures mark priority-only items with ★; people can be coloured by priority.
+
+Example (sample terminal, serpentine shortened to make room, last security lane made fast track with its own line): priority passengers' security wait 12.5 → 0.4 min on average; everyone else 11.5 → 15.2 min, as they lose a lane.
+
+Unchanged
+- With nothing marked priority only, results are byte-identical to v5.4.0 apart from the new priority section.
+
+Tests
+- Engine: six priority tests (who is priority, fast track, priority desk, priority boarding lane with crowds for the rest, priority lounge and shop, warnings). 54 tests.
+- Browser: priority set on a lane's and a queue's card, a run where fast track pays off and Results shows it, colouring by priority. 82 checks.
+
 ## v5.4.0 — 2026-12-12
 New
 - **Gates without a boarding queue** now work, the way many small airports board without barriers: passengers bunch up loosely in front of the boarding-pass scanners. Per flight they form either one loose line down the middle or one per scanner side (share set under Passengers → Airside, default 40 % one line); the lines are short (4.5 m, cut before walls and seats), people in them stand a little to either side, and whoever doesn't fit stands around the end of the line, on its side, nearest first — never right beside the scanners. No barriers are drawn and nothing blocks walking. The layout check now warns about a gate without a queue instead of calling it an error.
