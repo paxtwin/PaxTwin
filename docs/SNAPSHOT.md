@@ -51,7 +51,15 @@ This file is internal: it stays in the private repository and is left out of the
   - **Bare start screen** (2026-12-12): open, try the sample, recent files. No questions or module cards; help
     lives inside the workspaces.
 - **Focus on airports.** Stay a light, easy, enterprise-ready tool for small and regional airports, not a game. Other venues
-  (concerts, fairs) are out of scope for now.
+  are out of scope for now.
+  - **Plan B (2026-12-12, not started):** if airports do not bite by checkpoint 2, try other buildings with
+    timetabled crowds: ferry and cruise terminals first, then stadium and arena entry, then stations. Never festival
+    or concert crowd safety (density, crush, evacuation) or protests: bought for safety, and the walking model is too
+    fast at 4–5/m². Details in paxtwin/internal, market analysis.
+  - **Keep the walking layer general:** `sim/bodies.ts` and `sim/movement.ts` are almost free of airport terms; keep
+    them so. The flight is the timetable unit in `sim/arrivals.ts`, `queues.ts`, `core.ts`, `journey.ts` and
+    `results.ts` (about 140 mentions). If plan B starts, the first job is to generalise "flight" to "departure"
+    (a sailing, a kick-off) there; do not add new airport terms elsewhere meanwhile.
 - **Name: PaxTwin.** No conflicting trademark was found in WIPO's brand database for classes 9 and 42. An EU trademark
   (classes 9 and 42, €900) is still to be filed; the EUIPO SME Fund 2027 can pay back 75% if applied for before filing.
   Call it a passenger flow simulator, not a live digital twin, until it takes live data.
