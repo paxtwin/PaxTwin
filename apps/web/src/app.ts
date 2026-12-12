@@ -11,7 +11,7 @@ import * as DRW from './drawing';
 import * as FM from './flowmap';
 import { createKernel } from './kernel';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-export const APP_VERSION = '5.6.0';
+export const APP_VERSION = '5.7.0';
 
 const S: any = (window as any).CheckinSim;
 const $ = (id: string): any => document.getElementById(id);
@@ -138,7 +138,7 @@ const M: any = {
   qTint: { manual: new THREE.MeshBasicMaterial({ color: 0x1d4ed8, transparent: true, opacity: 0.07, depthWrite: false }), sbd: new THREE.MeshBasicMaterial({ color: 0x0e7490, transparent: true, opacity: 0.09, depthWrite: false }), kiosk: new THREE.MeshBasicMaterial({ color: 0xa15c00, transparent: true, opacity: 0.08, depthWrite: false }) },
   under: new THREE.LineBasicMaterial({ color: 0x5b6672, transparent: true, opacity: 0.8 })
 };
-const G = { box: new THREE.BoxGeometry(1, 1, 1), plane: new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), post: new THREE.CylinderGeometry(0.03, 0.03, 1, 8).translate(0, 0.5, 0), postBase: new THREE.CylinderGeometry(0.17, 0.17, 0.03, 16).translate(0, 0.015, 0), person: new THREE.CapsuleGeometry(0.19, 0.42, 4, 10).translate(0, 1.13, 0), head: new THREE.SphereGeometry(0.11, 14, 10).translate(0, 1.6, 0), legs: new THREE.CylinderGeometry(0.17, 0.12, 0.88, 10).translate(0, 0.44, 0), agent: new THREE.CapsuleGeometry(0.2, 0.9, 4, 10).translate(0, 0.65, 0) };
+const G = { cyl: new THREE.CylinderGeometry(0.5, 0.5, 1, 40).translate(0, 0.5, 0), box: new THREE.BoxGeometry(1, 1, 1), plane: new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), post: new THREE.CylinderGeometry(0.03, 0.03, 1, 8).translate(0, 0.5, 0), postBase: new THREE.CylinderGeometry(0.17, 0.17, 0.03, 16).translate(0, 0.015, 0), person: new THREE.CapsuleGeometry(0.19, 0.42, 4, 10).translate(0, 1.13, 0), head: new THREE.SphereGeometry(0.11, 14, 10).translate(0, 1.6, 0), legs: new THREE.CylinderGeometry(0.17, 0.12, 0.88, 10).translate(0, 0.44, 0), agent: new THREE.CapsuleGeometry(0.2, 0.9, 4, 10).translate(0, 0.65, 0) };
 
 function gridTexture() {
   const c = document.createElement('canvas'); c.width = c.height = 512; const g = c.getContext('2d');
@@ -188,15 +188,19 @@ function makeLabel(text, opt) {
   g.fillStyle = opt.fg || '#101418'; g.textBaseline = 'middle'; g.fillText(text, pad, h / 2 + 2);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.minFilter = THREE.LinearFilter;
   const m = new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true });
-  const s = new THREE.Sprite(m); s.renderOrder = 10; s.layers.set(1); s.userData.aspect = w / h; s.userData.base = opt.size || 0.8;
+  const s = new THREE.Sprite(m); s.renderOrder = 10; s.layers.set(1); s.userData.aspect = w / h; s.userData.base = opt.size || 0.8; s.userData.lt = opt.lt || 'other';
   disposables.push(t, m);
   labels.push(s);
   return s;
 }
-let showLabels = (() => { try { return localStorage.getItem('checkin-sim-labels') !== 'off'; } catch (e) { return true; } })();
+// labels by type, each on or off (remembered on this computer)
+const LABEL_TYPES = [['door', 'Entrances and exits'], ['desk', 'Check-in desks and kiosks'], ['queue', 'Queues'], ['zone', 'Waiting areas'], ['unit', 'Checks and other units'], ['gate', 'Gates'], ['venue', 'Shops, food, toilets, lounges'], ['conn', 'Stairs, escalators, lifts']];
+let labelOn = (() => { const d = {}; for (const [k] of LABEL_TYPES) d[k] = true; try { const v = JSON.parse(localStorage.getItem('tfs-labels') || 'null'); if (v) Object.assign(d, v); else if (localStorage.getItem('checkin-sim-labels') === 'off') for (const k in d) d[k] = false; } catch (e) { } return d; })();
+let showLabels = LABEL_TYPES.some(([k]) => labelOn[k]); // for the keyboard shortcut: all on / all off
+const saveLabels = () => { try { localStorage.setItem('tfs-labels', JSON.stringify(labelOn)); } catch (e) { } };
 function sizeLabels() {
   const k = view === 'plan' ? Math.max(1, 20 / plan.zoom) : view === 'walk' ? 0.3 : 1;
-  for (const s of labels) { s.visible = showLabels || view === 'plan'; const hh = s.userData.base * k; s.scale.set(hh * s.userData.aspect, hh, 1); s.material.depthTest = view === 'walk'; }
+  for (const s of labels) { s.visible = labelOn[s.userData.lt] !== false; const hh = s.userData.base * k; s.scale.set(hh * s.userData.aspect, hh, 1); s.material.depthTest = view === 'walk'; }
 }
 function boxAt(parent, mat, cx, cz, rot, lx, lz, w, d, h, y0?) {
   const m = new THREE.Mesh(G.box, mat); const p = S.tf({ x: cx, z: cz, rot }, lx, lz);
@@ -306,8 +310,8 @@ function buildStatic() {
     let cur = -T; for (const o of ops) { wallSeg(wl, cur, Math.max(cur, o[0])); cur = Math.max(cur, o[1]); } wallSeg(wl, cur, len + T);
   }
   // entrances / exits
-  for (const e of scn.entrances) { TG = LG(e); boxAt(TG, M.ent, e.x, e.z, e.rot, 0, -0.4, e.width, 0.8, 0.02); const l = makeLabel(e.name || 'Entrance', { bg: '#101418', fg: '#fff', size: 1.1 }); const p = S.tf(e, 0, -2); l.position.set(p[0], 2.6, p[1]); TG.add(l); }
-  for (const x of scn.exits) { TG = LG(x); boxAt(TG, M.exit, x.x, x.z, x.rot, 0, -0.4, x.width, 0.8, 0.02); const l = makeLabel(x.name || 'Exit', { bg: '#ffd84a', fg: '#101418', size: 1.1 }); const p = S.tf(x, 0, -2); l.position.set(p[0], 2.6, p[1]); TG.add(l); }
+  for (const e of scn.entrances) { TG = LG(e); boxAt(TG, M.ent, e.x, e.z, e.rot, 0, -0.4, e.width, 0.8, 0.02); const l = makeLabel(e.name || 'Entrance', { lt: 'door', bg: '#101418', fg: '#fff', size: 1.1 }); const p = S.tf(e, 0, -2); l.position.set(p[0], 2.6, p[1]); TG.add(l); }
+  for (const x of scn.exits) { TG = LG(x); boxAt(TG, M.exit, x.x, x.z, x.rot, 0, -0.4, x.width, 0.8, 0.02); const l = makeLabel(x.name || 'Exit', { lt: 'door', bg: '#ffd84a', fg: '#101418', size: 1.1 }); const p = S.tf(x, 0, -2); l.position.set(p[0], 2.6, p[1]); TG.add(l); }
   // counters
   for (const c of scn.counters) {
     TG = LG(c); const w = c.width || 2.4, front = c.mode === 'sbd' ? M.sbd : c.mode === 'closed' ? M.closed : M.manual;
@@ -323,7 +327,7 @@ function buildStatic() {
       boxAt(TG, M.signBox, c.x, c.z, c.rot, -0.1, -0.55, Math.min(1.6, w - 0.4), 0.12, 0.4, 2.35); const f = boxAt(TG, sm, c.x, c.z, c.rot, -0.1, -0.488, Math.min(1.5, w - 0.5), 0.005, 0.32, 2.39); f.castShadow = false;
     }
     const codes = (c.airlines || ['*']).includes('*') ? 'all' : c.airlines.join('+');
-    const l = makeLabel(`${PRI(c)}${c.name || c.id} · ${c.mode === 'sbd' ? 'SBD' : c.mode === 'closed' ? 'closed' : codes}`, { size: 0.55, bg: c.mode === 'sbd' ? '#0e7490' : c.mode === 'closed' ? '#a3abb4' : '#ffffff', fg: c.mode === 'manual' ? '#101418' : '#ffffff' });
+    const l = makeLabel(`${PRI(c)}${c.name || c.id} · ${c.mode === 'sbd' ? 'SBD' : c.mode === 'closed' ? 'closed' : codes}`, { lt: 'desk', size: 0.55, bg: c.mode === 'sbd' ? '#0e7490' : c.mode === 'closed' ? '#a3abb4' : '#ffffff', fg: c.mode === 'manual' ? '#101418' : '#ffffff' });
     const p = S.tf(c, 0, -0.2); l.position.set(p[0], 2.1, p[1]); TG.add(l);
   }
   // kiosks
@@ -331,7 +335,7 @@ function buildStatic() {
     TG = LG(k); boxAt(TG, k.active === false ? M.closed : M.kiosk, k.x, k.z, k.rot, 0, 0, 0.62, 0.45, 1.55);
     boxAt(TG, isReal() ? M.kioskScreen : M.screen, k.x, k.z, k.rot, 0, 0.23, 0.46, 0.02, 0.34, 1.05);
     if (isReal()) { boxAt(TG, M.signBox, k.x, k.z, k.rot, 0, 0.18, 0.5, 0.12, 0.05, 0.85); boxAt(TG, M.post, k.x, k.z, k.rot, 0.2, 0.24, 0.08, 0.02, 0.03, 0.9); }
-    const l = makeLabel(PRI(k) + (k.name || k.id), { size: 0.5, bg: k.active === false ? '#a3abb4' : '#a15c00', fg: '#fff' });
+    const l = makeLabel(PRI(k) + (k.name || k.id), { lt: 'desk', size: 0.5, bg: k.active === false ? '#a3abb4' : '#a15c00', fg: '#fff' });
     const p = S.tf(k, 0, 0); l.position.set(p[0], 2.0, p[1]); TG.add(l);
   }
   buildStations();
@@ -362,7 +366,7 @@ function buildStatic() {
       lp.set([b[0], 0.95, b[1], b[2], 0.95, b[3]], bi * 6); bi++;
     }
     const cap = q.capOverride || (ana.caps[q.id] && ana.caps[q.id].pax) || 0;
-    const l = makeLabel(`${PRI(q)}${q.name || q.id} · ${cap} pax`, { size: 0.65, bg: q.priority ? '#b45309' : q.kind === 'sbd' ? '#0e7490' : q.kind === 'kiosk' ? '#a15c00' : '#1d4ed8', fg: '#fff' });
+    const l = makeLabel(`${PRI(q)}${q.name || q.id} · ${cap} pax`, { lt: 'queue', size: 0.65, bg: q.priority ? '#b45309' : q.kind === 'sbd' ? '#0e7490' : q.kind === 'kiosk' ? '#a15c00' : '#1d4ed8', fg: '#fff' });
     const lpnt = S.tf(q, 0, 0); l.position.set(lpnt[0], 2.4, lpnt[1]); TG.add(l);
     // entry / exit arrows
     const ar = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.7, 3).rotateX(Math.PI / 2), M.ent); ar.userData.ownGeo = true;
@@ -433,7 +437,7 @@ function buildStations() {
     TG = LG(z); const m = new THREE.Mesh(G.plane, SM.zone[z.kind] || SM.zone.schengen); m.position.set(z.x, 0.01, z.z); m.rotation.y = -(z.rot || 0) * Math.PI / 180; m.scale.set(z.w, 1, z.d); TG.add(m);
     const cs = S.rectCorners(z, S.zoneRect(z)); const g = new THREE.BufferGeometry().setFromPoints(cs.concat([cs[0]]).map(c => new THREE.Vector3(c[0], 0.03, c[1])));
     const ln = new THREE.Line(g, SM.zoneLine); ln.computeLineDistances(); ln.userData.ownGeo = true; TG.add(ln);
-    const l = makeLabel(z.name || 'Waiting area', { size: 0.9, bg: 'rgba(255,255,255,.85)', fg: z.kind === 'nonschengen' ? '#4b2fb8' : '#1d4ed8' }); const p = S.tf(z, -z.w / 2 + 6, -z.d / 2 + 1.2); l.position.set(p[0], 0.5, p[1]); TG.add(l);
+    const l = makeLabel(z.name || 'Waiting area', { lt: 'zone', size: 0.9, bg: 'rgba(255,255,255,.85)', fg: z.kind === 'nonschengen' ? '#4b2fb8' : '#1d4ed8' }); const p = S.tf(z, -z.w / 2 + 6, -z.d / 2 + 1.2); l.position.set(p[0], 0.5, p[1]); TG.add(l);
   }
   for (const o of scn.stations) {
     TG = LG(o); const off = o.active === false, r = o.rot || 0, k = o.kind;
@@ -473,7 +477,7 @@ function buildStations() {
       boxAt(TG, M.desk, o.x, o.z, r, 0, 0, o.w, o.d, 1.05); boxAt(TG, off ? SM.off : SM.gate, o.x, o.z, r, 0, o.d / 2 + 0.01, o.w, 0.03, 1.0);
       boxAt(TG, SM.frame, o.x, o.z, r, o.w / 2 + 0.3, 0, 0.12, 0.12, 2.4); boxAt(TG, SM.gate, o.x, o.z, r, o.w / 2 + 0.3, 0.07, 0.9, 0.04, 0.5, 2.0);
     }
-    const l = makeLabel(PRI(o) + (o.name || o.id), { size: k === 'gate' ? 1.2 : k === 'carousel' ? 1.0 : 0.5, bg: off ? '#a3abb4' : ST_COL[k] || (tplOf(k) || {}).color || '#101418', fg: '#fff' });
+    const l = makeLabel(PRI(o) + (o.name || o.id), { lt: k === 'gate' ? 'gate' : 'unit', size: k === 'gate' ? 1.2 : k === 'carousel' ? 1.0 : 0.5, bg: off ? '#a3abb4' : ST_COL[k] || (tplOf(k) || {}).color || '#101418', fg: '#fff' });
     const p = S.tf(o, 0, k === 'gate' ? 0 : 0); l.position.set(p[0], k === 'gate' ? 3 : 2.3, p[1]); TG.add(l);
   }
 }
@@ -501,6 +505,7 @@ function buildObjects() {
     else if (o.type === 'planter') { boxAt(TG, OM.planter, o.x, o.z, r, 0, 0, o.w, o.d, 0.6); boxAt(TG, OM.leaves, o.x, o.z, r, 0, 0, o.w * 0.85, o.d * 0.85, 0.7, 0.6); }
     else if (o.type === 'table') { boxAt(TG, OM.table, o.x, o.z, r, 0, 0, o.w, o.d, 0.05, 0.7); boxAt(TG, OM.benchLeg, o.x, o.z, r, 0, 0, 0.1, 0.1, 0.7); }
     else if (o.type === 'column') boxAt(TG, OM.column, o.x, o.z, r, 0, 0, o.w, o.d, view === 'walk' ? H.h : view === 'orbit' ? 2.6 : 0.4);
+    else if (o.type === 'rcolumn') { const m = new THREE.Mesh(G.cyl, OM.column); m.position.set(o.x, 0, o.z); m.rotation.y = -r * Math.PI / 180; m.scale.set(o.w, view === 'walk' ? H.h : view === 'orbit' ? 2.6 : 0.4, o.d); m.castShadow = m.receiveShadow = true; TG.add(m); }
     else if (o.type === 'sign') { boxAt(TG, OM.sign, o.x, o.z, r, 0, 0, o.w, o.d, 2.2); boxAt(TG, OM.signFace, o.x, o.z, r, 0, o.d / 2 + 0.01, o.w * 0.9, 0.02, 0.5, 1.6); }
     else if (o.type === 'barrier') boxAt(TG, OM.glass, o.x, o.z, r, 0, 0, o.w, o.d, 1.1);
     else if (o.type === 'desk') { boxAt(TG, M.desk, o.x, o.z, r, 0, 0, o.w, o.d, 1.05); boxAt(TG, M.manual, o.x, o.z, r, 0, o.d / 2 + 0.01, o.w, 0.03, 1.0); }
@@ -536,7 +541,7 @@ function buildVenues() {
     if (v.kind === 'shop') for (let i = 0; i < 3; i++) boxAt(TG, OM.planter, v.x, v.z, r, (i - 1) * v.w / 3.5, -hd * 0.2, v.w / 5, 0.6, 1.4);
     if (v.kind.startsWith('tpl:')) { const T = tplOf(v.kind); if (T && T.model) tplUnit(TG, Object.assign({}, T, { h: Math.min(T.h, H - 0.4) }), { x: v.x, z: v.z, rot: r, w: v.w * 0.8, d: v.d * 0.7 }, off, true); }
     if (v.kind === 'lounge') for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) boxAt(TG, OM.bench, v.x, v.z, r, (i - 1.5) * v.w / 4.6, (j - 1) * v.d / 3.4, 1.6, 0.8, 0.45);
-    const l = makeLabel(`${PRI(v)}${v.name || (S.VENUE_TYPES[v.kind] || {}).name || v.kind} · ${v.capacity}`, { size: 0.7, bg: off ? '#a3abb4' : VEN_COL[v.kind] || (tplOf(v.kind) || {}).color || '#101418', fg: '#fff' });
+    const l = makeLabel(`${PRI(v)}${v.name || (S.VENUE_TYPES[v.kind] || {}).name || v.kind} · ${v.capacity}`, { lt: 'venue', size: 0.7, bg: off ? '#a3abb4' : VEN_COL[v.kind] || (tplOf(v.kind) || {}).color || '#101418', fg: '#fff' });
     const lp = S.tf(v, 0, hd); l.position.set(lp[0], H + 0.6, lp[1]); TG.add(l);
   }
 }
@@ -555,7 +560,7 @@ function buildConnectors() {
       if (c.kind === 'escalator') for (const sx of [-1, 1]) { const b = new THREE.Mesh(G.box, VM.esc); b.scale.set(0.15, 1.0, slope); b.position.set(sx * (c.w / 2 - 0.08), 0.5, 0); b.rotation.x = ang; g.add(b); }
       else for (const sx of [-1, 1]) { const b = new THREE.Mesh(G.box, VM.glass); b.scale.set(0.05, 1.0, slope); b.position.set(sx * (c.w / 2 - 0.03), 0.5, 0); b.rotation.x = ang; g.add(b); }
     }
-    const l = makeLabel(`${c.name || c.id}${c.kind === 'escalator' ? (c.dir === 'up' ? ' ▲' : ' ▼') : ''}`, { size: 0.55, bg: '#101418', fg: '#fff' }); const lp = S.tf(c, 0, c.kind === 'lift' ? 0 : c.len / 2); l.position.set(lp[0], 2.4, lp[1]); TG.add(l);
+    const l = makeLabel(`${c.name || c.id}${c.kind === 'escalator' ? (c.dir === 'up' ? ' ▲' : ' ▼') : ''}`, { lt: 'conn', size: 0.55, bg: '#101418', fg: '#fff' }); const lp = S.tf(c, 0, c.kind === 'lift' ? 0 : c.len / 2); l.position.set(lp[0], 2.4, lp[1]); TG.add(l);
   }
 }
 const wallMats0 = [];
@@ -619,7 +624,7 @@ function buildSelOne(sel) {
   const o = findObj(sel.type, sel.id); if (!o) return;
   if (POLY[sel.type]) {
     const g = new THREE.BufferGeometry().setFromPoints(o.points.map(p => new THREE.Vector3(p[0], 1.3, p[1]))); const ln = new THREE.Line(g, M.selLine); ln.userData.ownGeo = true; selGroup.add(ln);
-    for (const p of o.points) { const d = new THREE.Mesh(G.box, M.selFill); d.position.set(p[0], 0.05, p[1]); d.scale.set(0.7, 0.1, 0.7); selGroup.add(d); }
+    if (!o.curve) for (const p of o.points) { const d = new THREE.Mesh(G.box, M.selFill); d.position.set(p[0], 0.05, p[1]); d.scale.set(0.7, 0.1, 0.7); selGroup.add(d); }
     return;
   }
   if (sel.type === 'queue' && S.isCustomQ(o)) {
@@ -1121,7 +1126,7 @@ canvas.addEventListener('pointerdown', (ev: any) => {
   }
   if (hit && POLY[hit.type]) {
     setSel(hit); const o = findObj(hit.type, hit.id); pushUndo();
-    const vi = o.points.findIndex(p => Math.hypot(p[0] - w[0], p[1] - w[1]) < Math.max(0.5, 8 / plan.zoom));
+    const vi = o.curve ? -1 : o.points.findIndex(p => Math.hypot(p[0] - w[0], p[1] - w[1]) < Math.max(0.5, 8 / plan.zoom));
     drag = { mode: 'wall', o, vi, start: w, orig: clone(o.points), moved: 0 }; return;
   }
   if (hit && hit.type === 'queue' && S.isCustomQ(findObj('queue', hit.id))) {
@@ -1180,7 +1185,7 @@ const drawGroup = new THREE.Group(); scene.add(drawGroup);
 function drawRefresh(hover?) {
   drawGroup.traverse(o => { if (o.geometry && o.geometry !== G.box) o.geometry.dispose(); }); drawGroup.clear(); if (!drawMode) return;
   drawGroup.position.y = elevOf(activeLv);
-  const pts = drawMode.points.concat(hover ? [hover] : []);
+  const pts = drawMode.shape ? curveDraft(drawMode, hover) : drawMode.points.concat(hover ? [hover] : []);
   if (pts.length >= 2) {
     const lines = drawMode.kind === 'queue' ? [S.offsetLine(pts, drawMode.w / 2), S.offsetLine(pts, -drawMode.w / 2), pts] : [pts];
     for (const L of lines) { const g = new THREE.BufferGeometry().setFromPoints(L.map(p => new THREE.Vector3(p[0], 0.5, p[1]))); drawGroup.add(new THREE.Line(g, M.selLine)); }
@@ -1197,16 +1202,49 @@ function snapPt(w, prev, shift) {
   if (prev && shift) { const dx = p[0] - prev[0], dz = p[1] - prev[1], a = Math.round(Math.atan2(dz, dx) / (Math.PI / 4)) * Math.PI / 4, l = Math.hypot(dx, dz); p = [prev[0] + Math.cos(a) * l, prev[1] + Math.sin(a) * l]; } // Shift: 45° steps
   return [+p[0].toFixed(2), +p[1].toFixed(2)];
 }
-function startDraw(kind) {
+// curved walls: stored as many short straight pieces (one about every half metre), so the simulation needs nothing new;
+// the wall remembers its shape (o.curve) so an oval can be resized and the wall moves as one piece
+const fx2 = v => +v.toFixed(2);
+function ovalPts(cx, cz, rx, rz, rotDeg) {
+  const n = Math.max(24, Math.min(240, Math.ceil(Math.PI * (3 * (rx + rz) - Math.sqrt((3 * rx + rz) * (rx + 3 * rz))) / 0.5))), a = (rotDeg || 0) * Math.PI / 180, cs = Math.cos(a), sn = Math.sin(a), pts = [];
+  for (let i = 0; i <= n; i++) { const t = i / n * Math.PI * 2, x = Math.cos(t) * rx, z = Math.sin(t) * rz; pts.push([fx2(cx + x * cs - z * sn), fx2(cz + x * sn + z * cs)]); }
+  pts[n] = pts[0].slice(); return pts;
+}
+// an arc from a to b through m (the circle through the three points); null if they lie on a line
+function arcInfo(a, b, m) {
+  const d = 2 * (a[0] * (b[1] - m[1]) + b[0] * (m[1] - a[1]) + m[0] * (a[1] - b[1])); if (Math.abs(d) < 1e-6) return null;
+  const s2 = p => p[0] * p[0] + p[1] * p[1], cx = (s2(a) * (b[1] - m[1]) + s2(b) * (m[1] - a[1]) + s2(m) * (a[1] - b[1])) / d, cz = (s2(a) * (m[0] - b[0]) + s2(b) * (a[0] - m[0]) + s2(m) * (b[0] - a[0])) / d;
+  const r = Math.hypot(a[0] - cx, a[1] - cz), ang = p => Math.atan2(p[1] - cz, p[0] - cx), TAU = Math.PI * 2, norm = x => ((x % TAU) + TAU) % TAU;
+  const a0 = ang(a), sweepB = norm(ang(b) - a0), sweepM = norm(ang(m) - a0), sweep = sweepM < sweepB ? sweepB : sweepB - TAU; // go the way that passes through m
+  return { cx, cz, r, a0, sweep };
+}
+function arcPts(a, b, m) {
+  const k = arcInfo(a, b, m); if (!k) return [a, b];
+  const n = Math.max(6, Math.min(240, Math.ceil(Math.abs(k.sweep) * k.r / 0.5))), pts = [];
+  for (let i = 0; i <= n; i++) { const t = k.a0 + k.sweep * i / n; pts.push([fx2(k.cx + Math.cos(t) * k.r), fx2(k.cz + Math.sin(t) * k.r)]); }
+  pts[0] = [fx2(a[0]), fx2(a[1])]; pts[n] = [fx2(b[0]), fx2(b[1])]; return pts;
+}
+const ptsCentre = pts => { const q = pts.length > 2 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 1e-6 ? pts.slice(0, -1) : pts; return q.reduce((s, p) => [s[0] + p[0] / q.length, s[1] + p[1] / q.length], [0, 0]); };
+// the shape being drawn, from the clicks so far and the pointer
+function curveDraft(d, hover) {
+  const P = d.points.concat(hover ? [hover] : []);
+  if (d.shape === 'oval') { if (P.length < 2) return P; const c = P[0], h = P[1]; let rx = Math.abs(h[0] - c[0]), rz = Math.abs(h[1] - c[1]); if (d.shift) rx = rz = Math.max(rx, rz, Math.hypot(h[0] - c[0], h[1] - c[1]) / Math.SQRT2); rx = Math.max(0.5, rx); rz = Math.max(0.5, rz); return ovalPts(c[0], c[1], rx, rz, 0); }
+  if (d.shape === 'arc') { if (P.length < 3) return P; return arcPts(P[0], P[1], P[2]); }
+  return P;
+}
+function startDraw(kind, shape?) {
   if (view !== 'plan') { setView('plan'); fitPlan(); }
-  drawMode = { kind, points: [], w: kind === 'queue' ? 1.2 : 0 }; setSel(null); setToolUI(kind === 'queue' ? 'queue' : kind === 'path' ? 'path' : 'wall');
+  drawMode = { kind, shape: shape || null, points: [], w: kind === 'queue' ? 1.2 : 0 }; setSel(null); setToolUI(kind === 'queue' ? 'queue' : kind === 'path' ? 'path' : 'wall');
   const h = $('help'); h.style.display = 'block'; h.textContent = kind === 'path' ? 'Click from where people leave the desks or units, then each corner of the way they should walk · double-click or Enter to finish · Esc cancels' : kind === 'queue' ? 'Click where people join the queue, then click each corner along the lane, ending at the counters · Shift keeps 45° angles · Esc cancels' : 'Click to place the first corner · Shift keeps 45° angles · Esc cancels';
+  if (shape === 'arc') h.textContent = 'Curved wall: click where it starts, where it ends, then a point the curve passes through · Esc cancels';
+  if (shape === 'oval') h.textContent = 'Round or oval wall: click the centre, then click to set its size (hold Shift for a circle) · Esc cancels';
 }
 function drawClick(w, dbl) {
   const p = snapPt(w, drawMode.points[drawMode.points.length - 1], drawMode.shift);
   if (dbl) { finishDraw(); return; }
   const last = drawMode.points[drawMode.points.length - 1];
   if (!last || Math.hypot(p[0] - last[0], p[1] - last[1]) > 0.05) drawMode.points.push(p);
+  if ((drawMode.shape === 'oval' && drawMode.points.length >= 2) || (drawMode.shape === 'arc' && drawMode.points.length >= 3)) { finishDraw(); return; }
   drawRefresh();
 }
 function finishDraw() {
@@ -1231,7 +1269,10 @@ function finishDraw() {
     scn.queues.push(q); sel = { type: 'queue', id: q.id }; multi = [sel]; commit('layout', { noUndo: true });
     return toast(q.targets.length ? `Queue drawn, feeding ${q.targets.length} counter${q.targets.length > 1 ? 's' : ''} · drag corners to adjust, double-click a lane to add a corner` : 'Queue drawn · choose what it feeds in the card on the left');
   }
-  pushUndo(); const w = { id: newId('W', scn.walls), kind: d.kind, level: activeLv, points: d.points, thickness: d.kind === 'wall' ? 0.25 : 0.15 };
+  let curve = null, pts = d.points;
+  if (d.shape === 'oval') { const c = d.points[0], h = d.points[1]; let rx = Math.abs(h[0] - c[0]), rz = Math.abs(h[1] - c[1]); if (d.shift) rx = rz = Math.max(rx, rz, Math.hypot(h[0] - c[0], h[1] - c[1]) / Math.SQRT2); rx = fx2(Math.max(0.5, rx)); rz = fx2(Math.max(0.5, rz)); curve = { type: 'oval', rx, rz, rot: 0 }; pts = ovalPts(c[0], c[1], rx, rz, 0); }
+  else if (d.shape === 'arc') { if (d.points.length < 3 || !arcInfo(d.points[0], d.points[1], d.points[2])) return toast('A curved wall needs a start, an end and a point the curve passes through, not on one line'); const k = arcInfo(d.points[0], d.points[1], d.points[2]); curve = { type: 'arc', r: fx2(k.r) }; pts = arcPts(d.points[0], d.points[1], d.points[2]); }
+  pushUndo(); const w: any = { id: newId('W', scn.walls), kind: d.kind, level: activeLv, points: pts, thickness: d.kind === 'wall' ? 0.25 : 0.15 }; if (curve) w.curve = curve;
   scn.walls.push(w); sel = { type: 'wall', id: w.id }; multi = [sel]; commit('layout', { noUndo: true }); toast('Wall added · drag a corner to reshape it, or the wall to move it');
 }
 function cancelDraw() { drawMode = null; drawRefresh(); $('help').style.display = 'none'; setToolUI(tool); }
@@ -1294,7 +1335,7 @@ document.addEventListener('keydown', (ev: any) => {
   if (!mod && !ev.altKey) {
     const tk = { v: 'select', h: 'pan', m: 'measure', w: 'wall', q: 'queue', e: 'path' }[k]; if (tk) { setTool(tk); return; }
     if (k === 'g') { $('tools').querySelector('[data-tool=snap]').click(); return; }
-    if (k === 'l') { $('tools').querySelector('[data-tool=labels]').click(); return; }
+    if (k === 'l') { toggleAllLabels(); return; }
   }
   if (mod && k === 'a') { ev.preventDefault(); selectAllOnFloor(); return; }
   if (mod && k === 'd') { ev.preventDefault(); duplicateSel(); return; }
@@ -1371,9 +1412,26 @@ $('bFollow').onclick = () => { if (follow && follow.inspect) { const p = findPar
 $('colorBy').onchange = e => { colorBy = e.target.value; colorBeforeWalk = null; $('fSel').hidden = colorBy !== 'oneflight'; lastLegend = ''; legend(); };
 $('fSel').onchange = e => { oneFlight = e.target.value; legend(); };
 $('quality').value = quality;
-$('labelsSel').value = showLabels ? 'on' : 'off';
+function renderLabelMenu() {
+  const n = LABEL_TYPES.filter(([k]) => labelOn[k]).length;
+  $('labelsBtn').textContent = 'Labels: ' + (n === LABEL_TYPES.length ? 'all' : n === 0 ? 'none' : n + ' of ' + LABEL_TYPES.length) + ' ▾';
+  $('labelsList').innerHTML = `<div class="row" style="gap:6px;margin-bottom:6px"><button class="btn sm" data-lball="1">All</button><button class="btn sm" data-lball="0">None</button></div>` + LABEL_TYPES.map(([k, nm]) => `<label class="row" style="gap:8px;font-size:12.5px;padding:2px 0"><input type="checkbox" data-lbt="${k}" ${labelOn[k] ? 'checked' : ''}>${esc(nm)}</label>`).join('');
+}
+renderLabelMenu();
+$('labelsList').addEventListener('change', (e: any) => { const k = e.target.dataset.lbt; if (!k) return; labelOn[k] = e.target.checked; showLabels = LABEL_TYPES.some(([t]) => labelOn[t]); saveLabels(); renderLabelMenu(); sizeLabels(); setToolUI(tool); });
+$('labelsList').addEventListener('click', (e: any) => { const b = e.target.closest('[data-lball]'); if (!b) return; for (const [k] of LABEL_TYPES) labelOn[k] = b.dataset.lball === '1'; showLabels = b.dataset.lball === '1'; saveLabels(); renderLabelMenu(); sizeLabels(); setToolUI(tool); });
+// one floating menu, opened from the Labels button (Simulate) or the labels button on the tool rail (Design)
+function openLabelMenu(btn) {
+  const l = $('labelsList'); if (!l.hidden && l._from === btn) { l.hidden = true; return; }
+  const r = btn.getBoundingClientRect(); l._from = btn; l.hidden = false;
+  const left = r.right + 240 > innerWidth ? Math.max(8, r.right - 240) : (btn.id === 'labelsBtn' ? r.left : r.right + 8);
+  l.style.left = left + 'px'; l.style.top = (btn.id === 'labelsBtn' ? r.bottom + 4 : r.top) + 'px';
+}
+function toggleAllLabels() { const any = LABEL_TYPES.some(([t]) => labelOn[t]); for (const [t] of LABEL_TYPES) labelOn[t] = !any; showLabels = !any; saveLabels(); renderLabelMenu(); sizeLabels(); setToolUI(tool); }
+$('labelsBtn').onclick = () => openLabelMenu($('labelsBtn'));
+document.addEventListener('pointerdown', (e: any) => { if (!e.target.closest('#labelsList') && !e.target.closest('#labelsBtn') && !e.target.closest('[data-tool=labels]')) $('labelsList').hidden = true; });
 $('colorBy').value = colorBy;
-$('labelsSel').onchange = e => { showLabels = e.target.value === 'on'; try { localStorage.setItem('checkin-sim-labels', e.target.value); } catch (er) { } sizeLabels(); };
+
 $('quality').onchange = e => setQuality(e.target.value);
 function setQuality(q) { quality = q; try { localStorage.setItem('checkin-sim-quality', q); } catch (e) { } applyQuality(); buildStatic(); }
 $('heat').onchange = e => { heatMode = e.target.value; buildHeatPlane(); };
@@ -1463,6 +1521,7 @@ function deleteSel() {
   sel = null; multi = []; commit('layout', { noUndo: true }); toast((list.length > 1 ? list.length + ' items deleted' : 'Deleted') + ' · Ctrl+Z to undo');
 }
 function rotateObj(o, deg) {
+  if (sel && POLY[sel.type] && o.curve && o.curve.type === 'oval') o.curve.rot = (((o.curve.rot || 0) + deg) % 360 + 360) % 360;
   if (sel && POLY[sel.type]) { const c = o.points.reduce((a, p) => [a[0] + p[0] / o.points.length, a[1] + p[1] / o.points.length], [0, 0]), a = deg * Math.PI / 180, cs = Math.cos(a), sn = Math.sin(a); o.points = o.points.map(p => [+(c[0] + (p[0] - c[0]) * cs - (p[1] - c[1]) * sn).toFixed(2), +(c[1] + (p[0] - c[0]) * sn + (p[1] - c[1]) * cs).toFixed(2)]); return; }
   o.rot = (((o.rot || 0) + deg) % 360 + 360) % 360;
 }
@@ -1514,9 +1573,9 @@ function paletteDef() {
     { id: 'checks', name: 'Departure checks', items: depSt.map(k => st(k)) },
     { id: 'gates', name: 'Gates and waiting', items: [st('gate'), { add: 'zone', tpl: 'schengen', name: 'Waiting area, Schengen', size: '20 × 12 m' }, { add: 'zone', tpl: 'nonschengen', name: 'Waiting area, non-Schengen', size: '20 × 12 m' }, { add: 'object', tpl: 'bench', name: 'Bench', size: '2 × 0.6 m' }] },
     { id: 'arrivals', name: 'Arrivals', items: ['arrdoor', 'carousel', 'customs', 'oneway'].map(k => st(k)).concat([st('passport', { flow: 'arr', name: 'Passport booth, arrivals' }), st('egate', { flow: 'arr', name: 'E-gate, arrivals' }), { add: 'zone', tpl: 'meet', name: 'Welcomers area', size: '20 × 12 m' }, { add: 'exit', tpl: 'arr', name: 'Exit for arrivals', size: '4 m wide' }]) },
-    { id: 'building', name: 'Building', items: [{ tool: 'wall', name: 'Draw wall', size: 'solid' }, { tool: 'glass', name: 'Draw glass wall', size: 'floor to ceiling' }, { tool: 'window', name: 'Draw window wall', size: 'sill and head' }, { add: 'entrance', name: 'Entrance', size: '6 m wide' }, { add: 'exit', name: 'Exit to gates', size: '4 m wide' }, { add: 'connector', tpl: 'escalator:up', name: 'Escalator up', size: 'between floors' }, { add: 'connector', tpl: 'escalator:down', name: 'Escalator down', size: 'between floors' }, { add: 'connector', tpl: 'stairs', name: 'Stairs', size: 'between floors' }, { add: 'connector', tpl: 'lift', name: 'Lift', size: 'between floors' }] },
+    { id: 'building', name: 'Building', items: [{ tool: 'wall', name: 'Draw wall', size: 'solid' }, { tool: 'wall', shape: 'arc', name: 'Curved wall', size: 'start, end, bend' }, { tool: 'wall', shape: 'oval', name: 'Round or oval wall', size: 'centre, size' }, { tool: 'glass', name: 'Draw glass wall', size: 'floor to ceiling' }, { tool: 'window', name: 'Draw window wall', size: 'sill and head' }, { add: 'entrance', name: 'Entrance', size: '6 m wide' }, { add: 'exit', name: 'Exit to gates', size: '4 m wide' }, { add: 'connector', tpl: 'escalator:up', name: 'Escalator up', size: 'between floors' }, { add: 'connector', tpl: 'escalator:down', name: 'Escalator down', size: 'between floors' }, { add: 'connector', tpl: 'stairs', name: 'Stairs', size: 'between floors' }, { add: 'connector', tpl: 'lift', name: 'Lift', size: 'between floors' }] },
     { id: 'venues', name: 'Shops and services', items: Object.entries<any>(S.VENUE_TYPES).filter(([k]) => !k.startsWith('tpl:')).map(([k, t]) => ({ add: 'venue', tpl: k, name: t.name, size: `${t.w} × ${t.d} m` })) },
-    { id: 'props', name: 'Props', items: Object.entries<any>(S.OBJ_TYPES).filter(([k]) => k !== 'bench' && !k.startsWith('tpl:')).map(([k, t]) => ({ add: 'object', tpl: k, name: t.name, size: `${t.w} × ${t.d} m` })) }
+    { id: 'props', name: 'Props', items: Object.entries<any>(S.OBJ_TYPES).filter(([k]) => k !== 'bench' && !k.startsWith('tpl:')).map(([k, t]) => ({ add: 'object', tpl: k, name: t.name, size: t.round ? `⌀ ${t.w} m` : `${t.w} × ${t.d} m` })) }
   ];
 }
 let PALETTE_DEF = null;
@@ -1670,7 +1729,9 @@ function renderSelCardNow(el) {
       <label class="fld">Kind<select data-p="kind" data-t="str"><option value="wall">Solid wall</option><option value="glass">Glass, floor to ceiling</option><option value="window">Windows (sill and head)</option></select></label>
       ${fld('Thickness (m)', 'thickness', o.thickness, 'num', 'step="0.05"')}${fld('Height (m, 0 = to ceiling)', 'height', o.height || 0, 'num', 'step="0.1"')}
       ${scn.levels.length > 1 ? `<label class="fld">Floor<select data-p="level" data-t="str">${lvOpts(lvOfO(o))}</select></label>` : ''}</div>
-      <p class="note">${o.points.length} corners, ${r1(len)} m long. Drag a corner to move it, or anywhere else on the wall to move the whole wall. People can't pass through it.</p>`;
+      ${o.curve && o.curve.type === 'oval' ? `<div class="grid2">${fld('Radius across (m)', 'crx', o.curve.rx, 'num', 'step="0.1"')}${fld('Radius down (m)', 'crz', o.curve.rz, 'num', 'step="0.1"')}</div><p class="note">Round or oval wall, ${r1(len)} m round. Drag it to move it, R turns it. People can't pass through it, so leave a gap (or draw an arc) where they should get in.</p><div class="row"><button class="btn sm" data-wact="straighten">Edit as corners</button></div>`
+        : o.curve && o.curve.type === 'arc' ? `<p class="note">Curved wall, radius ${r1(o.curve.r)} m, ${r1(len)} m long. Drag it to move it, R turns it. People can't pass through it.</p><div class="row"><button class="btn sm" data-wact="straighten">Edit as corners</button></div>`
+        : `<p class="note">${o.points.length} corners, ${r1(len)} m long. Drag a corner to move it, or anywhere else on the wall to move the whole wall. People can't pass through it.</p>`}`;
   } else if (sel.type === 'path') {
     let len = 0; for (let k = 1; k < o.points.length; k++) len += Math.hypot(o.points[k][0] - o.points[k - 1][0], o.points[k][1] - o.points[k - 1][1]);
     const units = [].concat(scn.counters, scn.kiosks, scn.stations.filter(u => u.kind !== 'gate' && u.kind !== 'arrdoor' && u.kind !== 'carousel')).filter(u => lvOfO(u) === lvOfO(o));
@@ -1727,12 +1788,20 @@ function convert(v, t) {
   if (t === 'intb') return v === '' ? '' : (parseInt(v, 10) || 0); if (t === 'numb') return v === '' ? null : (parseFloat(v) || 0); if (t === 'pctb') return v === '' ? null : (parseFloat(v) || 0) / 100;
   if (t === 'num') return parseFloat(v) || 0; if (t === 'int') return parseInt(v, 10) || 0; if (t === 'pct') return (parseFloat(v) || 0) / 100; if (t === 'bool') return v === true || v === 'true'; return String(v); }
 
+$('selCard').addEventListener('click', (ev: any) => {
+  const b = ev.target.closest('[data-wact]'); if (!b || !sel || sel.type !== 'wall') return; const o = findObj('wall', sel.id); if (!o) return;
+  if (b.dataset.wact === 'straighten') { pushUndo(); delete o.curve; commit('layout', { noUndo: true }); toast('Now an ordinary wall: drag any corner to reshape it'); }
+});
 function onLayoutChange(ev) {
   const t = ev.target;
   if (t.dataset.lv) { const [i, k] = t.dataset.lv.split('.'); pushUndo(); scn.levels[+i][k] = k === 'elev' ? (+t.value || 0) : t.value; commit('layout', { noUndo: true }); return; }
   if (t.dataset.lvb) { const [i, k] = t.dataset.lvb.split('.'); pushUndo(); const L = scn.levels[+i]; L.bounds = L.bounds || { x0: 0, z0: 0, x1: scn.hall.w, z1: scn.hall.d }; L.bounds[k] = +t.value || 0; commit('layout', { noUndo: true }); return; }
   if (t.dataset.ul != null && scn.underlay) { const L = scn.underlay.layers[+t.dataset.ul]; if (L) { if (t.checked) delete L.visible; else L.visible = false; saveLocal(); buildUnderlay(); } return; }
   if (t.dataset.k) { pushUndo(); setPath(scn, t.dataset.k, convert(t.value, t.dataset.t)); commit('layout', { noUndo: true }); if (t.dataset.k.startsWith('hall')) fitPlan(); return; }
+  if (t.dataset.p && sel && sel.type === 'wall' && (t.dataset.p === 'crx' || t.dataset.p === 'crz')) {
+    const o = findObj('wall', sel.id); if (!o || !o.curve) return; pushUndo(); const c = ptsCentre(o.points), v = Math.max(0.5, Math.min(200, +t.value || 0.5));
+    o.curve[t.dataset.p === 'crx' ? 'rx' : 'rz'] = fx2(v); o.points = ovalPts(c[0], c[1], o.curve.rx, o.curve.rz, o.curve.rot || 0); commit('layout', { noUndo: true }); return;
+  }
   if (t.dataset.p && sel) {
     const o = findObj(sel.type, sel.id); if (!o) return; pushUndo();
     let v: any = convert(t.value, t.dataset.t);
@@ -3050,7 +3119,7 @@ document.addEventListener('pointerup', (ev: any) => {
   if (!palDrag) return; const d = palDrag; palDrag = null; if (d.ghost) d.ghost.remove();
   const it = d.it;
   if (it.act === 'templates') { showTemplates(); return; }
-  if (it.tool) { startDraw(it.tool); return; }
+  if (it.tool) { startDraw(it.tool, it.shape); return; }
   let at = null;
   if (d.moved) { const r = canvas.getBoundingClientRect(); if (!(ev.clientX > r.left && ev.clientX < r.right && ev.clientY > r.top && ev.clientY < r.bottom)) return; const w = screenToWorld(ev); if (!w) return; at = snap ? [Math.round(w[0] / snap) * snap, Math.round(w[1] / snap) * snap] : w; }
   addObject(it.add, { tpl: it.tpl, flow: it.flow, at });
@@ -3074,7 +3143,7 @@ $('tools').addEventListener('click', (ev: any) => {
   const b = ev.target.closest('button[data-tool]'); if (!b) return; const k = b.dataset.tool;
   if (k === 'snap') { if (snap) { lastSnap = snap; snap = 0; } else snap = lastSnap || 0.1; $('snapSel').value = String(snap); setToolUI(tool); return; }
   if (k === 'grid') { showGrid = !showGrid; setToolUI(tool); return; }
-  if (k === 'labels') { showLabels = !showLabels; $('labelsSel').value = showLabels ? 'on' : 'off'; try { localStorage.setItem('checkin-sim-labels', showLabels ? 'on' : 'off'); } catch (er) { } sizeLabels(); setToolUI(tool); return; }
+  if (k === 'labels') { openLabelMenu(b); return; }
   if (k === 'fit') { if (view !== 'plan') setView('plan'); fitPlan(); return; }
   setTool(k);
 });

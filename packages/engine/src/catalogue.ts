@@ -5,7 +5,7 @@ import { hm } from './util';
 export const COUNTER_W = 2.4, KIOSK_W = 0.8;
 export const OBJ_TYPES = {
   bench: { name: 'Bench', w: 2.0, d: 0.6, h: 0.45, seats: 3 }, planter: { name: 'Planter', w: 1.2, d: 1.2, h: 0.9 },
-  table: { name: 'Table', w: 0.9, d: 0.9, h: 0.75 }, column: { name: 'Column', w: 0.6, d: 0.6, h: 0 },
+  table: { name: 'Table', w: 0.9, d: 0.9, h: 0.75 }, column: { name: 'Column', w: 0.6, d: 0.6, h: 0 }, rcolumn: { name: 'Round column', w: 0.6, d: 0.6, h: 0, round: true },
   sign: { name: 'Sign / totem', w: 0.6, d: 0.3, h: 2.2 }, barrier: { name: 'Barrier / screen', w: 3.0, d: 0.15, h: 1.1 },
   desk: { name: 'Info desk', w: 2.5, d: 1.0, h: 1.05 }, block: { name: 'Other block', w: 1.0, d: 1.0, h: 1.0 },
   fids: { name: 'FIDS screens, standing', w: 2.2, d: 0.4, h: 2.4 }, fidsHang: { name: 'FIDS screens, hanging', w: 2.2, d: 0.3, h: 0, walkable: true },

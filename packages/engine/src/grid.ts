@@ -28,7 +28,8 @@ export function Grid(scn, opts) {
   for (const c of scn.counters) if (on(c)) mark(c, counterRect(c), 0.15, true);
   for (const k of scn.kiosks) if (on(k)) mark(k, kioskRect(k), 0.15, true);
   for (const q of scn.queues) if (on(q)) { if (isCustomQ(q)) cells(q, queueRect(q), 0.1, k => { if (queueDist(q, (k % cols + 0.5) * CELL, (Math.floor(k / cols) + 0.5) * CELL) <= 0.1) blocked[k] = 1; }); else mark(q, queueRect(q), 0.1, false); }
-  for (const o of scn.objects || []) if (on(o)) { const t = OBJ_TYPES[o.type] || {}; if (t.guide) cells(o, objectRect(o), 0.35, k => { cost[k] = Math.min(cost[k], scn.params.guideCost || 0.75); }); else if (!t.walkable) mark(o, objectRect(o), 0.15, true); }
+  for (const o of scn.objects || []) if (on(o)) { const t = OBJ_TYPES[o.type] || {}; if (t.guide) cells(o, objectRect(o), 0.35, k => { cost[k] = Math.min(cost[k], scn.params.guideCost || 0.75); }); else if (t.round) cells(o, objectRect(o), 0.15, k => { const l = toLocal(o, (k % cols + 0.5) * CELL, (Math.floor(k / cols) + 0.5) * CELL), a = o.w / 2 + 0.15, b = o.d / 2 + 0.15; if ((l[0] / a) ** 2 + (l[1] / b) ** 2 <= 1) { blocked[k] = 1; hard[k] = 1; } }); // round: only the cells inside the circle (or oval)
+  else if (!t.walkable) mark(o, objectRect(o), 0.15, true); }
   if (!opts.passStations) for (const o of scn.stations || []) if (on(o) && o.kind !== 'arrdoor') mark(o, stationRect(o), 0.1, true);
   for (const v of scn.venues || []) if (on(v)) mark(v, venueRect(v), 0.1, true);
   for (const c of scn.connectors || []) if (c.from === LV || c.to === LV) mark(c, connectorRect(c), 0.1, true);

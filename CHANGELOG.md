@@ -1,5 +1,15 @@
 # Changelog
 
+## v5.7.0 — 2026-12-12
+New
+- **Round columns** (Props → Round column): any diameter, or an oval with different width and depth. People walk around a circle (with 0.5 m walking cells this matters from about 2–3 m across; a 4 m round pillar blocks about 3 m² less than a square one); drawn round in the plan, 3D, flow map, problem pictures, technical drawings and CAD export.
+- **Curved walls** (Building → Curved wall): click the start, the end, then a point the curve passes through. **Round or oval walls** (Building → Round or oval wall): click the centre, then the size (Shift for a circle). Both are made of short straight pieces (about every half metre), so the simulation and every export handle them as ordinary walls; they remember their shape, move and turn as one piece, an oval's radii can be changed on its card, and *Edit as corners* turns either into an ordinary wall.
+- **Labels by type**: a menu (Simulate: Labels; Design: the labels button on the tool rail) switches each kind on or off — entrances and exits, check-in desks and kiosks, queues, waiting areas, checks and other units, gates, shops and services, stairs and lifts. Works in the plan too (before, the plan always showed every label). L still switches all on or off. Remembered on this computer.
+
+Tests
+- Engine: round column blocks a circle; a closed oval wall blocks its ring, not its inside, and a day runs around it. 56 tests.
+- Browser: oval wall from two clicks and resized on its card, curved wall through three clicks, the three shapes blocking walking, labels by type from Design and Simulate. 94 checks.
+
 ## v5.6.0 — 2026-12-12
 New
 - **Click a passenger** (Simulate, plan or 3D): the person nearest the pointer gets an orange ring and a card that updates as the day plays — party and flight, who this person is in the party (person 2 of 3, woman, man, girl or boy), what they carry and how fast they walk, priority, passport and e-gates, boarding group, distance walked, what they are doing now and for how long, and every step with its wait. The camera stays put; Follow them rides along, Close or Esc closes. A click away from people still selects the unit under the pointer.

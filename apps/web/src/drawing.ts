@@ -21,7 +21,9 @@ export function collect(scn, S, lv, opts: any = {}) {
   if (scn.underlay) for (const ly of scn.underlay.layers || []) { if (ly.level && ly.level !== lv) continue; for (const pl of ly.polylines || []) (ly.role === 'reference' ? out.grid : out.under).push({ pts: pl, role: ly.role, name: ly.name }); }
   const KN = { manual: 'Check-in desk', sbd: 'Self bag drop', closed: 'Desk (closed)', kiosk: 'Bag tag kiosk' };
   const kindName = (type, k) => KN[k] || (type === 'station' ? (S.STATION_TYPES[k] || {}).name : type === 'venue' ? (S.VENUE_TYPES[k] || {}).name : type === 'object' ? (S.OBJ_TYPES[k] || {}).name : type === 'connector' ? (S.CONNECTOR_TYPES[k] || {}).name : '') || k;
-  const rect = (type, o, r, label, kind) => out.rects.push({ type, id: o.id, kind: kindName(type, kind) + (o.priority ? ' (priority only)' : ''), label: (o.priority ? '★ ' : '') + label, c: S.rectCorners(o, r), w: r.x1 - r.x0, d: r.z1 - r.z0, x: o.x, z: o.z, rot: o.rot || 0 });
+  // a round column is drawn as a circle (or oval): a 36-sided outline
+  const roundC = (o, r) => { const a = (r.x1 - r.x0) / 2, b = (r.z1 - r.z0) / 2, pts = []; for (let i = 0; i < 36; i++) { const t = i / 36 * Math.PI * 2; pts.push(S.tf(o, Math.cos(t) * a, Math.sin(t) * b)); } return pts; };
+  const rect = (type, o, r, label, kind) => out.rects.push({ type, id: o.id, kind: kindName(type, kind) + (o.priority ? ' (priority only)' : ''), label: (o.priority ? '★ ' : '') + label, c: type === 'object' && (S.OBJ_TYPES[kind] || {}).round ? roundC(o, r) : S.rectCorners(o, r), round: type === 'object' && !!(S.OBJ_TYPES[kind] || {}).round, w: r.x1 - r.x0, d: r.z1 - r.z0, x: o.x, z: o.z, rot: o.rot || 0 });
   for (const c of scn.counters || []) if (on(c)) rect('counter', c, S.counterRect(c), (c.mode === 'sbd' ? 'SBD ' : 'Desk ') + (c.name || c.id), c.mode);
   for (const k of scn.kiosks || []) if (on(k)) rect('kiosk', k, S.kioskRect(k), k.name || k.id, 'kiosk');
   for (const s of scn.stations || []) if (on(s)) rect('station', s, S.stationRect(s), s.name || s.id, s.kind);

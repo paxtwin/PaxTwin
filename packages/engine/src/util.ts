@@ -1,5 +1,5 @@
 // Terminal flow engine — small helpers: time of day, random numbers, statistics, transforms.
-export const VERSION = '5.5';
+export const VERSION = '5.7';
 export const DEG = Math.PI / 180;
 
 // ---------- small helpers ----------

@@ -465,6 +465,40 @@ async def main():
         st3 = await E("__app.followState")
         check('click a person in 3D: their card opens', st3 and st3['inspect'], f"{st3} wanted {tgt3[:2]}")
         await pg.keyboard.press('Escape'); await E("__app.setView('plan')")
+        # curved and oval walls, round columns, labels by type
+        await E("__app.setMode('design'); __app.setView('plan'); __app.setLv('L0'); __app.lookAt(30, 45, 14)"); await pg.wait_for_timeout(400)
+        async def tile(name):
+            await E("__app.renderPalette()"); el = await pg.query_selector('.tile:has-text(\"%s\")' % name); await el.click(); await pg.wait_for_timeout(300)
+        async def clickW(x, z, shift=False):
+            sx, sy = await E("__app.screenOf(%f, 0, %f)" % (x, z))
+            if shift: await pg.keyboard.down('Shift')
+            await pg.mouse.move(sx, sy); await pg.mouse.click(sx, sy); await pg.wait_for_timeout(150)
+            if shift: await pg.keyboard.up('Shift')
+        # round or oval wall: centre, then size
+        n0 = await E("__app.scn.walls.length")
+        await tile('Round or oval wall'); await clickW(30, 45); await clickW(36, 49)
+        ov = await E("(()=>{const w=__app.scn.walls[__app.scn.walls.length-1]; return [__app.scn.walls.length, w.curve, w.points.length, w.points[0], w.points[w.points.length-1]]})()")
+        check('round or oval wall from two clicks', ov[0] == n0 + 1 and ov[1]['type'] == 'oval' and abs(ov[1]['rx'] - 6) < 0.3 and abs(ov[1]['rz'] - 4) < 0.3 and ov[2] > 40 and ov[3] == ov[4], str(ov[:2]))
+        # resize it on the card
+        await E("(()=>{const i=document.querySelector('#selCard input[data-p=\"crx\"]'); i.value='8'; i.dispatchEvent(new Event('change',{bubbles:true}))})()"); await pg.wait_for_timeout(200)
+        ov2 = await E("(()=>{const w=__app.scn.walls[__app.scn.walls.length-1]; let x0=1e9,x1=-1e9; for(const p of w.points){x0=Math.min(x0,p[0]);x1=Math.max(x1,p[0]);} return [w.curve.rx, +(x1-x0).toFixed(2), +(((x0+x1)/2)).toFixed(2)]})()")
+        check('the oval resizes from its card and stays centred', abs(ov2[0]-8) < 1e-6 and abs(ov2[1]-16) < 0.1 and abs(ov2[2]-30) < 0.1, str(ov2))
+        # curved wall: start, end, a point on the curve
+        await tile('Curved wall'); await clickW(10, 60); await clickW(20, 60); await clickW(15, 63)
+        arc = await E("(()=>{const w=__app.scn.walls[__app.scn.walls.length-1]; const ys=w.points.map(p=>p[1]); return [w.curve, w.points.length, w.points[0], w.points[w.points.length-1], Math.max(...ys)]})()")
+        check('curved wall through three clicks', arc[0]['type'] == 'arc' and arc[1] > 10 and arc[2] == [10, 60] and arc[3] == [20, 60] and abs(arc[4] - 63) < 0.15, str(arc))
+        # round column
+        await E("(()=>{const s=__app.scn; s.objects.push({id:'RC9',type:'rcolumn',name:'Pillar',x:50,z:45,rot:0,w:1.2,d:1.2,level:'L0'}); __app.select('object','RC9')})()"); await E("__app.resetSim()"); await pg.wait_for_timeout(300)
+        g = await E("(()=>{const sim=__app.sim; const g=sim.G('L0'); return [g.isBlocked(50,45), g.isBlocked(30,45), g.isBlocked(30+8,45), g.isBlocked(15,63)]})()")
+        check('round column, oval wall and curved wall block walking (the inside of the oval stays open)', g == [True, False, True, True], str(g))
+        # labels by type
+        await pg.click('#tools [data-tool=labels]'); await pg.wait_for_timeout(200)
+        await pg.click('#labelsList [data-lball=\"0\"]'); await pg.wait_for_timeout(200)
+        await pg.click('#labelsList input[data-lbt=\"gate\"]'); await pg.wait_for_timeout(200)
+        lab = await E("[document.getElementById('labelsBtn').textContent, JSON.parse(localStorage.getItem('tfs-labels'))]")
+        check('labels by type: none, then only gates', lab[0].startswith('Labels: 1 of') and lab[1]['gate'] and not lab[1]['queue'], str(lab))
+        await E("__app.setMode('sim')"); await pg.wait_for_timeout(200); await pg.click('#labelsBtn'); await pg.click('#labelsList [data-lball=\"1\"]')
+        check('the same menu from Simulate: all back on', (await E("document.getElementById('labelsBtn').textContent")).startswith('Labels: all'))
         await E("document.getElementById('hModal').classList.remove('on')")
 
         check('no errors at the end', not errors, '; '.join(errors[:3]))

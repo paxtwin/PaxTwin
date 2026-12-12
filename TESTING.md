@@ -42,7 +42,7 @@ Three crowd tests (packages/engine/test/crowd.test.js): with no boarding queues 
 
 Six priority tests (packages/engine/test/priority.test.js): priority passengers are about the airlines' priority share and, in group boarding, exactly the priority group; a fast-track security lane with its own queue serves only priority passengers, nobody skips security, and priority waits fall below a third of the others'; a priority-only check-in desk serves only priority passengers; a narrow priority boarding lane at a gate takes the priority passengers while the rest board through loose crowds; priority-only lounge and shop admit only priority passengers and the lounge is used; the layout check warns when every security unit is priority only.
 
-The engine is TypeScript (packages/engine/src) and the tests run against the built engine (dist/engine.js), so `npm run test:engine` builds it first. 54 tests.
+The engine is TypeScript (packages/engine/src) and the tests run against the built engine (dist/engine.js), so `npm run test:engine` builds it first. 56 tests (two shape tests in packages/engine/test/shapes.test.js: a 4 m round column blocks a circle, less than a square and not its corners; a closed oval wall of 60 short pieces blocks its ring and not its inside, and a morning runs normally around it).
 
 ## Type check
     npm run typecheck
@@ -70,3 +70,5 @@ v5.4 adds gates without a boarding queue: a warning (not an error) in the layout
 v5.5 adds priority: a security lane and a queue set to priority only on their cards, a run where priority passengers wait under a third of the others at security with the Priority passengers table in Results, and colouring people by priority. 82 checks.
 
 v5.6 adds clicking a passenger: real mouse clicks on a person in a queue in the plan and in 3D open their card (the right member of the party), which names who they are, what they carry, their walking pace, passport and what they are doing; the camera stays put; Follow them follows; Esc closes. 88 checks.
+
+v5.7 adds shapes and labels: a round or oval wall from two real clicks and resized on its card (stays centred), a curved wall through three clicks (passes through the middle click), a round column, the oval wall and the curved wall blocking walking with the oval's inside open, and labels by type (none, then only gates, from the Design rail; all again from Simulate). 94 checks.

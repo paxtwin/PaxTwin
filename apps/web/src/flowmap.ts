@@ -49,7 +49,7 @@ function wallMesh(walls: any[], y: number) {
 }
 function fills(rects: any[], y: number) {
   const pos: number[] = [];
-  for (const r of rects) { const c = r.c; if (c.length < 4) continue; pos.push(c[0][0], y, c[0][1], c[2][0], y, c[2][1], c[1][0], y, c[1][1], c[0][0], y, c[0][1], c[3][0], y, c[3][1], c[2][0], y, c[2][1]); }
+  for (const r of rects) { const c = r.c; if (c.length < 3) continue; for (let i = 1; i + 1 < c.length; i++) pos.push(c[0][0], y, c[0][1], c[i + 1][0], y, c[i + 1][1], c[i][0], y, c[i][1]); } // a fan: rectangles and round columns alike
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x1b1d22, side: THREE.DoubleSide, depthTest: false, depthWrite: false, toneMapped: false }));
   m.renderOrder = 1; m.frustumCulled = false; return m;

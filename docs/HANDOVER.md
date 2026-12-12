@@ -1,6 +1,6 @@
 # Handover: picking up development in a new session
 
-For a developer (or a new Claude session) continuing from v5.6.0. Read this, then ARCHITECTURE.md and TESTING.md.
+For a developer (or a new Claude session) continuing from v5.7.0. Read this, then ARCHITECTURE.md and TESTING.md.
 
 ## What this is
 A passenger-flow simulator for a small airport terminal (under 2 million passengers a year), for the airport's operations team, CEO and board. It runs in a browser, as an Electron desktop app with a local project library, and against an optional central server. Documents outside the repository: the user manual and the methodology document (Claude Docs), and the experts' parameter workbook (`Terminal simulator parameters v5.2.xlsx`, built by a separate script; its rows are the keys `importParams` in `apps/web/src/app.ts` accepts).
@@ -12,7 +12,7 @@ A passenger-flow simulator for a small airport terminal (under 2 million passeng
 | `apps/web/src` | The interface: `app.ts` (most of it, one file), gfx, drawing (plans, DXF, problem pictures), flowmap, report (HTML report), worker, kernel. Bundled by esbuild; three.js from the import map. Loose TypeScript. | ~13,500 |
 | `packages/core`, `store`, `modules/*` | Kernel, event bus, scenario types, sync client; SQLite library; modules (finance working; sortation, airside, staff specified in `docs/specs`). Strict TypeScript. | ~2,000 |
 | `apps/desktop`, `apps/server` | Electron main/preload/runner; node:http server with `openapi.yaml`. Strict. | ~700 |
-| tests | Engine 54 (node:test), core 8, browser 88 checks (Playwright, Python), desktop smoke. | ~2,400 |
+| tests | Engine 56 (node:test), core 8, browser 94 checks (Playwright, Python), desktop smoke. | ~2,400 |
 
 ## Rules the code keeps
 - **Deterministic engine.** One seeded random stream (mulberry32). Anything that must not change who the passengers are (sex, exit-path compliance, template steps, breakdowns off/on) is decided by hashing (`mix32(hashStr(...))`), never by drawing from the stream. Any engine change must leave the default day byte-identical unless the change is meant to alter behaviour: compare with `/tmp/cmp.js`-style runs (groups full day, people 4 hours) against the previous `dist/engine.js`.
