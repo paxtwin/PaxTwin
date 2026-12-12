@@ -22,6 +22,7 @@ This file is internal: it stays in the private repository and is left out of the
 | --- | --- |
 | Code (private, working copy) | github.com/paxtwin/PaxTwin, branch `main` |
 | Company material: customer layouts, real airport data, business plan, sales | github.com/paxtwin/internal (private). Never put these in PaxTwin. |
+| Competitors, maturity and business model (Dec 2026) | paxtwin/internal `market/competitors-and-maturity.md`. Read it before product or priority decisions. |
 | Web version | Claude artifact `fd743609-52e4-420e-9e3c-07b59c8b5efc`, republished from `dist/web` (index.html, app.js, engine.js, worker.js) at each build |
 | User manual | Claude Doc, project `6db0d00f-d329-4f3a-a825-87eccbb017d9`, body node `44296ccb-7c18` (https://claude.ai/artifact/EYcd7tSMMPnq2Ne8rvpBbv). Update it with every build. |
 | Methodology document | Claude Doc / Word, outside the repository |
@@ -79,7 +80,8 @@ nearly doubled missed flights. Always run `tools/compare_seeds.js` with 20 seeds
    measured flow is 0.8 people/s per metre of door, under the 1.5 limit: the crowd reaches the door too slowly to use it
    fully, so the jam forms in the room. Worth checking against RiMEA's own reference figures.
 4. **Calibrate against a real Ljubljana day.** Use measured process times, the show-up curve and queue lengths, kept in
-   paxtwin/internal. Until this is done, results are "plausible", not "validated".
+   paxtwin/internal. Until this is done, results are "plausible", not "validated". With RiMEA passing, this is now the
+   biggest gap against the established tools (CAST, ArcPORT): see the market analysis in paxtwin/internal.
 5. **Engine speed, next step.** Half of a per-person day is now the body layer (`stepBodies`, ~22 s of 45). Each body
    holds 14 decimal fields that V8 keeps as separate small heap objects; moving them into flat number arrays (one slot
    per body) should give roughly another 1.3–1.5×. It touches `drawItems` and one reader in `apps/web/src/app.ts`.
