@@ -57,10 +57,14 @@ Sim.prototype.stepBodies = function (dt) {
     if (p.state === 'gone') continue;
     let bs = p.body; if (!bs) bs = p.body = [];
     if (p.state === 'ride') { bs.length = 0; p.bKey = null; continue; }
-    const mp = p.memPos, lv = p.lv, ln = LN[lv] != null ? LN[lv] : (LN[lv] = Object.keys(LN).length);
+    const mp = p.memPos, lv = p.lv;
     const key = p.state === 'queue' ? p.s : p.x * 7.31 + p.z * 3.17 + p.hx * 1.3 + p.hz;
-    const bk = p.bk || (p.bk = { key: NaN, state: '', seat: false, size: -1, mp: null, mpN: 0 });
-    const mpN = mp ? Object.keys(mp).length : 0; // seats taken one by one stay put; members on the move never do
+    const bk = p.bk || (p.bk = { key: NaN, state: '', seat: false, size: -1, mp: null, mpN: 0, lv: null, ln: 0 });
+    if (bk.lv !== lv) { bk.lv = lv; bk.ln = LN[lv] != null ? LN[lv] : (LN[lv] = Object.keys(LN).length); } // floor index, looked up on a change of floor only
+    const ln = bk.ln;
+    // seats taken one by one stay put; members on the move never do. The count only matters while the party stays
+    // dwelling (a change of state already makes it move), so it is only counted then.
+    const mpN = mp && p.state === 'dwell' ? Object.keys(mp).length : 0;
     const still = (!mp || (p.state === 'dwell' && bk.mp === mp && bk.mpN === mpN)) && !p.trip && bk.key === key && bk.state === p.state && bk.seat === !!p.seated && bk.size === bs.length;
     bk.key = key; bk.state = p.state; bk.seat = !!p.seated; bk.size = bs.length; bk.mp = mp; bk.mpN = mpN;
     if (!still) {
@@ -174,7 +178,11 @@ Sim.prototype.comfortSample = function (interval) {
   }
   const n = owner.length; if (!n) return;
   const cs = 1, hc = Math.ceil(this.scn.hall.w / cs) + 1, hr = Math.ceil(this.scn.hall.d / cs) + 1;
-  const nl = this.levels.length, head = new Int32Array(hc * hr * nl).fill(-1), nxt = new Int32Array(n), lo = new Int32Array(n);
+  // grid arrays kept between samples (same contents as fresh ones)
+  const nl = this.levels.length, hsz = hc * hr * nl, CS = this.cs || (this.cs = { head: new Int32Array(0), nxt: new Int32Array(0), lo: new Int32Array(0) });
+  if (CS.head.length < hsz) CS.head = new Int32Array(hsz);
+  if (CS.nxt.length < n) { CS.nxt = new Int32Array(n * 2); CS.lo = new Int32Array(n * 2); }
+  const head = CS.head, nxt = CS.nxt, lo = CS.lo; head.fill(-1, 0, hsz);
   for (let i = 0; i < n; i++) { lo[i] = (this.lvIndex[owner[i].lv] || 0); const ci = Math.max(0, Math.min(hc - 1, pts[2 * i] | 0)), cj = Math.max(0, Math.min(hr - 1, pts[2 * i + 1] | 0)); const k = lo[i] * hc * hr + cj * hc + ci; nxt[i] = head[k]; head[k] = i; }
   const bub = this.P.bubble, C = this.comf;
   const dens = new Uint16Array(this.dlv * this.levels.length);
@@ -182,7 +190,12 @@ Sim.prototype.comfortSample = function (interval) {
     const x = pts[2 * i], z = pts[2 * i + 1], ci = x | 0, cj = z | 0; let best = 9;
     for (let j = cj - 1; j <= cj + 1; j++) for (let ii = ci - 1; ii <= ci + 1; ii++) {
       if (ii < 0 || j < 0 || ii >= hc || j >= hr) continue;
-      for (let o = head[lo[i] * hc * hr + j * hc + ii]; o >= 0; o = nxt[o]) { if (owner[o] === owner[i]) continue; const d = Math.hypot(pts[2 * o] - x, pts[2 * o + 1] - z); if (d < best) best = d; }
+      for (let o = head[lo[i] * hc * hr + j * hc + ii]; o >= 0; o = nxt[o]) {
+        if (owner[o] === owner[i]) continue;
+        // the exact distance only for someone who may be nearer (a squared check with a safe margin skips the rest)
+        const ddx = pts[2 * o] - x, ddz = pts[2 * o + 1] - z; if (ddx * ddx + ddz * ddz > best * best * (1 + 1e-9)) continue;
+        const d = Math.hypot(ddx, ddz); if (d < best) best = d;
+      }
     }
     const p = owner[i]; if (best < p.near) p.near = best;
     if (inq[i]) { C.qSamples++; if (best < bub) C.qViol++; } else { C.hSamples++; if (best < bub) C.hViol++; }

@@ -89,26 +89,41 @@ Grid.prototype.lineFree = function (a, b) {
   return true;
 };
 Grid.prototype.astar = function (sx, sz, tx, tz, maxNodes) {
-  const cols = this.cols, rows = this.rows, bl = this.blocked;
+  const cols = this.cols, rows = this.rows, bl = this.blocked, N = cols * rows;
   const s0 = this.nearestFree(sx, sz), g0 = this.nearestFree(tx, tz); if (s0 < 0 || g0 < 0) return null;
   const gi = g0 % cols, gj = (g0 / cols) | 0;
   const H = k => { const dx = Math.abs(k % cols - gi), dz = Math.abs(((k / cols) | 0) - gj); return (dx + dz) + (1.4142 - 2) * Math.min(dx, dz); };
-  const gs = new Map([[s0, 0]]), came = new Map(), heap = [[H(s0), s0]], closed = new Set();
-  const push = (f, k) => { heap.push([f, k]); let i = heap.length - 1; while (i > 0) { const q = (i - 1) >> 1; if (heap[q][0] <= heap[i][0]) break; [heap[q], heap[i]] = [heap[i], heap[q]]; i = q; } };
-  const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
+  // working arrays kept on the grid and reused: a cell's cost and "closed" mark count only when stamped with this search
+  let A = this.as;
+  if (!A || A.N !== N) A = this.as = { N, gen: 0, g: new Float64Array(N), gGen: new Int32Array(N), cGen: new Int32Array(N), came: new Int32Array(N), hk: new Float64Array(1024), hv: new Int32Array(1024) };
+  const gen = ++A.gen, g = A.g, gGen = A.gGen, cGen = A.cGen, came = A.came;
+  let hk = A.hk, hv = A.hv, hn = 0;
+  // the same binary heap as before (same comparisons and swaps), so ties break the same way and routes are unchanged
+  const push = (f, k) => {
+    if (hn >= hk.length) { const k2 = new Float64Array(hk.length * 2), v2 = new Int32Array(hk.length * 2); k2.set(hk); v2.set(hv); hk = A.hk = k2; hv = A.hv = v2; }
+    let i = hn++; hk[i] = f; hv[i] = k;
+    while (i > 0) { const q = (i - 1) >> 1; if (hk[q] <= hk[i]) break; const tk = hk[q], tv = hv[q]; hk[q] = hk[i]; hv[q] = hv[i]; hk[i] = tk; hv[i] = tv; i = q; }
+  };
+  const pop = () => {
+    const top = hv[0]; hn--;
+    if (hn) { hk[0] = hk[hn]; hv[0] = hv[hn]; let i = 0;
+      for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < hn && hk[l] < hk[m]) m = l; if (r < hn && hk[r] < hk[m]) m = r; if (m === i) break; const tk = hk[m], tv = hv[m]; hk[m] = hk[i]; hv[m] = hv[i]; hk[i] = tk; hv[i] = tv; i = m; } }
+    return top;
+  };
+  g[s0] = 0; gGen[s0] = gen; came[s0] = -1; push(H(s0), s0);
   let found = false, n = 0;
-  while (heap.length && n++ < (maxNodes || 5000)) {
-    const k = pop()[1]; if (closed.has(k)) continue; closed.add(k);
+  while (hn && n++ < (maxNodes || 5000)) {
+    const k = pop(); if (cGen[k] === gen) continue; cGen[k] = gen;
     if (k === g0) { found = true; break; }
-    const i = k % cols, j = (k / cols) | 0, gk = gs.get(k);
+    const i = k % cols, j = (k / cols) | 0, gk = g[k];
     for (const nb of NB) {
       const ii = i + nb[0], jj = j + nb[1]; if (ii < 0 || jj < 0 || ii >= cols || jj >= rows) continue;
-      const kk = jj * cols + ii; if (bl[kk] || closed.has(kk)) continue; if (nb[2] > 1 && (bl[j * cols + ii] || bl[jj * cols + i])) continue;
-      const ng = gk + nb[2]; if (ng < (gs.has(kk) ? gs.get(kk) : Infinity)) { gs.set(kk, ng); came.set(kk, k); push(ng + H(kk), kk); }
+      const kk = jj * cols + ii; if (bl[kk] || cGen[kk] === gen) continue; if (nb[2] > 1 && (bl[j * cols + ii] || bl[jj * cols + i])) continue;
+      const ng = gk + nb[2]; if (ng < (gGen[kk] === gen ? g[kk] : Infinity)) { g[kk] = ng; gGen[kk] = gen; came[kk] = k; push(ng + H(kk), kk); }
     }
   }
   if (!found) return null;
-  const cells = []; for (let k = g0; k !== undefined; k = came.get(k)) cells.push([(k % cols + 0.5) * CELL, (((k / cols) | 0) + 0.5) * CELL]);
+  const cells = []; for (let k = g0; k !== -1; k = came[k]) cells.push([(k % cols + 0.5) * CELL, (((k / cols) | 0) + 0.5) * CELL]);
   cells.reverse();
   const out = []; let a = [sx, sz], i = 0;
   while (i < cells.length - 1) { let j = cells.length - 1; while (j > i + 1 && !this.lineFree(a, cells[j])) j--; out.push(cells[j]); a = cells[j]; i = j; }

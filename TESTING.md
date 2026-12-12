@@ -22,6 +22,7 @@ Sixteen engine tests, including drawn queues, airline → flight overrides, bagg
 - nobody leaves a belt before their bags are on it, each flight uses one belt, one party per spot round a belt
 - customs stops few Schengen and more non-Schengen passengers
 - welcomers meet their parties and all go home; keen shoppers spend more than budget travellers; passengers with long waits airside stop more often than those with short ones
+- every field set on a party is listed in `PARTY_KEYS` (an unlisted one makes every party a slow object and the day about twice as slow)
 
 Five behaviour tests (packages/engine/test/behaviour.test.js) run the first four hours with people as individuals and check every 30 s that:
 - groups split up at APV, security and boarding, members are served at the same time on different lanes, no unit ever serves two people at once, and security counts people, not groups

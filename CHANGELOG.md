@@ -14,6 +14,12 @@ New
 - **RiMEA**: 12 of the guideline's tests now run and all 12 pass (5 of 9 in 5.8): leaving a room by four exits and by two (test 9), choice of exit (11), bottleneck (12), jam before stairs (13), and three new ones: the fundamental diagram (4, speed against density in a corridor without end), route choice over two floors (14) and a large crowd round a corner (15). See docs/RIMEA.md. `node tools/rimea.js --only T9,T11` runs some; each test now has its own random stream.
 - Results of the sample day over 20 seeds against 5.8 (`tools/compare_seeds.js`): missed flights 14.4 a day against 12.6 (spread between seeds about ±8, so within run-to-run variation; higher on 11 seeds, lower on 8, equal on 1); manual check-in wait +0.13 min, security +0.06, boarding unchanged; walking distance per departing passenger and arrivals' door-to-exit time unchanged. A first version counted people seated or standing at venues and gates as a crowd ahead and nearly doubled missed flights (24.1); that was fixed before release.
 
+Faster
+- A full sample day runs about 1.8× faster with every person (82 s → 45 s on the test machine) and 1.9× faster with groups only (25 s → 13 s). Results are byte-identical to before (`tools/compare_engines.js`, and the full day per person on three seeds).
+  - Every party was a slow "dictionary" object in V8: parties were built field by field, and a few fields were missing from `PARTY_KEYS`. Parties are now copies of one template with every field listed; the full-day engine test fails if a field is set that is not listed.
+  - Route search (A*) uses reusable flat arrays instead of maps and sets (the same search order, so the same routes).
+  - The comfort sample reuses its grid and skips the exact distance for people who cannot be the nearest.
+
 Changed
 - The interface code is split: shared state in `apps/web/src/state.ts`, one file per panel in `apps/web/src/panels/`, saving and reports in `files.ts`; `app.ts` went from about 3,450 to 1,900 lines. Nothing it does changed (all browser checks pass on it unchanged). The split was made by a script (`tools/split_app.cjs`) using the TypeScript compiler, so no reference was changed by hand.
 - Small screens: the right-hand panel no longer opens over the plan when switching between Design and Simulate; it opens for a selection or with Panel, and has a × (and Esc) to close it.

@@ -13,6 +13,7 @@ This file is internal: it stays in the private repository and is left out of the
 - **Build 5.9.0** is the latest. It renamed the product, added the About box and the public-copy script, split the
   interface into a store and panel files, added a "Getting started" guide and a closable side panel for small screens,
   and brought the walking model in line with RiMEA (exit door flow, switching exits, no overlap, stair queues).
+  The engine is also about 1.8× faster (a full day per person 82 s → 45 s), with byte-identical results.
   Every suite passes: engine 66, core 13, browser 107, typecheck and the desktop smoke test. RiMEA: 12 of 12 run tests pass; 5, 8 and 10 are not part of the model (docs/RIMEA.md).
 - **Not released yet.** No R1 exists. The pilot site is Ljubljana Airport, where the user works in operations.
 
@@ -53,6 +54,10 @@ This file is internal: it stays in the private repository and is left out of the
   jammed; the rest keep the nearest door. Who looks again is decided by hashing. People do not walk into each other closer
   than about 0.4 m (more for groups and trolleys), and speed falls with the crowd ahead (Weidmann). People waiting for
   stairs and escalators take places on a 0.5 m grid in front of them, ordered by walking distance.
+- **Engine speed (5.9).** Speed-ups must leave results byte-identical (`tools/compare_engines.js`, plus a full day per
+  person on a few seeds). Every field set on a party must be in `PARTY_KEYS` (catalogue.ts): parties are copies of one
+  template, and one unlisted field turns them all into slow objects (that alone cost 1.7×). The full-day engine test
+  checks it.
 - **Vadere:** borrow ideas only, no code. Cite Kleinmeier, Zönnchen, Gödel, Köster, *Collective Dynamics* 4 (2019)
   wherever its ideas are used; this is already in THIRD_PARTY_NOTICES.md.
 
@@ -75,15 +80,23 @@ nearly doubled missed flights. Always run `tools/compare_seeds.js` with 20 seeds
    fully, so the jam forms in the room. Worth checking against RiMEA's own reference figures.
 4. **Calibrate against a real Ljubljana day.** Use measured process times, the show-up curve and queue lengths, kept in
    paxtwin/internal. Until this is done, results are "plausible", not "validated".
-5. **Stricter types:** `noImplicitAny` module by module in the engine (util, geometry and catalogue first), then type the
+5. **Engine speed, next step.** Half of a per-person day is now the body layer (`stepBodies`, ~22 s of 45). Each body
+   holds 14 decimal fields that V8 keeps as separate small heap objects; moving them into flat number arrays (one slot
+   per body) should give roughly another 1.3–1.5×. It touches `drawItems` and one reader in `apps/web/src/app.ts`.
+6. **Stricter types:** `noImplicitAny` module by module in the engine (util, geometry and catalogue first), then type the
    Sim state.
-6. **Priority passengers, next steps:** priority bags first on the arrivals belt; assistance for passengers with reduced
+7. **Plugins** (after the engine work; agreed 2026-12-12). Build on the module kernel (`docs/MODULE-SDK.md`):
+   load plugin bundles from outside the build (desktop plugins folder, server registration, a Plugins screen), signing,
+   more slots (panels, palette tiles, layout checks, CSV tables) and a developer kit with a test harness. About 4–5
+   weeks. Plugins that change the simulation itself are out for now. Open: who may write plugins, and whether the
+   browser version loads them at all.
+8. **Priority passengers, next steps:** priority bags first on the arrivals belt; assistance for passengers with reduced
    mobility; priority share by flight, not only by airline.
-7. **Rostering module** (spec in `docs/specs/staff.md`).
-8. **Signed Windows installer** (needs a certificate) and an icon.
-9. **Methodology document:** add templates, multi-day runs, problems, level of service, repeat runs, the flow map, layers,
+9. **Rostering module** (spec in `docs/specs/staff.md`).
+10. **Signed Windows installer** (needs a certificate) and an icon.
+11. **Methodology document:** add templates, multi-day runs, problems, level of service, repeat runs, the flow map, layers,
    gates and RiMEA.
-10. **Model gaps listed in the manual:** transfers, PRM assistance, delays, evacuation, landside traffic, and passengers who
+12. **Model gaps listed in the manual:** transfers, PRM assistance, delays, evacuation, landside traffic, and passengers who
     leave airside and come back through security.
 
 ## Rules the code keeps

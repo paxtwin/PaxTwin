@@ -192,6 +192,7 @@ test('full sample day: everyone accounted for, nobody inside walls or lanes, cap
   // where each flow may be: arrivals stay in their corridors upstairs and in the baggage hall (x < 55) downstairs; departures never go there
   const arrZone = p => p.lv === 'L1' ? (p.z < 3.3 || p.z > 71.7 || (p.x < 7.1 && (p.z < 16.6 || p.z > 58.4))) : p.x < 55.2;
   let checks = 0;
+  const keys = new Set(S.PARTY_KEYS);
   const t0 = Date.now();
   while (!sim.finished()) {
     sim.runUntil(sim.t + 600);
@@ -203,6 +204,8 @@ test('full sample day: everyone accounted for, nobody inside walls or lanes, cap
       // well-wishers never stand in queue lanes
       if (p.escort) for (const q of sim.queues) { if (q.lv !== p.lv) continue; const l = S.toLocal(q.o, p.x, p.z), r = S.queueRect(q.o); if (l[0] > r.x0 + 0.1 && l[0] < r.x1 - 0.1 && l[1] > r.z0 + 0.1 && l[1] < r.z1 - 0.1) note(`well-wisher ${p.id} inside queue ${q.id}`); }
     }
+    // every field set on a party is in PARTY_KEYS: an unlisted one turns all parties into slow objects (about 2× slower)
+    for (const p of sim.active) for (const k in p) if (!keys.has(k)) note(`party field "${k}" is missing from PARTY_KEYS (catalogue.ts)`);
     for (const p of sim.active) {
       if (p.state === 'ride' || p.state === 'conn') continue;
       if (p.arr && !arrZone(p)) note(`arriving party ${p.id} (${p.state}/${p.goal}) outside the arrivals area at ${p.x.toFixed(1)},${p.z.toFixed(1)} on ${p.lv}`);
