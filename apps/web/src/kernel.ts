@@ -2,11 +2,11 @@
 // once, then asks it for results sections, checks and the list of modules. Adding a module = adding it here
 // (or, later, loading it from the desktop app's plugin folder: docs/MODULE-SDK.md, "Distributing a module").
 
-import { Kernel, type ModuleStorage, type Scenario, type SimModule } from '@tfs/core';
-import financeModule, { computeFinance, FINANCE_DEFAULTS, FINANCE_PARAMS } from '@tfs/module-finance';
-import sortationModule from '@tfs/module-sortation';
-import airsideModule from '@tfs/module-airside';
-import staffModule from '@tfs/module-staff';
+import { Kernel, type ModuleStorage, type Scenario, type SimModule } from '@paxtwin/core';
+import financeModule, { computeFinance, FINANCE_DEFAULTS, FINANCE_PARAMS } from '@paxtwin/module-finance';
+import sortationModule from '@paxtwin/module-sortation';
+import airsideModule from '@paxtwin/module-airside';
+import staffModule from '@paxtwin/module-staff';
 
 /** The terminal flow model itself, registered like any other module so others can depend on it. */
 const terminalModule: SimModule = {

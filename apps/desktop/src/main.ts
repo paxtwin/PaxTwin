@@ -4,19 +4,32 @@
 // process, and optional sync with the central server.
 
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell, utilityProcess } from 'electron';
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync } from 'node:fs';
 import { join, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { SyncClient, summarize, type Results, type Scenario, type SyncConfig, type SyncState } from '@tfs/core';
-import { SqliteStore } from '@tfs/store';
+import { SyncClient, summarize, type Results, type Scenario, type SyncConfig, type SyncState } from '@paxtwin/core';
+import { SqliteStore } from '@paxtwin/store';
 
 const RENDERER = join(__dirname, 'renderer');
 const SMOKE = process.argv.includes('--smoke');
-if (process.env.TFS_USER_DATA) app.setPath('userData', process.env.TFS_USER_DATA); // tests and portable use
+// settings read from the environment: PAXTWIN_* names, with the older TFS_* names still understood
+const env = (name: string) => process.env['PAXTWIN_' + name] ?? process.env['TFS_' + name];
+if (env('USER_DATA')) app.setPath('userData', env('USER_DATA')!); // tests and portable use
+else carryOverOldLibrary();
+/** Until build 5.8 the app was called "Terminal flow simulator" and kept its library in a folder of that name.
+ *  On the first start as PaxTwin, copy the library and settings across once; the old folder is left as it was. */
+function carryOverOldLibrary() {
+  try {
+    const dir = app.getPath('userData'), old = join(app.getPath('appData'), 'Terminal flow simulator');
+    if (existsSync(join(dir, 'library.db')) || !existsSync(join(old, 'library.db'))) return;
+    mkdirSync(dir, { recursive: true });
+    for (const f of ['library.db', 'library.db-wal', 'library.db-shm', 'settings.json']) if (existsSync(join(old, f))) copyFileSync(join(old, f), join(dir, f));
+  } catch (e) { console.warn('could not copy the library from the old app folder', e); }
+}
 // an airport desktop app talks to nobody but its own server: no Chrome component updates
 app.commandLine.appendSwitch('disable-component-update');
 // machines without a usable GPU (virtual desktops, CI): draw 3D in software instead of failing
-if (SMOKE || process.env.TFS_SOFTWARE_GL) { app.commandLine.appendSwitch('use-angle', 'swiftshader'); app.commandLine.appendSwitch('enable-unsafe-swiftshader'); app.commandLine.appendSwitch('ignore-gpu-blocklist'); }
+if (SMOKE || env('SOFTWARE_GL')) { app.commandLine.appendSwitch('use-angle', 'swiftshader'); app.commandLine.appendSwitch('enable-unsafe-swiftshader'); app.commandLine.appendSwitch('ignore-gpu-blocklist'); }
 
 // the app:// scheme behaves like https (modules, workers, fetch) but reads from the app's own files
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }]);
@@ -32,7 +45,7 @@ const writeSettings = (s: Settings) => writeFileSync(settingsFile(), JSON.string
 function createWindow() {
   const s = readSettings();
   win = new BrowserWindow({
-    width: s.window?.w ?? 1600, height: s.window?.h ?? 950, show: !SMOKE, backgroundColor: '#101418', title: 'Terminal flow simulator',
+    width: s.window?.w ?? 1600, height: s.window?.h ?? 950, show: !SMOKE, backgroundColor: '#101418', title: 'PaxTwin',
     webPreferences: { preload: join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false },
   });
   win.on('close', () => { if (!win) return; const [w, h] = win.getSize(); writeSettings({ ...readSettings(), window: { w, h } }); });
@@ -129,7 +142,7 @@ async function smoke() {
     const t0 = Date.now(); const r = await runInBackground(scn); out.runSeconds = (Date.now() - t0) / 1000;
     const run = await store.saveRun({ projectId: p.id, versionId: v.id, seed: 7, where: 'desktop', status: 'done', results: r, summary: summarize(r), engineVersion: app.getVersion() });
     out.library = { projects: (await store.listProjects()).length, versions: (await store.listVersions(p.id)).length, run: run.summary };
-    if (process.env.TFS_SHOT) { win!.setSize(1600, 950); await E('__app.setMode && __app.setMode("simulate"); __app.setView && __app.setView("orbit"); __app.sim.runUntil(__app.sim.t0 + 3 * 3600); true'); await new Promise(r => setTimeout(r, 3000)); writeFileSync(process.env.TFS_SHOT, (await win!.webContents.capturePage()).toPNG()); }
+    if (env('SHOT')) { win!.setSize(1600, 950); await E('__app.setMode && __app.setMode("simulate"); __app.setView && __app.setView("orbit"); __app.sim.runUntil(__app.sim.t0 + 3 * 3600); true'); await new Promise(r => setTimeout(r, 3000)); writeFileSync(env('SHOT')!, (await win!.webContents.capturePage()).toPNG()); }
     out.ok = true;
   } catch (e) { out.ok = false; out.error = String((e as Error)?.stack ?? e); }
   console.log('SMOKE ' + JSON.stringify(out));

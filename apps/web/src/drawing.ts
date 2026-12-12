@@ -196,7 +196,7 @@ export function drawingSVG(G, area, opts, Lw) {
   s += cell(tb.x, tb.y, 190, 12, 'Drawing', opts.title || 'Queue layout', true);
   s += cell(tb.x, tb.y + 12, 120, 10, 'Project', opts.project || '') + cell(tb.x + 120, tb.y + 12, 70, 10, 'Floor', G.levelName);
   s += cell(tb.x, tb.y + 22, 40, 10, 'Scale', `1:${scale} (${opts.paper || 'A3'})`) + cell(tb.x + 40, tb.y + 22, 40, 10, 'Date', opts.date || '') + cell(tb.x + 80, tb.y + 22, 55, 10, 'Drawn by', opts.author || '') + cell(tb.x + 135, tb.y + 22, 55, 10, 'Drawing no.', opts.number || '');
-  s += `<rect x="${tb.x}" y="${tb.y + 32}" width="190" height="${tbH - 32}" fill="#fff" stroke="${INK}" stroke-width="0.3"/><text x="${tb.x + 1.5}" y="${tb.y + 36}" font-size="1.9" fill="${INK}">Dimensions in metres. Coordinates of posts from the datum (x right, y down the plan). Print at 100 % (actual size). Check on site before installing.</text><text x="${tb.x + 1.5}" y="${tb.y + 39}" font-size="1.7" fill="${MUTE}">${esc(opts.generator || 'Terminal flow simulator')}</text>`;
+  s += `<rect x="${tb.x}" y="${tb.y + 32}" width="190" height="${tbH - 32}" fill="#fff" stroke="${INK}" stroke-width="0.3"/><text x="${tb.x + 1.5}" y="${tb.y + 36}" font-size="1.9" fill="${INK}">Dimensions in metres. Coordinates of posts from the datum (x right, y down the plan). Print at 100 % (actual size). Check on site before installing.</text><text x="${tb.x + 1.5}" y="${tb.y + 39}" font-size="1.7" fill="${MUTE}">${esc(opts.generator || 'PaxTwin')}</text>`;
   return { svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${PW}mm" height="${PH}mm" viewBox="0 0 ${PW} ${PH}" font-family="Arial, Helvetica, sans-serif">${s}</svg>`, posts: postIx };
 }
 

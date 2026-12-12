@@ -1,7 +1,7 @@
 // Baggage sortation (BHS): from the bag drop to the make-up position. PLANNED: interfaces only.
 // Spec: docs/specs/sortation.md
 
-import type { Pt, SimModule } from '@tfs/core';
+import type { Pt, SimModule } from '@paxtwin/core';
 
 export interface ConveyorNode {
   id: string;

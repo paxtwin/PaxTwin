@@ -1,6 +1,6 @@
 // Staff planning and rostering. PLANNED: interfaces only. Spec: docs/specs/staff.md
 
-import type { SimModule } from '@tfs/core';
+import type { SimModule } from '@paxtwin/core';
 
 export interface Role { id: string; name: string; skills: string[]; ratePerHour?: number }
 export interface Person { id: string; name: string; roles: string[]; contractHoursWeek: number; nightOk: boolean; unavailable?: Array<{ from: string; to: string }> }

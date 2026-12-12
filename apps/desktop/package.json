@@ -1,5 +1,5 @@
 {
-  "name": "@tfs/desktop",
+  "name": "@paxtwin/desktop",
   "version": "5.0.0",
   "private": true,
   "description": "Electron desktop app"

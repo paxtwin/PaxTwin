@@ -1,5 +1,5 @@
 {
-  "name": "@tfs/server",
+  "name": "@paxtwin/server",
   "version": "5.0.0",
   "private": true,
   "type": "module",

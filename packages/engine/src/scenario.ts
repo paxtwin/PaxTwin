@@ -214,7 +214,7 @@ export function defaultScenario() {
       showMean: 120, showSd: 30, ciOpen: 150, ciClose: 40,
       groupDist: [0.52, 0.28, 0.09, 0.08, 0.03],
       trolleyShare: 0.15, backpackShare: 0.45,
-      walkSpeed: 1.25, queueSpeed: 0.75, reactMin: 0.4, reactMax: 1.4, gap: 0.45, startGap: 0.45,
+      walkSpeed: 1.25, exitFlow: 1.5, exitSwitch: 0.4, queueSpeed: 0.75, reactMin: 0.4, reactMax: 1.4, gap: 0.45, startGap: 0.45,
       bubble: 0.9, densityLimit: 1.0, minAisle: 2.0,
       targets: { manual: 20, bp: 15, sbd: 10, kiosk: 5, apv: 5, security: 10, egate: 5, 'passport-eu': 10, passport: 15, board: 15, oneway: 3, customs: 10, claim: 15 },
       escortShare: 0.2, escortMax: 3, farewellMin: 1, farewellMax: 4,

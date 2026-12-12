@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: Terminal flow simulator server
+  title: PaxTwin server
   version: 1.0.0
   description: |
     Central library for projects, scenario versions, expert parameter sets and simulation results,

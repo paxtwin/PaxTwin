@@ -2,6 +2,32 @@
 
 Versions before the first public release are build numbers. From the first release, releases are named R1, R1.1, R2, … and each names the build it was made from (see README).
 
+## v5.9.0 — 2026-12-12
+New
+- **PaxTwin.** The app, window, page title, installer and portable exe (*PaxTwin Setup 5.9.0.exe*), desktop shortcut, reports, technical drawings, the experts' workbook (*PaxTwin parameters v5.9.xlsx*), the server and the README now carry the name. The desktop app's library moves to the PaxTwin folder: on the first start it copies the library and settings from the old *Terminal flow simulator* folder (the old folder is left as it was). Environment variables are now `PAXTWIN_DB`, `PAXTWIN_TOKENS` and so on; the old `TFS_*` names still work.
+- **About box** (click the version in the top bar): product, release, build and engine. Build number and release name now come from `package.json` alone (`version`, and `release` once there is one, e.g. "R1"); the build puts them into the app, the installer names and the workbook. Before the first release it says *not released yet*.
+- **Getting started** (top bar): three steps from the sample airport to an answer: look at it (also in 3D), run the whole day, open the results or the report for the board. Opens by itself the first time PaxTwin is opened; once closed it stays closed until asked for.
+- **Exits let only so many people through**: 1.5 people per second per metre of door by default (Passengers → *People through an exit door each second*; workbook row *exitFlow*). Before, anyone within 1.3 m of an exit was out at once.
+- **People walk to another exit when theirs is jammed**: 40 % of people by default (Passengers → *Walk to another exit…*; workbook *exitSwitch*) look again every few seconds and take a farther exit when the walk plus the wait there is clearly shorter; the rest keep to the nearest. Each person switches once at most. Who looks again is decided per person, so changing the share changes nobody else.
+- **Crowds**: people walk slower when the crowd walking in front of them is dense (Weidmann's speed for the density, as in the guideline; people sitting or standing at a café, shop or gate do not slow those walking past), and two people never come closer than about 0.42 m centre to centre (more for groups and trolleys), so a crush stays below about 6 people per m². Someone stuck head to head with a person coming the other way, along a wall, squeezes past.
+- **Waiting for stairs, escalators and lifts**: people stand in rows in front of the entry (about 4 per m²) and move up as those in front go, instead of all on one spot; a long wait backs up along the corridor. Stairs and escalators take whoever stands nearest; lifts still fill in arrival order.
+- **RiMEA**: 12 of the guideline's tests now run and all 12 pass (5 of 9 in 5.8): leaving a room by four exits and by two (test 9), choice of exit (11), bottleneck (12), jam before stairs (13), and three new ones: the fundamental diagram (4, speed against density in a corridor without end), route choice over two floors (14) and a large crowd round a corner (15). See docs/RIMEA.md. `node tools/rimea.js --only T9,T11` runs some; each test now has its own random stream.
+- Results of the sample day over 20 seeds against 5.8 (`tools/compare_seeds.js`): missed flights 14.4 a day against 12.6 (spread between seeds about ±8, so within run-to-run variation; higher on 11 seeds, lower on 8, equal on 1); manual check-in wait +0.13 min, security +0.06, boarding unchanged; walking distance per departing passenger and arrivals' door-to-exit time unchanged. A first version counted people seated or standing at venues and gates as a crowd ahead and nearly doubled missed flights (24.1); that was fixed before release.
+
+Changed
+- The interface code is split: shared state in `apps/web/src/state.ts`, one file per panel in `apps/web/src/panels/`, saving and reports in `files.ts`; `app.ts` went from about 3,450 to 1,900 lines. Nothing it does changed (all browser checks pass on it unchanged). The split was made by a script (`tools/split_app.cjs`) using the TypeScript compiler, so no reference was changed by hand.
+- Small screens: the right-hand panel no longer opens over the plan when switching between Design and Simulate; it opens for a selection or with Panel, and has a × (and Esc) to close it.
+- "Spatial check" is now called "Layout check".
+
+Tools
+- `tools/public-copy.mjs` (`npm run public-copy`): makes the public copy of a release as one commit in a separate repository, without the internal notes, and refuses while any file holds a session or artifact link, a key or a private email address. Nothing is pushed.
+- `tools/compare_seeds.js`: compares two engine builds over many seeds of the sample day (missed flights, boarded, waits, walking).
+
+Tests
+- Engine: small versions of RiMEA 9, 11, 12 and 13. 66 tests.
+- Core: the public-copy script on throwaway repositories (5 tests).
+- Browser: name, About box, Getting started, the right panel on a small screen. 107 checks.
+
 ## v5.8.0 — 2026-12-12
 New
 - **Layers** (Design: the layers button on the tool rail; Simulate: Layers): Building (floor, walls, doors, columns, stairs and lifts), Areas (waiting areas, shops and services), Equipment (desks, kiosks, checks, gates, arrival units), Queues, Connections (which queue feeds which unit), Paths, Furniture and props, Dimensions, CAD underlay, People. Each on or off, in the plan and 3D; a hidden layer can't be clicked; its labels hide with it. Remembered on this computer.

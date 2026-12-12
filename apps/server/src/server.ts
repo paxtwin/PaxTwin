@@ -2,7 +2,7 @@
 // Plain Node (node:http + node:sqlite): no framework, no native builds, runs on any server with Node 22+.
 // Desktop apps work without it and sync when it is reachable. See docs/BACKEND.md and openapi.yaml.
 //
-//   TFS_DB=/var/lib/tfs/library.db TFS_TOKENS="alice:longrandomtoken,bob:…" node dist/server.js
+//   PAXTWIN_DB=/var/lib/paxtwin/library.db PAXTWIN_TOKENS="alice:longrandomtoken,bob:…" node dist/server.js
 //
 // Security model (foundation): bearer API tokens per user, issued by the admin; HTTPS terminated by the
 // reverse proxy in front (nginx / IIS / Azure App Gateway). Single sign-on (Entra ID / OIDC) is the next step.
@@ -10,8 +10,8 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { Worker } from 'node:worker_threads';
 import { timingSafeEqual } from 'node:crypto';
-import { summarize, type Change, type Results, type Scenario } from '@tfs/core';
-import { SqliteStore } from '@tfs/store';
+import { summarize, type Change, type Results, type Scenario } from '@paxtwin/core';
+import { SqliteStore } from '@paxtwin/store';
 
 export interface ServerOptions { db: string; tokens: Record<string, string> /* token → user */; port?: number; host?: string; enginePath?: string; maxBodyMb?: number; runWorkers?: number }
 
@@ -107,11 +107,12 @@ export function startServer(o: ServerOptions) {
   return { server, store, close: () => new Promise<void>(r => server.close(() => { store.close(); r(); })) };
 }
 
-// command line
+// command line. Settings come from PAXTWIN_* environment variables; the older TFS_* names still work.
+const env = (name: string) => process.env['PAXTWIN_' + name] ?? process.env['TFS_' + name];
 if (process.argv[1] && /server\.(js|mjs|ts)$/.test(process.argv[1])) {
-  const tokens = Object.fromEntries((process.env.TFS_TOKENS ?? '').split(',').filter(Boolean).map(p => { const [u, t] = p.split(':'); return [t, u]; }));
-  if (!Object.keys(tokens).length) { console.error('Set TFS_TOKENS="user:token,…" (tokens of 32+ random characters).'); process.exit(1); }
+  const tokens = Object.fromEntries((env('TOKENS') ?? '').split(',').filter(Boolean).map(p => { const [u, t] = p.split(':'); return [t, u]; }));
+  if (!Object.keys(tokens).length) { console.error('Set PAXTWIN_TOKENS="user:token,…" (tokens of 32+ random characters).'); process.exit(1); }
   const port = Number(process.env.PORT ?? 8787);
-  startServer({ db: process.env.TFS_DB ?? 'library.db', tokens, port, host: process.env.HOST ?? '127.0.0.1', enginePath: process.env.TFS_ENGINE, runWorkers: Number(process.env.TFS_RUN_WORKERS ?? 2) });
-  console.log(`Terminal flow simulator server on http://${process.env.HOST ?? '127.0.0.1'}:${port}`);
+  startServer({ db: env('DB') ?? 'library.db', tokens, port, host: process.env.HOST ?? '127.0.0.1', enginePath: env('ENGINE'), runWorkers: Number(env('RUN_WORKERS') ?? 2) });
+  console.log(`PaxTwin server on http://${process.env.HOST ?? '127.0.0.1'}:${port}`);
 }

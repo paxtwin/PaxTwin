@@ -43,9 +43,9 @@ at the server later through the same API.
 
 ```
 npm run build:server
-TFS_DB=/var/lib/tfs/library.db \
-TFS_TOKENS="ana:<32+ random chars>,marko:<…>" \
-TFS_ENGINE=$PWD/dist/server/engine.cjs \
+PAXTWIN_DB=/var/lib/paxtwin/library.db \
+PAXTWIN_TOKENS="ana:<32+ random chars>,marko:<…>" \
+PAXTWIN_ENGINE=$PWD/dist/server/engine.cjs \
 HOST=127.0.0.1 PORT=8787 node dist/server/server.js
 ```
 

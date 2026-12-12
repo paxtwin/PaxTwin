@@ -350,7 +350,7 @@ Sim.prototype.missFlight = function (p) {
   this.removeFromQueue(p); this.freeSeatP(p);
   if (p.state === 'inside' && p.venue) { const v = p.venue; v.inside -= p.size; if (p.wcN) { v.inF -= p.wcN[0]; v.inM -= p.wcN[1]; p.wcN = null; this.admitToilet(v); } p.venue = null; }
   if (p.state === 'vqueue' && p.venue) { const i = p.venue.queue.indexOf(p); if (i >= 0) p.venue.queue.splice(i, 1); }
-  if (p.state === 'conn' && p.conn) { const w = p.conn.c.wait[p.conn.dir]; const i = w.indexOf(p); if (i >= 0) w.splice(i, 1); }
+  if (p.state === 'conn' && p.conn) { const w = p.conn.c.wait[p.conn.dir]; const i = w.indexOf(p); if (i >= 0) w.splice(i, 1); this.leaveConnQ(p); }
   if (p.state === 'ride') return; // let them finish the ride; they are caught at the next check
   if (p.server) { p.server.party = null; p.server = null; }
   p.missedAt = p.state + ':' + (p.goal || '') + ':' + (p.cur ? p.cur.kind : (p.route[p.stage] || ''));

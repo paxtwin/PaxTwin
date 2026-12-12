@@ -6,14 +6,14 @@ That means the state line, the decisions, the priorities and anything else that 
 
 This file is internal: it stays in the private repository and is left out of the public copy (see *Going public*).
 
-## State (last updated 2026-12-12, build 5.8.0)
+## State (last updated 2026-12-12, build 5.9.0)
 - **Product:** PaxTwin, a passenger-flow simulator for small and regional airports (under about 2 million passengers a year).
   Its users are an airport's operations team, CEO and board. It runs in a browser, as an Electron desktop app with a local
-  project library, and against an optional central server. In the code and the app it is still called "Terminal flow
-  simulator"; renaming it is priority 1.
-- **Build 5.8.0** is the latest. It added layers; gates for departures, arrivals or both; the security and border seal check;
-  models of part of the airport; the stair pace; and the RiMEA suite. Every suite passes: engine 63, core 8, browser 99,
-  typecheck and the desktop smoke test. RiMEA: 5 of 9 pass (docs/RIMEA.md).
+  project library, and against an optional central server. The app, installer, workbook and docs now carry the name.
+- **Build 5.9.0** is the latest. It renamed the product, added the About box and the public-copy script, split the
+  interface into a store and panel files, added a "Getting started" guide and a closable side panel for small screens,
+  and brought the walking model in line with RiMEA (exit door flow, switching exits, no overlap, stair queues).
+  Every suite passes: engine 66, core 13, browser 107, typecheck and the desktop smoke test. RiMEA: 12 of 12 run tests pass; 5, 8 and 10 are not part of the model (docs/RIMEA.md).
 - **Not released yet.** No R1 exists. The pilot site is Ljubljana Airport, where the user works in operations.
 
 ## Where things are
@@ -24,8 +24,10 @@ This file is internal: it stays in the private repository and is left out of the
 | Web version | Claude artifact `fd743609-52e4-420e-9e3c-07b59c8b5efc`, republished from `dist/web` (index.html, app.js, engine.js, worker.js) at each build |
 | User manual | Claude Doc, project `6db0d00f-d329-4f3a-a825-87eccbb017d9`, body node `44296ccb-7c18` (https://claude.ai/artifact/EYcd7tSMMPnq2Ne8rvpBbv). Update it with every build. |
 | Methodology document | Claude Doc / Word, outside the repository |
-| Experts' parameter workbook | `tools/workbook/build.py` writes `Terminal simulator parameters v5.8.xlsx`. Its rows are the keys `importParams` in `apps/web/src/app.ts` accepts. Add a row for each new setting, then recalculate the file (xlsx skill's recalc). |
-| Engine comparison | `node tools/compare_engines.js old/engine.js new/engine.js` (byte-identical check) |
+| Experts' parameter workbook | `tools/workbook/build.py` writes `PaxTwin parameters v5.9.xlsx` (version read from package.json). Its rows are the keys `importParams` in `apps/web/src/files.ts` accepts. Add a row for each new setting, then recalculate the file (xlsx skill's recalc). |
+| Engine comparison | `node tools/compare_engines.js old/engine.js new/engine.js` (byte-identical check); `node tools/compare_seeds.js old.js new.js --seeds 20` (missed flights and waits per seed, for behaviour changes) |
+| Public copy | `npm run public-copy -- --check` lists what would be left out and flags lines to review; `npm run public-copy -- <dir>` writes the one-commit copy. Leaves out this file, CLAUDE.md, `.claude/` and paths in `.publicignore`; stops on session links, keys and private email addresses. |
+| Version and release name | `package.json` `version` and `release` (empty until R1). The build injects both into the app (About box, report, installer name). Only the engine's `VERSION` in `packages/engine/src/util.ts` is still set by hand. |
 | Domains | paxtwin.com, .eu, .net (registered). Not yet pointed anywhere. |
 
 ## Decisions
@@ -40,30 +42,37 @@ This file is internal: it stays in the private repository and is left out of the
   `Co-Authored-By: Claude <model> <noreply@anthropic.com>` and no session link. Commit or push only when the user asks.
 - **Going public.** Never make paxtwin/PaxTwin public. At a release, publish a reviewed copy to a new public repository as
   one clean commit, leaving out this file and other internal notes and any session links. Each later release is copied the
-  same way. The README's "Developed with AI assistance" line stays. A script for this is still to be written (priority 1).
+  same way. The README's "Developed with AI assistance" line stays. `tools/public-copy.mjs` does this; it never pushes.
 - **Licence:** not chosen. Apache-2.0 is recommended (patent grant, enterprise-friendly); MIT is the simple alternative.
   Every dependency is permissive (THIRD_PARTY_NOTICES.md). Until a licence is chosen, the code stays private.
+- **Renamed in 5.9.** Packages are `@paxtwin/*`; the app id is `com.paxtwin.app`. Environment variables are `PAXTWIN_*`
+  (the old `TFS_*` still work). The desktop app copies the project library from the old "Terminal flow simulator" folder
+  the first time it starts, so users keep their projects.
+- **Walking model (5.9).** Exit doors let through `exitFlow` people per second per metre (default 1.5, RiMEA 1.3–2). A
+  share `exitSwitch` (default 40%) of arriving passengers will switch once to a farther exit when theirs is clearly
+  jammed; the rest keep the nearest door. Who looks again is decided by hashing. People do not walk into each other closer
+  than about 0.4 m (more for groups and trolleys), and speed falls with the crowd ahead (Weidmann). People waiting for
+  stairs and escalators take places on a 0.5 m grid in front of them, ordered by walking distance.
 - **Vadere:** borrow ideas only, no code. Cite Kleinmeier, Zönnchen, Gödel, Köster, *Collective Dynamics* 4 (2019)
   wherever its ideas are used; this is already in THIRD_PARTY_NOTICES.md.
 
 ## Priorities (in order; the user can reorder)
-1. **Rename to PaxTwin and set up for releases.** App title, window, installer and exe names, manual, workbook and README;
-   add the release name (R1) next to the build number in the About box. Also write the public-copy script (*Going public*).
-2. **UI improvement.** The main goal is a first-time user (an ops manager, a board member) getting a useful answer without
-   help. Start by splitting `apps/web/src/app.ts` (≈12,000 formatted lines, shared module-level state): move state into
-   one store, then put the panels (design, schedule, passengers, operations, results, templates, problems, flow map) in
-   their own files. Then: a guided start (open the sample, run, read the report), clearer panels and wording, and a
-   check of the layout on smaller screens. Keep the browser checks passing throughout.
-3. **Walking model against RiMEA** (docs/RIMEA.md):
-   - exits need a flow limit of about 1.3–2 people per second per metre of door (test 9);
-   - people should switch to a farther exit when theirs is jammed (test 11);
-   - bodies must not overlap beyond about 6 people/m², and people waiting for stairs should queue in front of them rather
-     than on one spot (tests 12 and 13);
-   - then build tests 4, 14 and 15.
+Done in 5.9: ~~rename and release set-up~~, ~~interface split, guided start, small screens~~, ~~walking model against
+RiMEA (tests 9, 11, 12, 13; new tests 4, 14, 15)~~. Missed flights over 20 seeds: 14.4 a day against 12.6 in 5.8, within
+the spread (±8). Lesson: the crowd slow-down must count only people on the move; counting people seated at venues
+nearly doubled missed flights. Always run `tools/compare_seeds.js` with 20 seeds after a walking change, not 3.
 
-   Watch: after the 5.8 stair pace, missed flights by 07:00 in the sample averaged 11.6 over ten runs against 7.7 in 5.7.
-   Over the full day the average was 10.6 against 12.6. Stair trips got faster, and nobody stands still more than 2
-   minutes in either version, so this looks like run-to-run spread. Confirm with 20 seeds after the exit-capacity change.
+1. **Release R1.** Set `release` to "R1" in package.json, review the five Ljubljana mentions that `public-copy --check`
+   flags (docs/specs/airside.md, packages/core/src/store.ts, tests/core.test.ts), choose the licence, then make the public
+   copy. File the EU trademark first if it is to be named in the README.
+2. **Interface, next steps.** A wording pass over every panel with an operations user; the store fields in
+   `apps/web/src/state.ts` are typed loosely (`any`) and should get real types; `app.ts` (~1,900 lines) still holds the
+   3D view, selection and run controls and could be split further. Layouts under 1,000 px wide work but are cramped.
+3. **Walking model, remaining gaps.** At high density (4–5/m²) people walk faster than Weidmann says (test 4: 0.26 m/s
+   against 0.04 at 5/m²); fine for terminals, not for crush studies. People only switch exits in arrivals and only once.
+   In test 14 people follow the documented route but never weigh leaving the floor by another stair. In test 9 the
+   measured flow is 0.8 people/s per metre of door, under the 1.5 limit: the crowd reaches the door too slowly to use it
+   fully, so the jam forms in the room. Worth checking against RiMEA's own reference figures.
 4. **Calibrate against a real Ljubljana day.** Use measured process times, the show-up curve and queue lengths, kept in
    paxtwin/internal. Until this is done, results are "plausible", not "validated".
 5. **Stricter types:** `noImplicitAny` module by module in the engine (util, geometry and catalogue first), then type the
@@ -95,10 +104,10 @@ This file is internal: it stays in the private repository and is left out of the
 | Where | What | Size (formatted lines) |
 | --- | --- | --- |
 | `packages/engine/src` | The simulation: 16 modules (util, catalogue, geometry, scenario, grid, analyze, sim/*). Built to one `dist/engine.js` (global `CheckinSim`). Loose TypeScript. | ~9,000 |
-| `apps/web/src` | The interface: `app.ts` (most of it, one file), gfx, drawing (plans, DXF, problem pictures), flowmap, report (HTML report), worker, kernel. Bundled by esbuild; three.js comes from the import map. Loose TypeScript. | ~13,500 |
+| `apps/web/src` | The interface: `app.ts` (3D view, selection, run controls, wiring), `state.ts` (the one store), `panels/*` (design, schedule, passengers, operations, results, templates, problems, optimizer, library), `files.ts` (open, save, import), `guide.ts` (Getting started), `version.ts`, gfx, drawing, flowmap, report, worker, kernel. Bundled by esbuild; three.js comes from the import map. Loose TypeScript. | ~13,500 |
 | `packages/core`, `store`, `modules/*` | Kernel, event bus, scenario types, sync client; SQLite library; modules (finance works; sortation, airside and staff are specified in `docs/specs`). Strict TypeScript. | ~2,000 |
 | `apps/desktop`, `apps/server` | Electron main, preload and runner; node:http server with `openapi.yaml`. Strict. | ~700 |
-| tests | Engine 63 (node:test), core 8, browser 99 checks (Playwright, Python), desktop smoke test, RiMEA 9 (`npm run rimea`). | ~2,400 |
+| tests | Engine 66 (node:test), core 13 (with the public-copy tests), browser 107 checks (Playwright, Python), desktop smoke test, RiMEA 12 (`npm run rimea`; `--only 9,11` runs some without writing docs). | ~2,700 |
 
 ## Commands
     npm install
@@ -115,11 +124,12 @@ On a two-core machine, run the engine and browser suites one after the other. Ru
 its time limit and report false failures.
 
 ## Release routine (for each build)
-1. Bump the version in `package.json` and `package-lock.json`, `APP_VERSION` in `apps/web/src/app.ts`,
-   `apps/web/index.html` and `VERSION` in `packages/engine/src/util.ts`.
+1. Bump the version in `package.json` and `package-lock.json` (and `release` for a release), and `VERSION` in
+   `packages/engine/src/util.ts`. The app, report and installer take theirs from package.json.
 2. Update CHANGELOG, TESTING, **this snapshot**, the manual and the workbook (if settings changed).
 3. Run all suites.
-4. Build the portable exe; commit, then tag `vX.Y.Z`.
+4. Build the portable exe; commit, then tag `vX.Y.Z` (and `R1` etc. for a release). For a release, also run
+   `npm run public-copy`.
 5. Republish the web artifact. Give the user the exe, a source zip, a git bundle and anything else that changed.
 
 Claude sessions can push branches to GitHub but not tags (the session proxy refuses them). The user pushes tags from a

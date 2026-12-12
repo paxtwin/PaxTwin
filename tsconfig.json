@@ -16,13 +16,13 @@
     "isolatedModules": true,
     "verbatimModuleSyntax": false,
     "paths": {
-      "@tfs/core": [
+      "@paxtwin/core": [
         "./packages/core/src/index.ts"
       ],
-      "@tfs/store": [
+      "@paxtwin/store": [
         "./packages/store/src/index.ts"
       ],
-      "@tfs/module-*": [
+      "@paxtwin/module-*": [
         "./packages/modules/*/src/index.ts"
       ]
     },

@@ -3,8 +3,8 @@
 // Status 'preview': the method works on every run; the default rates are placeholders until the
 // airport's own figures are entered (Global parameters → Cost and income, or the expert spreadsheet).
 
-import { escapeHtml, table } from '@tfs/core';
-import type { ParamSpec, ResultsSection, Results, Scenario, SimModule } from '@tfs/core';
+import { escapeHtml, table } from '@paxtwin/core';
+import type { ParamSpec, ResultsSection, Results, Scenario, SimModule } from '@paxtwin/core';
 
 export interface FinanceData {
   v: 1;

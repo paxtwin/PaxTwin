@@ -5,16 +5,16 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Kernel, MemoryStore, SyncClient, EventBus, apiCompatible, type Scenario, type Results, type SimModule, type SyncState } from '@tfs/core';
-import { SqliteStore } from '@tfs/store';
+import { Kernel, MemoryStore, SyncClient, EventBus, apiCompatible, type Scenario, type Results, type SimModule, type SyncState } from '@paxtwin/core';
+import { SqliteStore } from '@paxtwin/store';
 import { startServer } from '../apps/server/src/server.ts';
-import { computeFinance, FINANCE_DEFAULTS, financeModule } from '@tfs/module-finance';
-import sortationModule from '@tfs/module-sortation';
+import { computeFinance, FINANCE_DEFAULTS, financeModule } from '@paxtwin/module-finance';
+import sortationModule from '@paxtwin/module-sortation';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const S = require(join(ROOT, 'packages/engine/dist/engine.js'));
 const scenario = (): Scenario => S.defaultScenario();
-const tmp = () => mkdtempSync(join(tmpdir(), 'tfs-'));
+const tmp = () => mkdtempSync(join(tmpdir(), 'paxtwin-'));
 
 test('event bus: handlers in order, one failing handler does not stop the others, off()', () => {
   const errs: string[] = []; const bus = new EventBus(n => errs.push(n)); const seen: number[] = [];

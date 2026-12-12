@@ -2,7 +2,7 @@
 // browser, in a Web Worker, in the desktop app and on the server; this file gives TypeScript callers its API.
 // Porting the engine itself to TypeScript is planned module by module (docs/ARCHITECTURE.md, "Engine port").
 
-import type { Results, Scenario } from '@tfs/core';
+import type { Results, Scenario } from '@paxtwin/core';
 
 export interface Party {
   id: number; size: number; f: string; al: string; arr?: boolean; escort?: boolean; greeter?: boolean;

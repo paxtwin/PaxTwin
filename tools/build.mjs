@@ -12,8 +12,12 @@ import { fileURLToPath } from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const r = (...p) => join(ROOT, ...p);
 const pkg = JSON.parse(readFileSync(r('package.json'), 'utf8'));
-const alias = { '@tfs/core': r('packages/core/src/index.ts'), '@tfs/store': r('packages/store/src/index.ts') };
-for (const m of readdirSync(r('packages/modules'))) alias[`@tfs/module-${m}`] = r('packages/modules', m, 'src/index.ts');
+// build number and release name come from package.json alone ("version", and "release" once there is one, e.g. "R1")
+const RELEASE = pkg.release || '';
+const define = { __APP_VERSION__: JSON.stringify(pkg.version), __APP_RELEASE__: JSON.stringify(RELEASE) };
+const label = RELEASE ? `${RELEASE} (build ${pkg.version})` : `build ${pkg.version}`;
+const alias = { '@paxtwin/core': r('packages/core/src/index.ts'), '@paxtwin/store': r('packages/store/src/index.ts') };
+for (const m of readdirSync(r('packages/modules'))) alias[`@paxtwin/module-${m}`] = r('packages/modules', m, 'src/index.ts');
 // the interface: TypeScript in apps/web/src, bundled to app.js (three.js stays external: the page's import map
 // points it at the CDN, the desktop app at its own copy) and worker.js
 const WEB_EXTERNAL = ['three', 'three/addons/*'];
@@ -21,9 +25,9 @@ const WEB_EXTERNAL = ['three', 'three/addons/*'];
 // the engine, from TypeScript modules to one file that works as a browser script, in a Web Worker and with require()
 const ENGINE = r('packages/engine/dist/engine.js');
 async function engine() {
-  await build({ entryPoints: [r('packages/engine/src/index.ts')], outfile: ENGINE, bundle: true, format: 'iife', globalName: '__TFS', target: 'es2020', legalComments: 'none',
-    banner: { js: `/* Terminal flow simulator ${pkg.version}: engine (built from packages/engine/src) */` },
-    footer: { js: 'var CheckinSim = __TFS.api; if (typeof self !== "undefined") self.CheckinSim = CheckinSim; if (typeof module !== "undefined") module.exports = CheckinSim;' } });
+  await build({ entryPoints: [r('packages/engine/src/index.ts')], outfile: ENGINE, bundle: true, format: 'iife', globalName: '__PAXTWIN', target: 'es2020', legalComments: 'none',
+    banner: { js: `/* PaxTwin ${label}: engine (built from packages/engine/src) */` },
+    footer: { js: 'var CheckinSim = __PAXTWIN.api; if (typeof self !== "undefined") self.CheckinSim = CheckinSim; if (typeof module !== "undefined") module.exports = CheckinSim;' } });
   return ENGINE;
 }
 async function web(out = r('dist/web')) {
@@ -31,7 +35,7 @@ async function web(out = r('dist/web')) {
   rmSync(out, { recursive: true, force: true }); mkdirSync(out, { recursive: true });
   cpSync(r('apps/web/index.html'), join(out, 'index.html'));
   cpSync(ENGINE, join(out, 'engine.js'));
-  await build({ entryPoints: [r('apps/web/src/app.ts')], outfile: join(out, 'app.js'), bundle: true, format: 'esm', platform: 'browser', target: 'es2022', alias, external: WEB_EXTERNAL, legalComments: 'none', banner: { js: `// Terminal flow simulator ${pkg.version}: user interface (built from apps/web/src, packages/core and packages/modules)` } });
+  await build({ entryPoints: [r('apps/web/src/app.ts')], outfile: join(out, 'app.js'), bundle: true, format: 'esm', platform: 'browser', target: 'es2022', alias, define, external: WEB_EXTERNAL, legalComments: 'none', banner: { js: `// PaxTwin ${label}: user interface (built from apps/web/src, packages/core and packages/modules)` } });
   await build({ entryPoints: [r('apps/web/src/worker.ts')], outfile: join(out, 'worker.js'), bundle: true, format: 'iife', platform: 'browser', target: 'es2022', legalComments: 'none' });
   return out;
 }
@@ -56,13 +60,13 @@ async function desktop() {
     .replace(/"three\/addons\/":"https:\/\/cdn\.jsdelivr\.net\/npm\/three@[\d.]+\/examples\/jsm\/"/, '"three/addons/":"./vendor/three/examples/jsm/"');
   if (html.includes('cdn.jsdelivr.net/npm/three')) throw new Error('importmap not rewritten');
   writeFileSync(join(ren, 'index.html'), html);
-  const common = { bundle: true, platform: 'node', target: 'node22', format: 'cjs', external: ['electron'], alias, legalComments: 'none' };
+  const common = { bundle: true, platform: 'node', target: 'node22', format: 'cjs', external: ['electron'], alias, define, legalComments: 'none' };
   await build({ ...common, entryPoints: [r('apps/desktop/src/main.ts')], outfile: join(out, 'main.js') });
   await build({ ...common, entryPoints: [r('apps/desktop/src/preload.ts')], outfile: join(out, 'preload.js') });
   await build({ ...common, entryPoints: [r('apps/desktop/src/runner.ts')], outfile: join(out, 'runner.js') });
   writeFileSync(join(out, 'package.json'), JSON.stringify({
-    name: 'terminal-flow-simulator', productName: 'Terminal flow simulator', version: pkg.version, main: 'main.js', description: pkg.description, author: 'Airport operations',
-    build: { appId: 'si.airport.terminal-flow-simulator', productName: 'Terminal flow simulator', directories: { output: '../installers' }, files: ['**/*'], artifactName: '${productName} Setup ${version}.${ext}', win: { target: [{ target: 'nsis', arch: ['x64'] }], signAndEditExecutable: false }, portable: { artifactName: '${productName} ${version} portable.${ext}' }, nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true, createDesktopShortcut: true, createStartMenuShortcut: true, shortcutName: 'Terminal flow simulator' }, mac: { category: 'public.app-category.business' }, linux: { target: 'AppImage' }, electronVersion: pkg.devDependencies.electron },
+    name: 'paxtwin', productName: 'PaxTwin', version: pkg.version, release: RELEASE, main: 'main.js', description: pkg.description, author: 'PaxTwin', homepage: 'https://paxtwin.com',
+    build: { appId: 'com.paxtwin.app', productName: 'PaxTwin', directories: { output: '../installers' }, files: ['**/*'], artifactName: '${productName} ' + (RELEASE ? RELEASE + ' ' : '') + 'Setup ${version}.${ext}', win: { target: [{ target: 'nsis', arch: ['x64'] }], signAndEditExecutable: false }, portable: { artifactName: '${productName} ' + (RELEASE ? RELEASE + ' ' : '') + '${version} portable.${ext}' }, nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true, createDesktopShortcut: true, createStartMenuShortcut: true, shortcutName: 'PaxTwin' }, mac: { category: 'public.app-category.business' }, linux: { target: 'AppImage' }, electronVersion: pkg.devDependencies.electron },
   }, null, 2));
   return out;
 }

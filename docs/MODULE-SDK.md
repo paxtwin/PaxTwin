@@ -5,7 +5,7 @@ A module is a TypeScript package in `packages/modules/<id>` that exports one `Si
 `ModuleContext`. The cost-and-income module (`packages/modules/finance`) is the worked example.
 
 ```ts
-import type { SimModule, Results } from '@tfs/core';
+import type { SimModule, Results } from '@paxtwin/core';
 
 export const myModule: SimModule = {
   id: 'my-module',            // kebab-case, stable: it is the key of the module's data in every saved scenario
@@ -34,7 +34,7 @@ export const myModule: SimModule = {
 - **Parameters:** declare them in `params`; the interface shows them under Passengers → (module name), and the
   experts' spreadsheet can set them with keys `module.<id>.<key>`.
 - **Results:** `results.data` returns plain JSON (it is saved with runs and sent to the server);
-  `results.section` returns escaped HTML (use `table()` and `escapeHtml()` from `@tfs/core`) and optional CSV.
+  `results.section` returns escaped HTML (use `table()` and `escapeHtml()` from `@paxtwin/core`) and optional CSV.
   Sections appear in the Results panel and in the HTML report, sorted by `order`.
 - **Events:** listen to the catalogue in `EVENTS.md`; emit your own as `<id>:<name>`. Handlers must be quick
   and must not throw; the bus contains failures but logs them.
@@ -47,7 +47,7 @@ export const myModule: SimModule = {
 
 ## Adding a module to the app
 
-1. Create `packages/modules/<id>/src/index.ts` and `package.json` (`@tfs/module-<id>`).
+1. Create `packages/modules/<id>/src/index.ts` and `package.json` (`@paxtwin/module-<id>`).
 2. Register it in `apps/web/src/kernel.ts` (`BUILTIN`).
 3. Write tests in `tests/<id>.test.ts`; `npm run test:core` runs them.
 4. `npm run build` and check the Modules list (File → Modules…).

@@ -189,7 +189,7 @@ svg{width:100%;height:auto;display:block}.leg{display:flex;flex-wrap:wrap;gap:6p
 .img{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:8px;margin:10px 0}.img img{width:100%;border-radius:8px;display:block}.note{font-size:12px;color:var(--mute)}
 @media print{body{background:#fff}main{padding:0}h2{break-after:avoid}.card,.k,.f,.img,svg,table{break-inside:avoid}}
 </style></head><body><main>
-<header><h1>${esc(scn.name)}</h1><div class="sub">Simulated day ${esc(R.simStart.slice(0, 5))}–${esc(R.simEnd.slice(0, 5))} · ${R.flights.length} departures, ${AF.length} arrivals · generated ${esc(generated)} · Terminal flow simulator ${esc(version)}${base ? ` · compared with <b>${esc(base.scn.name)}</b>${base.label ? ' (' + esc(base.label) + ')' : ''}` : ''}</div></header>
+<header><h1>${esc(scn.name)}</h1><div class="sub">Simulated day ${esc(R.simStart.slice(0, 5))}–${esc(R.simEnd.slice(0, 5))} · ${R.flights.length} departures, ${AF.length} arrivals · generated ${esc(generated)} · PaxTwin ${esc(version)}${base ? ` · compared with <b>${esc(base.scn.name)}</b>${base.label ? ' (' + esc(base.label) + ')' : ''}` : ''}</div></header>
 
 <h2>Key figures</h2>
 <div class="ks2">${K.map(tile).join('')}</div>

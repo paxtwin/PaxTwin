@@ -1,6 +1,6 @@
 // Apron, taxiways and runway. PLANNED: interfaces only. Spec: docs/specs/airside.md
 
-import type { Pt, SimModule } from '@tfs/core';
+import type { Pt, SimModule } from '@paxtwin/core';
 
 export type SizeCode = 'A' | 'B' | 'C' | 'D' | 'E' | 'F'; // ICAO aerodrome reference code letter
 

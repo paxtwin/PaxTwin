@@ -1,5 +1,5 @@
 {
- "version": "5.7.0",
+ "version": "5.9.0",
  "date": "2026-12-12",
  "quick": false,
  "results": [
@@ -27,9 +27,41 @@
   {
    "id": "T4",
    "name": "Fundamental diagram",
-   "criterion": "",
-   "result": "not run: needs a ring corridor where people walk round for ever; the simulator has no such endless corridor yet",
-   "pass": null
+   "criterion": "speed falls as the crowd gets denser; and (our check) within 0.2 m/s of Weidmann's curve from 0.5 to 4 people/m²",
+   "result": "0.5/m²: 1.20 m/s (Weidmann 1.30); 1/m²: 0.93 m/s (Weidmann 1.06); 2/m²: 0.67 m/s (Weidmann 0.61); 3/m²: 0.44 m/s (Weidmann 0.33); 4/m²: 0.34 m/s (Weidmann 0.16); 5/m²: 0.26 m/s (Weidmann 0.04)",
+   "pass": true,
+   "data": [
+    {
+     "rho": 0.5,
+     "v": 1.197964010270276,
+     "w": 1.298375699131641
+    },
+    {
+     "rho": 1,
+     "v": 0.9265050179754952,
+     "w": 1.0580628560768004
+    },
+    {
+     "rho": 2,
+     "v": 0.6654660303293091,
+     "w": 0.6062384205544558
+    },
+    {
+     "rho": 3,
+     "v": 0.4409920912967895,
+     "w": 0.330694766470473
+    },
+    {
+     "rho": 4,
+     "v": 0.3420483419841851,
+     "w": 0.1562600527127896
+    },
+    {
+     "rho": 5,
+     "v": 0.2565663993765882,
+     "w": 0.03744349817838031
+    }
+   ]
   },
   {
    "id": "T5",
@@ -42,7 +74,7 @@
    "id": "T6",
    "name": "Round a corner",
    "criterion": "20 people turn the corner without passing through the walls",
-   "result": "0 positions inside a wall (largest overlap 0.00 m); all out after 20 s",
+   "result": "0 positions inside a wall (largest overlap 0.00 m); all out after 23 s",
    "pass": true
   },
   {
@@ -63,50 +95,50 @@
    "id": "T9",
    "name": "Leaving a large room (four exits, then two)",
    "criterion": "time with four exits ÷ time with two between 0.4 and 0.6; and (our check) no more than 2 people per second per metre of door",
-   "result": "1000 people: 35 s with four exits, 42 s with two, ratio 0.83; 7.1 people/s per metre of door",
-   "pass": false
+   "result": "1000 people: 301 s with four exits, 532 s with two, ratio 0.57; 0.8 people/s per metre of door",
+   "pass": true
   },
   {
    "id": "T10",
    "name": "Assigned exit routes",
    "criterion": "",
-   "result": "not run: people go to the nearest exit; assigning each person an exit is not part of the model",
+   "result": "not run: people choose their own exit (the nearest, or a quicker one when theirs is jammed); assigning each person an exit is not part of the model",
    "pass": null
   },
   {
    "id": "T11",
    "name": "Choice of exit",
    "criterion": "exit 1 used more than exit 2, and exit 2 by at least 20 %",
-   "result": "exit 1: 1000, exit 2: 0 (0 %)",
-   "pass": false
+   "result": "exit 1: 620, exit 2: 380 (38 %)",
+   "pass": true
   },
   {
    "id": "T12",
    "name": "Effect of a bottleneck",
    "criterion": "crowding before the bottleneck (room 1), not after it (room 2); and (our check) never more than 6.25 people/m², where real crowds stop",
-   "result": "highest density: room 1 13 people/m², room 2 0 people/m²",
-   "pass": false
+   "result": "highest density: room 1 6 people/m², room 2 0 people/m²",
+   "pass": true
   },
   {
    "id": "T13",
    "name": "Jam in front of stairs",
    "criterion": "more than 3 people/m² at the room exit and in front of the stairs; and (our check) never more than 6.25",
-   "result": "highest density: room exit 6, in front of the stairs 13 people/m²",
-   "pass": false
+   "result": "highest density: room exit 4, in front of the stairs 6 people/m²",
+   "pass": true
   },
   {
    "id": "T14",
    "name": "Route choice over two floors",
-   "criterion": "",
-   "result": "not run: not built yet",
-   "pass": null
+   "criterion": "the route taken is written down (the guideline asks for no particular route); and (our check) the person gets out",
+   "result": "took 48 s, round the end of the wall on the upper floor. The model takes the quickest way by its flow fields; on the floor of the exit it does not consider leaving the floor and coming back",
+   "pass": true
   },
   {
    "id": "T15",
    "name": "A large crowd round a corner",
-   "criterion": "",
-   "result": "not run: not built yet",
-   "pass": null
+   "criterion": "300 people turn the corner without passing through the walls and all get out; and (our check) never more than 6.25 people/m²",
+   "result": "0 positions inside a wall; all out after 122 s; highest density 5 people/m²",
+   "pass": true
   }
  ]
 }

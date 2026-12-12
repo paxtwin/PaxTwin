@@ -10,8 +10,12 @@ B=Font(name=ARIAL,size=10); BB=Font(name=ARIAL,size=10,bold=True); BLUE=Font(nam
 YEL=PatternFill('solid',fgColor='FFF59D'); GREY=PatternFill('solid',fgColor='F1F3F5')
 thin=Side(style='thin',color='C9CED6'); BOX=Border(left=thin,right=thin,top=thin,bottom=thin)
 WR=Alignment(wrap_text=True,vertical='top')
-FMT={'pct':'0%','min':'0.0" min"','s':'0.0" s"','m':'0.00" m"','ms':'0.00" m/s"','h':'0" h"','n':'0.00','int':'0','perh':'0.00" /h"','permin':'0" /min"','text':'@','pm2':'0.0" pers/m²"'}
+FMT={'flow':'0.0" pers/s per m"','pct':'0%','min':'0.0" min"','s':'0.0" s"','m':'0.00" m"','ms':'0.00" m/s"','h':'0" h"','n':'0.00','int':'0','perh':'0.00" /h"','permin':'0" /min"','text':'@','pm2':'0.0" pers/m²"'}
 
+# build number from package.json, shown as 5.9 in the title and the file name
+import os
+_pkg=json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','..','package.json')))
+VER='.'.join(_pkg['version'].split('.')[:2])
 wb=Workbook()
 def sheet(title, widths):
     ws=wb.create_sheet(title)
@@ -27,14 +31,14 @@ conf=DataValidation(type='list',formula1='"High,Medium,Low"',allow_blank=True)
 rm=wb.active; rm.title='Read me'
 rm.column_dimensions['A'].width=26; rm.column_dimensions['B'].width=100
 lines=[
- ('Terminal flow simulator: parameters for review (v5.8)',None),
+ (f'PaxTwin: parameters for review (v{VER})',None),
  ('Purpose','Every number the simulator assumes, with its default. Please put the value that is right for our airport in the yellow "Our value" column, and say where it comes from.'),
  ('How to fill in','Only edit the yellow cells (Our value, Source / note, Confidence). Leave a yellow cell empty to keep the default. The "Used" column shows what the simulator will use: your value if given, otherwise the default.'),
  ('Units','Shares are percentages (type 35%). Times are in the unit shown in the Unit column (s = seconds, min = minutes). Distances in metres.'),
  ('Confidence','High: measured here (time study, system timestamps, logs). Medium: estimated by someone who knows the process. Low: a guess or from another airport.'),
  ('Sheets','Global: day-wide settings. Units: process times, problem rates and breakdowns per kind of unit. Airlines: settings per airline (one column per airline). Venues: shops, food, toilets, lounge and passenger types. Targets: service level targets. Questions: open questions for experts.'),
- ('Methodology','Each row names the section of "Terminal flow simulator: model and methodology (v5.8)" that explains how the value is used.'),
- ('Back into the simulator','In the simulator: File → Import parameters from experts (.xlsx). It reads the Key and Used columns of every sheet and the airline columns, and shows what changed before applying it.'),
+ ('Methodology',f'Each row names the section of "PaxTwin: model and methodology (v{VER})" that explains how the value is used.'),
+ ('Back into the simulator','In PaxTwin: File → Import parameters from experts (.xlsx). It reads the Key and Used columns of every sheet and the airline columns, and shows what changed before applying it.'),
  ('Do not change','The Key column (the simulator matches rows by it), sheet names and the header rows.'),
 ]
 for i,(a,b) in enumerate(lines):
@@ -94,6 +98,8 @@ G=[('#','Demand and show-up'),
  ('liftShare','Prefer lifts','Passengers who choose lifts over stairs and escalators','%',0.04,'pct','3'),
  ('#','Walking and queues'),
  ('walkSpeed','Walking speed','Free walking speed of an adult without luggage','m/s',1.25,'ms','3'),
+ ('exitFlow','Flow through an exit door','Most people a door lets out each second, per metre of its width (RiMEA test 9: about 1.3 to 2)','pers/s per m',1.5,'flow','3'),
+ ('exitSwitch','Look for another exit','Share of people who walk to a farther exit when theirs is jammed (RiMEA test 11)','%',0.40,'pct','3'),
  ('queueSpeed','Moving up in a queue','Top speed when the line moves','m/s',0.75,'ms','6'),
  ('gap','Gap in a queue','Distance kept to the person ahead','m',0.45,'m','6'),
  ('startGap','Gap before moving up','Gap that makes a waiting person step forward','m',0.45,'m','6'),
@@ -259,4 +265,4 @@ ws.freeze_panes='C2'
 for w in wb.worksheets:
     w.sheet_view.zoomScale=110
     w.page_setup.orientation='landscape'; w.page_setup.paperSize=9; w.page_setup.fitToWidth=1; w.page_setup.fitToHeight=0; w.sheet_properties.pageSetUpPr.fitToPage=True
-out='Terminal simulator parameters v5.8.xlsx'; wb.save(out); print(out)
+out=f'PaxTwin parameters v{VER}.xlsx'; wb.save(out); print(out)

@@ -1,6 +1,6 @@
 # Architecture (v5)
 
-One simulator, three ways to run it, built from modules that share one scenario file.
+PaxTwin: one simulator, three ways to run it, built from modules that share one scenario file.
 
 ```
                 ┌──────────────────────── apps/web (the user interface) ────────────────────────┐
@@ -43,10 +43,13 @@ One simulator, three ways to run it, built from modules that share one scenario 
 | `packages/core/src` | `kernel.ts`, `events.ts`, `module.ts`, `scenario.ts`, `store.ts`, `memory-store.ts`, `sync.ts`, `platform.ts` |
 | `packages/store/src/sqlite.ts` | The library on SQLite (WAL mode). |
 | `packages/modules/*` | One folder per module. `finance` works; the others fix interfaces for the specs in `docs/specs`. |
-| `apps/web` | The interface: `index.html` and `src/*.ts` (app, gfx, report, drawing, flowmap, worker, kernel), bundled to `app.js` and `worker.js`. |
+| `apps/web` | The interface: `index.html` and `src/*.ts`, bundled to `app.js` and `worker.js`. `app.ts` holds the 3D scene, views, input, the run controls and start-up; `state.ts` the shared state (`store`); `util.ts` small helpers; `version.ts` the name, build and release; `guide.ts` Getting started; `panels/*` one file per panel (design, schedule, passengers, operations, results, templates, problems, optimizer, library); `files.ts` saving, opening, reports, drawings, recording and the workbook import; `flowmap-view.ts` the flow map; and gfx, report, drawing, flowmap, worker, kernel. |
 | `apps/desktop/src` | `main.ts` (window, `app://` scheme, menus, IPC, library, sync), `preload.ts`, `runner.ts`. |
 | `apps/server` | `src/server.ts`, `openapi.yaml`. |
 | `tools/build.mjs` | Builds `dist/web`, `dist/desktop`, `dist/server`, `build/tests` with esbuild. |
+| `tools/public-copy.mjs` | Makes the public copy of a release (see *Going public* in docs/SNAPSHOT.md). |
+| `tools/compare_seeds.js`, `tools/compare_engines.js` | Compare two engine builds: over many seeds of the sample day, or byte for byte. |
+| `tools/rimea.js` | The RiMEA verification tests; writes docs/RIMEA.md. |
 | `tests/*.test.ts` | Kernel, library, server and sync tests. |
 
 ## Commands
@@ -62,7 +65,7 @@ npm run dist:win         # Windows installer (run on Windows, or on a CI runner 
 
 ## TypeScript
 
-Everything is TypeScript. The engine was split into modules by a script (`tools/split_engine.py`, kept as the record) and checked by running full days with the old and the new engine: the results are byte-identical. Engine and interface compile with loose settings (`strict: false`), the shared packages with `strict: true`. Next: turn on `noImplicitAny` module by module, starting with util, geometry and catalogue, then type the Sim state; split `apps/web/src/app.ts` (3,300 lines) into panels once its shared state is moved into one store.
+Everything is TypeScript. The engine was split into modules by a script (`tools/split_engine.py`, kept as the record), and checked by running full days with the old and the new engine: the results are byte-identical. In build 5.9.0 the interface was split the same way (`tools/split_app.cjs`: shared variables into `state.ts`, functions into panel files, every statement that runs at start-up left in `app.ts` in its order, references resolved by the TypeScript compiler) and checked with the browser suite. Engine and interface compile with loose settings (`strict: false`), the shared packages with `strict: true`. Next: turn on `noImplicitAny` module by module, starting with util, geometry and catalogue, then type the Sim state and the interface store (`apps/web/src/state.ts`).
 
 ## Visualisation in the desktop app
 

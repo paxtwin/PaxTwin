@@ -4,8 +4,8 @@
 
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
-import { SCENARIO_SCHEMA, newerProject, stableJson } from '@tfs/core';
-import type { Change, Id, ListOptions, ParamSet, Project, ProjectStore, RunRecord, ScenarioVersion } from '@tfs/core';
+import { SCENARIO_SCHEMA, newerProject, stableJson } from '@paxtwin/core';
+import type { Change, Id, ListOptions, ParamSet, Project, ProjectStore, RunRecord, ScenarioVersion } from '@paxtwin/core';
 
 const now = () => new Date().toISOString();
 const SCHEMA_VERSION = 1;

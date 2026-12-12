@@ -145,6 +145,12 @@ export function Sim(scnIn, opts) {
   this.arrExitLv = exitsA.length ? lvOf(exitsA[0]) : this.exitLv;
   this.arrExitPts = exitsA.filter(x => lvOf(x) === this.arrExitLv).map(x => exitPoint(x, scn));
   this.fieldArrExit = this.arrExitPts.length ? this.mkF(this.arrExitLv, this.arrExitPts) : this.fieldExit;
+  // each exit door lets through a limited flow (people per second per metre of door; RiMEA test 9). With more than one
+  // door on the floor, each has its own flow field so people can choose a farther door when theirs is jammed (test 11)
+  const doors = (list, lv, all) => { const ds = list.filter(x => lvOf(x) === lv).map(x => ({ o: x, pt: exitPoint(x, scn), w: Math.max(0.6, +x.width || 1.5), next: -Infinity, crowd: 0, F: null, passed: 0 })); if (ds.length > 1) for (const d of ds) d.F = this.mkF(lv, [d.pt]); else for (const d of ds) d.F = all; return ds; };
+  this.exitDoors = doors(exitsD, this.exitLv, this.fieldExit);
+  this.arrExitDoors = exitsA.length ? doors(exitsA, this.arrExitLv, this.fieldArrExit) : this.exitDoors;
+  this.exitCrowdAt = -Infinity;
   this.entLv = scn.entrances.length ? lvOf(scn.entrances[0]) : firstLv;
   this.entPts = []; for (const e of scn.entrances) if (lvOf(e) === this.entLv) for (const f of [0.25, 0.5, 0.75]) this.entPts.push(entrancePoint(e, scn, f));
   this.fieldEnt = this.entPts.length ? this.mkF(this.entLv, this.entPts) : this.fieldExit;
@@ -262,7 +268,7 @@ Sim.prototype.step = function (dt) {
       case 'bye': if (t >= p.until) { p.state = 'walk'; } break;
       case 'inside': if (t >= p.until) this.leaveVenue(p); break;
       case 'vqueue': if (t >= this.goTime(p) - 8 * 60) { const v = p.venue, i = v.queue.indexOf(p); if (i >= 0) v.queue.splice(i, 1); p.wcQ = null; v.full++; this.admitToilet(v); p.x = v.door[0]; p.z = v.door[1]; this.nextVisit(p); } break;
-      case 'conn': this.stepConnWait(p); break;
+      case 'conn': this.stepConnWait(p, dt); break;
       case 'ride': this.stepRide(p); break;
       case 'claim': if (t >= p.until) this.pickUpBags(p); break;
       case 'split': this.stepSplit(p, dt); break;

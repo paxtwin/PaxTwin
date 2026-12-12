@@ -1,5 +1,5 @@
 {
-  "name": "@tfs/web",
+  "name": "@paxtwin/web",
   "version": "5.0.0",
   "private": true,
   "description": "The user interface (browser and Claude artifact; also the desktop app's window)"

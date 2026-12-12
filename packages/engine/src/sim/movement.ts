@@ -21,8 +21,14 @@ Sim.prototype.stepWalk = function (p, dt) {
   else if (goal === 'gspot') { tx = p.spot[0]; tz = p.spot[1]; tLv = p.spotLv; F = this.meetField; near = 10; radius = 0.6; onArrive = () => { p.state = 'await'; p.vx = p.vz = 0; p.awaitT = this.t; if (p.greeter) p.tReady = this.t; }; }
   else if (goal === 'meet') { const g2 = p.meet.g; if (!g2 || g2.state === 'gone') { p.goal = 'exit'; return; } if (p.meetFor !== g2) { p.meetFor = g2; p.spot = [g2.x, g2.z]; } tx = p.spot[0]; tz = p.spot[1]; tLv = g2.lv; F = this.meetField; near = 10; radius = 1.4; onArrive = () => this.greetNow(p); }
   else if (goal === 'claim') { tx = p.spot[0]; tz = p.spot[1]; tLv = p.spotLv; F = p.nav; near = 10; radius = 0.5; onArrive = () => this.arriveClaim(p); }
-  else if (goal === 'exit' && p.arr) { F = this.fieldArrExit; tLv = this.arrExitLv; let bd = Infinity; for (const e of this.arrExitPts) { const d = Math.hypot(e[0] - p.x, e[1] - p.z); if (d < bd) { bd = d; tx = e[0]; tz = e[1]; } } if (tx == null) { tx = p.x; tz = p.z; } radius = 1.3; onArrive = () => this.arrExit(p); }
-  else if (goal === 'exit') { F = this.fieldExit; tLv = this.exitLv; let bd = Infinity; for (const e of this.exitPts) { const d = Math.hypot(e[0] - p.x, e[1] - p.z); if (d < bd) { bd = d; tx = e[0]; tz = e[1]; } } if (tx == null) { tx = p.x; tz = p.z; } radius = 1.3; onArrive = () => { p.state = 'gone'; p.tExit = this.t; this.removed = true; this.done.push(p); }; }
+  else if (goal === 'exit') {
+    // the door this party heads for (the nearest, or a farther one when the near one is jammed), through which only
+    // so many people pass each second
+    const arr = !!p.arr, doors = arr ? this.arrExitDoors : this.exitDoors; tLv = arr ? this.arrExitLv : this.exitLv; radius = 1.3;
+    const door = this.chooseExit(p, doors, tLv);
+    if (door) { tx = door.pt[0]; tz = door.pt[1]; F = door.F; } else { tx = p.x; tz = p.z; F = arr ? this.fieldArrExit : this.fieldExit; }
+    onArrive = () => { if (door && !this.passExit(door, p)) { p.vx *= 0.5; p.vz *= 0.5; return; } p.exitDoor = null; if (arr) this.arrExit(p); else { p.state = 'gone'; p.tExit = this.t; this.removed = true; this.done.push(p); } };
+  }
   else { F = p.q.field; tx = p.q.g.entry[0]; tz = p.q.g.entry[1]; tLv = p.q.lv; onArrive = () => this.joinQueue(p); if (p.q.overflow.length) radius = this.overflowSlot(p.q, p.q.overflow.length)[4] + 1.2; }
   const same = tLv === p.lv;
   const d = Math.hypot(tx - p.x, tz - p.z);
@@ -32,7 +38,8 @@ Sim.prototype.stepWalk = function (p, dt) {
   // another floor: take the stairs, escalator or lift the flow field leads to
   if (!same) {
     const ports = this.portalsOf(F, p);
-    if (ports && k >= 0 && field) for (const po of ports) if (Math.hypot(po.entry[0] - p.x, po.entry[1] - p.z) < 1.1 && field.dist[k] <= po.seed + 4) { this.boardConnector(p, po); return; }
+    // join the queue for it on reaching its tail (people waiting stand in rows in front of it, not on one spot)
+    if (ports && k >= 0 && field) for (const po of ports) { const de = Math.hypot(po.entry[0] - p.x, po.entry[1] - p.z); if (de > 32) continue; const dw = de < 1.1 ? de : this.connDist(po, p.x, p.z); if (dw < Math.max(1.1, this.connTail(po) + 1.0) && field.dist[k] <= po.seed + dw / CELL + 4) { this.boardConnector(p, po); return; } }
   }
   // landside → airside: the goodbye with well-wishers happens on the way
   if (!p.escort && p.escortP && !p.byeDone && (goal === 'queue' || goal === 'exit') && (!p.cur || !this.isLand(p.cur.kind)) && same && field && k >= 0 && field.dist[k] < Infinity) {
@@ -84,12 +91,62 @@ Sim.prototype.stepWalk = function (p, dt) {
   else { dx = field.dir[2 * k]; dz = field.dir[2 * k + 1]; if (dx === 0 && dz === 0) { dx = (tx - p.x) / (dT || 1); dz = (tz - p.z) / (dT || 1); } }
   this.moveParty(p, dx, dz, dt, g);
 };
+// ---- exits: a flow limit per door, and choosing a farther door when the near one is jammed
+/** People per second this door lets through (RiMEA test 9: about 1.3–2 people per second per metre of door). */
+Sim.prototype.doorRate = function (d) { return Math.max(0.2, (+this.P.exitFlow || 1.5) * d.w); };
+/** Whether the party may pass the door now; if so the door is busy for the time its people take to go through. */
+Sim.prototype.passExit = function (d, p) {
+  const r = this.doorRate(d), t = this.t;
+  if (d.next > t + 1e-9) return false;
+  d.next = Math.max(d.next, t - 1 / r) + p.size / r; d.passed += p.size; // at most one second's worth can bunch through at once
+  return true;
+};
+/** How many people are heading for each door and are close to it (counted once a second). */
+Sim.prototype.countExitCrowds = function () {
+  if (this.t - this.exitCrowdAt < 1) return; this.exitCrowdAt = this.t;
+  for (const ds of [this.exitDoors, this.arrExitDoors]) for (const d of ds) d.crowd = 0;
+  for (const q of this.active) { const d = q.exitDoor; if (d && q.state === 'walk' && q.goal === 'exit' && Math.hypot(q.x - d.pt[0], q.z - d.pt[1]) < 10) d.crowd += q.size; }
+};
+/** The door a party walks to: first the nearest one. A share of people (params.exitSwitch) look again every few
+ *  seconds and go to a farther door when it is clearly quicker: the walk plus the wait for the people already in front
+ *  of it, a wait each person weighs differently. Who looks again, and how they weigh it, is decided by hashing, so it
+ *  changes nobody else. Nobody switches in the last few metres. */
+Sim.prototype.chooseExit = function (p, doors, lv) {
+  if (!doors.length) return null;
+  if (doors.length === 1) return (p.exitDoor = doors[0]);
+  const cur = p.exitDoor && doors.includes(p.exitDoor) ? p.exitDoor : null;
+  if (cur && this.t < (p.exitAt || 0)) return cur;
+  // only some people look for another door when theirs is jammed; the rest keep to the one they chose first
+  const h = (mix32(hashStr('exit:' + p.id)) >>> 0) / 4294967296;
+  if (cur && (p.exitSwitched || h >= (this.P.exitSwitch != null ? +this.P.exitSwitch : 0.4))) return cur; // and they switch once at most
+  if (cur && Math.hypot(cur.pt[0] - p.x, cur.pt[1] - p.z) < 3) return cur;
+  this.countExitCrowds();
+  const g = this.G(p.lv), k = g.idx(p.x, p.z), v = Math.max(0.3, p.speed || 1.2);
+  const patience = 0.5 + ((mix32(hashStr('exit2:' + p.id)) >>> 0) / 4294967296); // 0.5–1.5: how much the wait counts
+  let best = null, bc = Infinity, cc = Infinity;
+  for (const d of doors) {
+    const f = this.fld(d.F, p); const dist = f && k >= 0 && f.dist[k] < Infinity ? f.dist[k] * CELL : Math.hypot(d.pt[0] - p.x, d.pt[1] - p.z) + (p.lv === lv ? 0 : 30);
+    const ahead = Math.max(0, d.crowd - (d === cur ? p.size : 0));
+    const c = dist / v + (cur ? patience * ahead / this.doorRate(d) : 0); // the first choice is simply the nearest door
+    if (c < bc) { bc = c; best = d; }
+    if (d === cur) cc = c;
+  }
+  if (cur && !(bc < cc * 0.75 - 5)) best = cur; // keep to the door chosen unless the other is clearly quicker
+  if (cur && best !== cur) p.exitSwitched = true;
+  if (best !== cur) { // count the move at once, so the people deciding next see it (no herding to the other door)
+    const near = d => Math.hypot(d.pt[0] - p.x, d.pt[1] - p.z) < 10;
+    if (cur && near(cur)) cur.crowd = Math.max(0, cur.crowd - p.size);
+    if (near(best)) best.crowd += p.size;
+  }
+  p.exitDoor = best; p.exitAt = this.t + 2 + (p.id % 3);
+  return best;
+};
 Sim.prototype.moveParty = function (p, dx, dz, dt, g) {
   if (g.isBlocked(p.x, p.z)) { // standing up from a bench, or nudged into an obstacle: step out to the nearest free spot
     const k = g.nearestFree(p.x, p.z); if (k >= 0) { const nx = (k % g.cols + 0.5) * CELL, nz = (((k / g.cols) | 0) + 0.5) * CELL; if (Math.hypot(nx - p.x, nz - p.z) < 3) { p.x = nx; p.z = nz; } }
   }
   // separation from nearby parties on the same floor
-  let sx = 0, sz = 0, kr = 0;
+  let sx = 0, sz = 0, kr = 0, ahead = 0;
   const cs = this.hashCell, ci = (p.x / cs) | 0, cj = (p.z / cs) | 0, act = this.active, nx = this.hnext, off = (p.li || 0) * this.hcols * this.hrows;
   const rp = 0.45 + 0.15 * (p.size - 1) + (p.trolley ? 0.25 : 0);
   for (let j = cj - 1; j <= cj + 1; j++) for (let i = ci - 1; i <= ci + 1; i++) {
@@ -99,11 +156,15 @@ Sim.prototype.moveParty = function (p, dx, dz, dt, g) {
       const ex = p.x - q.x, ez = p.z - q.z, d = Math.hypot(ex, ez) || 0.01;
       const rq = 0.45 + 0.15 * (q.size - 1) + (q.trolley ? 0.25 : 0), R = rp + rq + 0.35;
       if (d < R) { const f = (R - d) / R; sx += ex / d * f; sz += ez / d * f; }
+      // people walking ahead (within 1.8 m, in a 120° cone): the crowd density in front sets the pace (RiMEA test 4).
+      // Only people on the move count: walking past people seated or standing at a venue or gate is not a crowd.
+      if (d < 1.8 && -(ex * dx + ez * dz) > 0.5 * d && (q.state === 'walk' || q.state === 'conn')) ahead += q.size;
       // someone coming the other way within a few metres: both drift to their right, so opposing streams form lanes
       if (d < 4 && (q.vx * dx + q.vz * dz) < -0.3 && (ex * dx + ez * dz) < 0) { kr += (4 - d) / 4; }
     }
   }
-  const sp = p.speed * (p.bodyF || 1); // held up when its people are held up
+  // held up when its people are held up, and slower in a dense crowd: Weidmann's speed for the density ahead
+  const sp = p.speed * (p.bodyF || 1) * densitySpeedF(ahead / CONE_AREA);
   if (kr > 0) { const k = Math.min(1, kr) * 0.35; sx += -dz * k; sz += dx * k; }
   // someone standing right in the way: step round them, mostly on the right
   const sl = Math.hypot(sx, sz);
@@ -112,7 +173,11 @@ Sim.prototype.moveParty = function (p, dx, dz, dt, g) {
   let vx = dx * sp + sx * 1.6, vz = dz * sp + sz * 1.6;
   const vl = Math.hypot(vx, vz); if (vl > sp * 1.1) { vx *= sp * 1.1 / vl; vz *= sp * 1.1 / vl; }
   p.vx += (vx - p.vx) * Math.min(1, dt * 5); p.vz += (vz - p.vz) * Math.min(1, dt * 5);
-  const nxp = p.x + p.vx * dt, nzp = p.z + p.vz * dt;
+  let mx = p.vx * dt, mz = p.vz * dt;
+  // bodies don't overlap: a step that would bring two people closer than they can stand is cut back to sliding past
+  // (about 6 people per m² at the closest; RiMEA tests 12 and 13)
+  if (mx || mz) { const m = this.noOverlap(p, mx, mz); mx = m[0]; mz = m[1]; if (!mx && !mz) { p.vx *= 0.5; p.vz *= 0.5; } }
+  const nxp = p.x + mx, nzp = p.z + mz;
   if (!g.isBlocked(nxp, nzp)) { p.x = nxp; p.z = nzp; }
   else if (!g.isBlocked(nxp, p.z)) { p.x = nxp; p.vz *= 0.5; }
   else if (!g.isBlocked(p.x, nzp)) { p.z = nzp; p.vx *= 0.5; }
@@ -120,23 +185,106 @@ Sim.prototype.moveParty = function (p, dx, dz, dt, g) {
   const hl = Math.hypot(p.vx, p.vz); if (hl > 0.15) { p.hx += (p.vx / hl - p.hx) * Math.min(1, dt * 6); p.hz += (p.vz / hl - p.hz) * Math.min(1, dt * 6); const n = Math.hypot(p.hx, p.hz) || 1; p.hx /= n; p.hz /= n; }
 };
 
+// Weidmann's fundamental diagram: walking speed against people per m², as a share of the free speed (1.34 m/s)
+const CONE_AREA = Math.PI * 1.8 * 1.8 / 3;
+export function densitySpeedF(rho) { if (rho <= 0.5) return 1; const v = 1 - Math.exp(-1.913 * (1 / rho - 1 / 5.4)); return Math.max(0.12, Math.min(1, v / (1 - Math.exp(-1.913 * (2 - 1 / 5.4))))); }
+/** Closest two people can stand, centre to centre: 0.42 m between single people (about 6.5 per m² packed); groups and
+ *  trolleys take more room. */
+const standGap = (p, q) => 0.42 + 0.15 * ((p.size - 1) + (q.size - 1)) + (p.trolley ? 0.2 : 0) + (q.trolley ? 0.2 : 0);
+const SOLID = { walk: 1, conn: 1, await: 1 };
+/** The step (mx, mz) with any part that would push into another person removed. */
+Sim.prototype.noOverlap = function (p, mx, mz) {
+  const cs = this.hashCell, act = this.active, nx = this.hnext, off = (p.li || 0) * this.hcols * this.hrows;
+  const x1 = p.x + mx, z1 = p.z + mz, ci = (x1 / cs) | 0, cj = (z1 / cs) | 0, squeeze = p.stuckN >= 2;
+  for (let pass = 0; pass < 2; pass++) {
+    let hit = false;
+    for (let j = cj - 1; j <= cj + 1; j++) for (let i = ci - 1; i <= ci + 1; i++) {
+      if (i < 0 || j < 0 || i >= this.hcols || j >= this.hrows) continue;
+      for (let o = this.hhead[off + j * this.hcols + i]; o >= 0; o = nx[o]) {
+        const q = act[o]; if (q === p || !SOLID[q.state] || q.host === p || p.host === q || q.lv !== p.lv) continue;
+        if (squeeze && q.vx * mx + q.vz * mz < 0) continue; // stuck head to head (along a wall): squeeze past someone coming the other way
+        const ex = p.x + mx - q.x, ez = p.z + mz - q.z, dNew = Math.hypot(ex, ez), gap = standGap(p, q);
+        if (dNew >= gap) continue;
+        const ox = p.x - q.x, oz = p.z - q.z, dOld = Math.hypot(ox, oz);
+        if (dNew >= dOld - 1e-6) continue; // moving apart, or already this close: no worse
+        // remove the part of the step that goes towards q
+        const nxn = ox / (dOld || 1), nzn = oz / (dOld || 1), into = -(mx * nxn + mz * nzn);
+        if (into > 0) { mx += nxn * into; mz += nzn * into; hit = true; }
+      }
+    }
+    if (!hit) return [mx, mz];
+  }
+  // still pressing into someone after two tries: stand still this step
+  for (let j = cj - 1; j <= cj + 1; j++) for (let i = ci - 1; i <= ci + 1; i++) {
+    if (i < 0 || j < 0 || i >= this.hcols || j >= this.hrows) continue;
+    for (let o = this.hhead[off + j * this.hcols + i]; o >= 0; o = nx[o]) {
+      const q = act[o]; if (q === p || !SOLID[q.state] || q.host === p || p.host === q || q.lv !== p.lv || (squeeze && q.vx * mx + q.vz * mz < 0)) continue;
+      const dNew = Math.hypot(p.x + mx - q.x, p.z + mz - q.z), dOld = Math.hypot(p.x - q.x, p.z - q.z);
+      if (dNew < standGap(p, q) && dNew < dOld - 1e-6) return [0, 0];
+    }
+  }
+  return [mx, mz];
+};
+
 // ---- stairs, escalators, lifts
 Sim.prototype.boardConnector = function (p, po) {
   p.state = 'conn'; p.conn = { c: po.c, dir: po.dir, po, t: this.t }; p.vx = p.vz = 0; po.c.wait[po.dir].push(p);
+  // a place in the crowd waiting for it: the free place nearest to where they are, at the back of the crowd
+  const Q = this.connQ(po); let best = -1, bd = Infinity;
+  for (let i = 0; i < Q.n; i++) { if (Q.occ[i] || Q.wd[i] > Q.tail + 1.5) continue; const d = Math.hypot(Q.x[i] - p.x, Q.z[i] - p.z); if (d < bd) { bd = d; best = i; } }
+  p.cslot = best; if (best >= 0) { Q.occ[best] = p; if (Q.wd[best] > Q.tail) Q.tail = Q.wd[best]; }
 };
-Sim.prototype.stepConnWait = function (p) {
-  const cc = p.conn, c = cc.c, o = c.o, w = c.wait[cc.dir];
+// The crowd waiting for stairs, an escalator or a lift (one per connector and direction): places on a lattice 0.5 m apart
+// (about 4 people per m², dense but orderly), measured by walking distance from the entry, so the crowd backs up
+// along a corridor rather than through a wall; never beside or behind the entry. People take the nearest free place
+// at the back and move up into free places nearer the entry as those in front go.
+Sim.prototype.connQ = function (po) {
+  const c = po.c, cq = c.cq || (c.cq = {}); if (cq[po.dir]) return cq[po.dir];
+  const o = c.o, e = po.entry, g = this.G(po.dir === 'up' ? o.from : o.to), f = g.field([[e[0], e[1]]]), pts = [];
+  let ux = e[0] - o.x, uz = e[1] - o.z; const ul = Math.hypot(ux, uz) || 1; ux /= ul; uz /= ul;
+  const sp = 0.5, R = 30;
+  for (let j = -R / sp; j <= R / sp; j++) for (let i = -R / sp; i <= R / sp; i++) {
+    const a = i * sp + (j & 1 ? sp / 2 : 0), b = j * sp * 0.87, x = e[0] + ux * b - uz * a, z = e[1] + uz * b + ux * a;
+    if (g.isBlocked(x, z)) continue;
+    const k = g.idx(x, z), wd = k >= 0 ? f.dist[k] * CELL : Infinity;
+    if (!(wd <= R) || (b < 0.2 && Math.hypot(a, b) < 3)) continue;
+    pts.push([x, z, wd + Math.abs(a) * 0.05]);
+  }
+  pts.sort((m, n) => m[2] - n[2]); if (pts.length > 800) pts.length = 800; if (!pts.length) pts.push([e[0], e[1], 0]);
+  const n = pts.length, Q = { n, x: pts.map(q => q[0]), z: pts.map(q => q[1]), wd: pts.map(q => q[2]), nb: [], occ: new Array(n).fill(null), tail: 0, f, g };
+  for (let i = 0; i < n; i++) { const l = []; for (let k2 = 0; k2 < n; k2++) if (k2 !== i && Math.abs(Q.wd[k2] - Q.wd[i]) < 1.2 && Math.hypot(Q.x[k2] - Q.x[i], Q.z[k2] - Q.z[i]) < 0.8) l.push(k2); Q.nb.push(l); }
+  return (cq[po.dir] = Q);
+};
+/** Walking distance from the connector's entry to the back of the crowd waiting for it. */
+Sim.prototype.connTail = function (po) { const Q = this.connQ(po); return po.c.wait[po.dir].length ? Q.tail : 0; };
+/** Walking distance from a point to the connector's entry. */
+Sim.prototype.connDist = function (po, x, z) { const Q = this.connQ(po), k = Q.g.idx(x, z); return k >= 0 && Q.f.dist[k] < Infinity ? Q.f.dist[k] * CELL : Math.hypot(po.entry[0] - x, po.entry[1] - z); };
+Sim.prototype.leaveConnQ = function (p) {
+  const cc = p.conn; if (!cc || !(p.cslot >= 0)) return; const Q = this.connQ(cc.po); if (Q.occ[p.cslot] === p) Q.occ[p.cslot] = null; p.cslot = -1;
+  if (!cc.c.wait[cc.dir].length) Q.tail = 0; else { let t = 0; for (let i = 0; i < Q.n; i++) if (Q.occ[i] && Q.wd[i] > t) t = Q.wd[i]; Q.tail = t; }
+};
+Sim.prototype.stepConnWait = function (p, dt) {
+  const cc = p.conn, c = cc.c, o = c.o, w = c.wait[cc.dir], Q = this.connQ(cc.po);
+  // move up into a free place nearer the entry, and step to one's place
+  if (p.cslot >= 0) {
+    let to = -1, bw = Q.wd[p.cslot]; for (const i of Q.nb[p.cslot]) if (!Q.occ[i] && Q.wd[i] < bw - 0.05) { bw = Q.wd[i]; to = i; }
+    if (to >= 0) { Q.occ[p.cslot] = null; Q.occ[to] = p; p.cslot = to; }
+    if (dt) { const dx = Q.x[p.cslot] - p.x, dz = Q.z[p.cslot] - p.z, d = Math.hypot(dx, dz); if (d > 0.02) { const v = Math.min(d, (p.speed || 1.2) * 0.6 * dt); p.x += dx / d * v; p.z += dz / d * v; } }
+  }
   if (o.kind === 'lift') {
     if (this.t < c.dep[cc.dir]) return;
     // the car leaves: fill it in arrival order
     let load = 0; const go = [];
     while (w.length && load + w[0].size <= o.capacity) { const q = w.shift(); load += q.size; go.push(q); }
-    for (const q of go) this.startRide(q, o.cycle * 0.4);
+    for (const q of go) { this.leaveConnQ(q); this.startRide(q, o.cycle * 0.4); }
     while (c.dep[cc.dir] <= this.t) c.dep[cc.dir] += o.cycle;
     return;
   }
-  if (w[0] !== p || this.t < c.next[cc.dir]) return;
-  w.shift(); c.next[cc.dir] = this.t + o.headway * p.size * (p.trolley ? 2 : 1);
+  // stairs and escalators take whoever stands nearest the entry (worked out once a step)
+  const fr = c.front || (c.front = {}); let F = fr[cc.dir];
+  if (!F || F.t !== this.t) { let b = null, bw = Infinity; for (const q of w) { const d = q.cslot >= 0 ? Q.wd[q.cslot] : 1e6 + w.indexOf(q); if (d < bw) { bw = d; b = q; } } F = fr[cc.dir] = { t: this.t, p: b }; }
+  if (F.p !== p || this.t < c.next[cc.dir]) return;
+  w.splice(w.indexOf(p), 1); F.t = -1; this.leaveConnQ(p); c.next[cc.dir] = this.t + o.headway * p.size * (p.trolley ? 2 : 1);
   // stairs: the walker's own pace along the sloped length, about 60 % of it going up and 85 % going down (RiMEA tests 2 and 3);
   // escalators move at their own speed
   if (o.kind === 'stairs') { const rise = Math.abs((this.elev[o.to] || 0) - (this.elev[o.from] || 0)), slope = Math.hypot(o.len, rise), f = cc.dir === 'up' ? (+o.upF || 0.6) : (+o.downF || 0.85); this.startRide(p, slope / Math.max(0.2, (p.speed || 1.3) * f)); }

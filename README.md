@@ -1,6 +1,6 @@
-# Terminal flow simulator
+# PaxTwin
 
-Passenger-flow simulation for small airport terminals (under about 2 million passengers a year): design a
+Passenger flow simulator for small and regional airports (under about 2 million passengers a year): design a
 layout, simulate a day person by person, compare layouts, print technical drawings, and report to the board.
 
 - **Web:** `npm run start:web` (also runs as a Claude artifact).
@@ -22,6 +22,8 @@ Documentation: `docs/ARCHITECTURE.md` (how it fits together), `docs/MODULE-SDK.m
 Until the first public release, versions are build numbers (5.8.0 and so on), not releases. From the first
 release, releases are named R1, R1.1, R2, …; the build number stays in use underneath (in the app's About box,
 the CHANGELOG and the git tags), so every release also names the build it was made from, e.g. *R1 (build 5.9.0)*.
+Both live in `package.json` (`version`, and `release` once there is one); the build puts them into the app, the
+installer names and the workbook.
 
 ## How it is built
 

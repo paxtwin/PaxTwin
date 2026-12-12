@@ -1,5 +1,5 @@
 // RiMEA test harness: builds the guideline's geometries as small scenarios, places walkers, measures.
-const S = require('../packages/engine/dist/engine.js');
+const S = require(process.env.PAXTWIN_ENGINE ? require('path').resolve(process.env.PAXTWIN_ENGINE) : '../packages/engine/dist/engine.js'); // PAXTWIN_ENGINE: compare another build
 function scenario({ w, d, walls = [], exits, levels, connectors = [], detail = 'people', seed = 1 }) {
   const s = S.defaultScenario();
   Object.assign(s, { name: 'RiMEA', hall: { w, d, h: 4, facade: 'solid', outerWalls: true }, walls: walls.map((pts, i) => ({ id: 'W' + i, kind: 'wall', level: pts.level || 'L0', points: pts.points || pts, thickness: 0.2 })),
