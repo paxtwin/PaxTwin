@@ -137,7 +137,10 @@ Sim.prototype.stepConnWait = function (p) {
   }
   if (w[0] !== p || this.t < c.next[cc.dir]) return;
   w.shift(); c.next[cc.dir] = this.t + o.headway * p.size * (p.trolley ? 2 : 1);
-  this.startRide(p, o.len / (o.speed || 0.5));
+  // stairs: the walker's own pace along the sloped length, about 60 % of it going up and 85 % going down (RiMEA tests 2 and 3);
+  // escalators move at their own speed
+  if (o.kind === 'stairs') { const rise = Math.abs((this.elev[o.to] || 0) - (this.elev[o.from] || 0)), slope = Math.hypot(o.len, rise), f = cc.dir === 'up' ? (+o.upF || 0.6) : (+o.downF || 0.85); this.startRide(p, slope / Math.max(0.2, (p.speed || 1.3) * f)); }
+  else this.startRide(p, o.len / (o.speed || 0.5));
 };
 Sim.prototype.startRide = function (p, dur) {
   const cc = p.conn, c = cc.c, po = cc.po; c.riders[cc.dir] += p.size; c.waits.push(this.t - cc.t);

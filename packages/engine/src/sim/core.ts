@@ -66,7 +66,7 @@ export function Sim(scnIn, opts) {
   }
   // flights: boarding timeline and gate assignment
   this.ft = {}; this.gateOf = {}; this.fp = {}; for (const f of scn.flights) this.fp[f.id] = flightParams(scn, f);
-  const gates = scn.stations.filter(o => o.kind === 'gate' && o.active !== false);
+  const gates = scn.stations.filter(o => o.kind === 'gate' && o.active !== false && o.use !== 'arr'); // a gate set to arrivals only takes no boarding
   const zoneOf = (x, z, lv) => nearestZone(scn.zones.filter(zn => lvOf(zn) === lv), x, z);
   const gateUse = {}; gates.forEach(g => { gateUse[g.id] = []; });
   for (const f of scn.flights.slice().sort((a, b) => hm(a.std) - hm(b.std))) {
@@ -176,7 +176,7 @@ Sim.prototype.crowdLines = function (scn, A) {
   this.crowdAt = {}; this.crowdFail = {};
   const P = this.P, maxL = Math.max(2, +P.crowdLineLen || 4.5);
   for (const o of scn.stations) {
-    if (o.kind !== 'gate' || o.active === false || o.priority || scn.queues.some(q => q.kind === 'board' && !q.priority && (q.targets || []).includes(o.id))) continue;
+    if (o.kind !== 'gate' || o.active === false || o.priority || o.use === 'arr' || scn.queues.some(q => q.kind === 'board' && !q.priority && (q.targets || []).includes(o.id))) continue;
     const g = this.G(lvOf(o)), n = Math.max(1, o.positions | 0), y0 = o.d / 2 + 1.0; // a step in front of where people stand to scan
     // a line from (lx, y0) outward, fanning out by ang; cut short before a wall, seat or unit
     const line = (id, name, lx, ang, mode) => {

@@ -1,0 +1,112 @@
+{
+ "version": "5.7.0",
+ "date": "2026-12-12",
+ "quick": false,
+ "results": [
+  {
+   "id": "T1",
+   "name": "Walking speed in a corridor",
+   "criterion": "40 m at 1.33 m/s in 26–34 s",
+   "result": "31 s",
+   "pass": true
+  },
+  {
+   "id": "T2",
+   "name": "Walking speed on stairs, up",
+   "criterion": "10 m along the stairs at 1.33 m/s in 10.84–14.17 s",
+   "result": "12.5 s",
+   "pass": true
+  },
+  {
+   "id": "T3",
+   "name": "Walking speed on stairs, down",
+   "criterion": "10 m along the stairs at 1.33 m/s in 7.22–9.44 s",
+   "result": "8.8 s",
+   "pass": true
+  },
+  {
+   "id": "T4",
+   "name": "Fundamental diagram",
+   "criterion": "",
+   "result": "not run: needs a ring corridor where people walk round for ever; the simulator has no such endless corridor yet",
+   "pass": null
+  },
+  {
+   "id": "T5",
+   "name": "Reaction times",
+   "criterion": "",
+   "result": "not run: evacuation alarms and reaction times are not part of the model (passengers react to boarding calls instead)",
+   "pass": null
+  },
+  {
+   "id": "T6",
+   "name": "Round a corner",
+   "criterion": "20 people turn the corner without passing through the walls",
+   "result": "0 positions inside a wall (largest overlap 0.00 m); all out after 20 s",
+   "pass": true
+  },
+  {
+   "id": "T7",
+   "name": "Walking speeds of the population",
+   "criterion": "speeds within the guideline table: 0.46 (reduced mobility) to 1.61 m/s",
+   "result": "1943 parties: 0.82–1.44 m/s, mean 1.22",
+   "pass": true
+  },
+  {
+   "id": "T8",
+   "name": "Parameter analysis",
+   "criterion": "",
+   "result": "not run: a sensitivity study rather than a pass/fail test; repeat runs give the spread of results",
+   "pass": null
+  },
+  {
+   "id": "T9",
+   "name": "Leaving a large room (four exits, then two)",
+   "criterion": "time with four exits ÷ time with two between 0.4 and 0.6; and (our check) no more than 2 people per second per metre of door",
+   "result": "1000 people: 35 s with four exits, 42 s with two, ratio 0.83; 7.1 people/s per metre of door",
+   "pass": false
+  },
+  {
+   "id": "T10",
+   "name": "Assigned exit routes",
+   "criterion": "",
+   "result": "not run: people go to the nearest exit; assigning each person an exit is not part of the model",
+   "pass": null
+  },
+  {
+   "id": "T11",
+   "name": "Choice of exit",
+   "criterion": "exit 1 used more than exit 2, and exit 2 by at least 20 %",
+   "result": "exit 1: 1000, exit 2: 0 (0 %)",
+   "pass": false
+  },
+  {
+   "id": "T12",
+   "name": "Effect of a bottleneck",
+   "criterion": "crowding before the bottleneck (room 1), not after it (room 2); and (our check) never more than 6.25 people/m², where real crowds stop",
+   "result": "highest density: room 1 13 people/m², room 2 0 people/m²",
+   "pass": false
+  },
+  {
+   "id": "T13",
+   "name": "Jam in front of stairs",
+   "criterion": "more than 3 people/m² at the room exit and in front of the stairs; and (our check) never more than 6.25",
+   "result": "highest density: room exit 6, in front of the stairs 13 people/m²",
+   "pass": false
+  },
+  {
+   "id": "T14",
+   "name": "Route choice over two floors",
+   "criterion": "",
+   "result": "not run: not built yet",
+   "pass": null
+  },
+  {
+   "id": "T15",
+   "name": "A large crowd round a corner",
+   "criterion": "",
+   "result": "not run: not built yet",
+   "pass": null
+  }
+ ]
+}

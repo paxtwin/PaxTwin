@@ -42,7 +42,7 @@ Three crowd tests (packages/engine/test/crowd.test.js): with no boarding queues 
 
 Six priority tests (packages/engine/test/priority.test.js): priority passengers are about the airlines' priority share and, in group boarding, exactly the priority group; a fast-track security lane with its own queue serves only priority passengers, nobody skips security, and priority waits fall below a third of the others'; a priority-only check-in desk serves only priority passengers; a narrow priority boarding lane at a gate takes the priority passengers while the rest board through loose crowds; priority-only lounge and shop admit only priority passengers and the lounge is used; the layout check warns when every security unit is priority only.
 
-The engine is TypeScript (packages/engine/src) and the tests run against the built engine (dist/engine.js), so `npm run test:engine` builds it first. 56 tests (two shape tests in packages/engine/test/shapes.test.js: a 4 m round column blocks a circle, less than a square and not its corners; a closed oval wall of 60 short pieces blocks its ring and not its inside, and a morning runs normally around it).
+The engine is TypeScript (packages/engine/src) and the tests run against the built engine (dist/engine.js), so `npm run test:engine` builds it first. 56 tests (two shape tests in packages/engine/test/shapes.test.js: a 4 m round column blocks a circle, less than a square and not its corners; a closed oval wall of 60 short pieces blocks its ring and not its inside, and a morning runs normally around it). Four gate tests (packages/engine/test/gates.test.js): a gate set to both takes arrivals when no departure boards there; an arrivals-only gate takes no departures; a forced clash is reported; the sample has no security or border gap and has both once its walls are removed; a later start shifts departing passengers by the minutes set. Three RiMEA checks (packages/engine/test/rimea.test.js): tests 1, 2–3 and 6. 63 tests.
 
 ## Type check
     npm run typecheck
@@ -72,3 +72,9 @@ v5.5 adds priority: a security lane and a queue set to priority only on their ca
 v5.6 adds clicking a passenger: real mouse clicks on a person in a queue in the plan and in 3D open their card (the right member of the party), which names who they are, what they carry, their walking pace, passport and what they are doing; the camera stays put; Follow them follows; Esc closes. 88 checks.
 
 v5.7 adds shapes and labels: a round or oval wall from two real clicks and resized on its card (stays centred), a curved wall through three clicks (passes through the middle click), a round column, the oval wall and the curved wall blocking walking with the oval's inside open, and labels by type (none, then only gates, from the Design rail; all again from Simulate). 94 checks.
+
+v5.8 adds layers (only building and equipment; a hidden queue can't be clicked), the gate card's Used for, the later-start setting and no security or border gap in the sample. 99 checks.
+
+## RiMEA
+    npm run rimea
+Runs the RiMEA verification tests that apply to the walking model (about 10 minutes) and writes docs/RIMEA.md and docs/rimea.json. See that report for what passes and what doesn't.

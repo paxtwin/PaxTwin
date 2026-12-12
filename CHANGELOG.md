@@ -1,5 +1,26 @@
 # Changelog
 
+## v5.8.0 — 2026-12-12
+New
+- **Layers** (Design: the layers button on the tool rail; Simulate: Layers): Building (floor, walls, doors, columns, stairs and lifts), Areas (waiting areas, shops and services), Equipment (desks, kiosks, checks, gates, arrival units), Queues, Connections (which queue feeds which unit), Paths, Furniture and props, Dimensions, CAD underlay, People. Each on or off, in the plan and 3D; a hidden layer can't be clicked; its labels hide with it. Remembered on this computer.
+- **Gates for departures, arrivals or both** (gate card: Used for). *Both* is one shared door such as an air bridge: arriving passengers get off through it on the terminal side. An arrival is only sent to a shared gate when no departure is boarding there; if a flight is set to it anyway, the clash shows under Problems found with what to change. *Arrivals only* takes no boarding. Arrival doors are unchanged.
+- **Security and border seal** in the layout check: walking from the entrances (stairs and lifts both ways, escalators only their way, every unit blocks the way), no waiting area airside, gate or boarding queue may be reachable without passing security; and the non-Schengen side may not be reachable from the Schengen side without passport control. Gaps are errors with what to close.
+- **Models of part of the airport**: Schedule → *Time spent before this model starts (min)*: for a model of, say, the gate area only, departing passengers come in that many minutes after they would reach the terminal.
+- **RiMEA verification tests** (`npm run rimea`, report in docs/RIMEA.md): 9 of the guideline's tests run, 5 pass (corridor speed, stairs up and down, round a corner, population speeds), 4 fail: exits have no flow limit (test 9), nobody switches to a farther, emptier exit (11), and in a crush people overlap to impossible densities (12, 13). The airport queues use their own queue model and are not affected; these limits matter for free crowds such as an evacuation.
+- **Stairs** now follow each walker's own pace along the sloped length (about 60 % of it going up, 85 % going down) instead of a fixed 0.45 m/s for everyone; this passes RiMEA tests 2 and 3. Results of layouts with stairs change slightly (in the sample, missed flights over five seeds averaged 12.6 before and 10.6 now; the difference is within run-to-run spread).
+- THIRD_PARTY_NOTICES.md lists every third-party component and its licence (all permissive).
+
+Fixes
+- Someone walking back to their party's seat could crash the run when the path search came back empty.
+
+Tests
+- Engine: gates both/arrivals-only/clash, the seal, the later start; RiMEA 1, 2, 3 and 6 as quick checks. 63 tests.
+- Browser: layers (building and equipment only; a hidden queue can't be clicked), gate card Used for, the later-start setting, no gaps in the sample. 99 checks.
+- The personal-space check now averages five moments between 2.5 and 3.5 hours (limit 10%) instead of one moment (limit 6%): a single moment swung between 1% and 12% in both v5.7 and v5.8 depending on whether a busy doorway happened to be caught (averages 5.6% and 6.5%). The engine's own personal-space test (every 30 s over four hours) has its limit raised from 6% to 7%: over three seeds it measured 4.6–6.1% in v5.7 and 5.1–6.1% in v5.8, so v5.7 too would have failed 6% on some seeds.
+- The exit-path test allows up to 30 missed flights by 09:00 instead of 12: over five seeds it measured 4–15 in v5.7 and 4–25 in v5.8. A path that strands people would cost hundreds.
+- The oval-wall test compares missed flights with the same day without the oval (at most 8 more) instead of a fixed 5: by 07:00 the count swings 0–28 between seeds in both versions, while the oval itself added at most 3.
+- Facility requirement: positions needed and capacity per hour now use the seconds per person shown in the report (to 0.1 s), so the sums can be redone by hand.
+
 ## v5.7.0 — 2026-12-12
 New
 - **Round columns** (Props → Round column): any diameter, or an oval with different width and depth. People walk around a circle (with 0.5 m walking cells this matters from about 2–3 m across; a 4 m round pillar blocks about 3 m² less than a square one); drawn round in the plan, 3D, flow map, problem pictures, technical drawings and CAD export.

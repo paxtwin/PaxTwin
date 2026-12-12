@@ -55,7 +55,8 @@ test('exit paths: parties leaving the desks follow the drawn path, and only to w
   const s2 = fast(); s2.paths = [{ id: 'P2', level: 'L0', points: [[172, 4.2], [128, 4.2]], units: desks, next: 'claim' }];
   const sim2 = S.create(s2, {}); sim2.runUntil(S.hm('08:00'), 1e9);
   assert.equal(Object.values(sim2.pathUse || {}).reduce((a, b) => a + b, 0), 0);
-  const R = sim.results(); assert.ok(R.missedFlight <= 12, `missed ${R.missedFlight}`);
+  // missed flights by 09:00 here vary 4-25 by seed in both v5.7 and v5.8; a path that strands people would cost hundreds
+  const R = sim.results(); assert.ok(R.missedFlight <= 30, `missed ${R.missedFlight}`);
 });
 
 test('exit paths are preferred, not compulsory: shares follow, leave part-way, take their own way; per-path setting wins', () => {

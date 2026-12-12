@@ -250,6 +250,8 @@ Sim.prototype.tripLeaveLine = function (tr) {
   if (tr.admitted && tr.wcN) { v.inF -= tr.wcN[0]; v.inM -= tr.wcN[1]; tr.wcN = null; tr.admitted = false; }
   this.admitToilet(v);
 };
+// a path search can come back empty: then walk straight there
+const orRoute = (pa, fb) => (pa && pa.length ? pa : fb);
 Sim.prototype.stepTrip = function (p) {
   const tr = p.trip, v = tr.v, pos = tr.pos, dt = this.P.dt, sp = ((p.mem && p.mem[tr.m] && p.mem[tr.m].spd) || p.speed) * 0.95, g = this.G(p.lv);
   const step = (tx, tz) => { const dx = tx - pos.x, dz = tz - pos.z, d = Math.hypot(dx, dz); if (d < 0.05) return true; pos.hx = dx / d; pos.hz = dz / d; const st = Math.min(d, sp * dt); pos.x += dx / d * st; pos.z += dz / d * st; return d < 0.6; };
@@ -281,7 +283,7 @@ Sim.prototype.stepTrip = function (p) {
     if (this.t < tr.until && !hurry) return;
     v.inside -= 1; if (tr.wcN) { v.inF -= tr.wcN[0]; v.inM -= tr.wcN[1]; tr.wcN = null; this.admitToilet(v); } pos.x = v.door[0]; pos.z = v.door[1]; pos.walking = true; tr.state = 'back';
   } else if (tr.state === 'back') {
-    if (!tr.path) { tr.path = g.astar(pos.x, pos.z, tr.home.x, tr.home.z, 30000) || [[tr.home.x, tr.home.z]]; tr.pi = 0; }
+    if (!tr.path) { tr.path = orRoute(g.astar(pos.x, pos.z, tr.home.x, tr.home.z, 30000), [[tr.home.x, tr.home.z]]); tr.pi = 0; }
     while (tr.pi < tr.path.length - 1 && Math.hypot(tr.path[tr.pi][0] - pos.x, tr.path[tr.pi][1] - pos.z) < 0.5) tr.pi++;
     const tgt = tr.path[Math.min(tr.pi, tr.path.length - 1)];
     if (step(tgt[0], tgt[1]) && tr.pi >= tr.path.length - 1) { // back with the others

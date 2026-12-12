@@ -48,7 +48,7 @@ Sim.prototype.kpisPro = function (R) {
   const facility = Object.values<any>(by).filter(b => b.svcPax > 5 && !['board', 'claim'].includes(b.pkind)).map(b => {
     // seconds per person: busy time of the units of that kind over the people they served
     let busy = 0, pax = 0; for (const id in this.res) { const r = this.res[id]; if (r.pkind === (b.pkind === 'bp' ? 'manual' : b.pkind) && (r.flow === 'arr') === b.kind.startsWith('arr-')) { busy += r.busy || 0; pax += r.pax || 0; } }
-    const sPax = pax > 5 ? busy / pax : b.svc / b.svcPax, ph = this.posH[b.pkind === 'bp' ? 'manual' : b.pkind] || {};
+    const sPax = +(pax > 5 ? busy / pax : b.svc / b.svcPax).toFixed(1), ph = this.posH[b.pkind === 'bp' ? 'manual' : b.pkind] || {};
     const hours = Object.values<any>(b.hours).sort((x, y) => x.h - y.h).map(H => { const open = +(ph[H.h] || 0).toFixed(1), need = Math.max(H.demand ? 1 : 0, Math.ceil(H.demand * sPax / 3600 / 0.85)); return { hour: fmtT(H.h * 3600).slice(0, -3), demand: H.demand, served: H.served, open, need, capacity: Math.round(open * 3600 / sPax), short: need > open + 0.5 }; });
     const peak: any = hours.reduce((a, x) => x.demand > a.demand ? x : a, { demand: 0 });
     return { kind: b.kind, name: KIND_NAMES[b.pkind] || b.pkind, secPerPax: +sPax.toFixed(1), peakHour: peak.hour || null, peakDemand: peak.demand, hours };

@@ -36,7 +36,7 @@ Sim.prototype.buildArrivals = function () {
       const group = g0 == null ? 0 : (g0 ? 0 : 1 + Math.floor(rnd() * T.groups));
       // priority passengers (business class, frequent flyers, fast track): in group boarding they are the priority group, as before
       const pri = g0 != null ? g0 : share01('pri:' + f.id + ':' + out.length) < (al.priorityShare || 0);
-      out.push({ t: std - before * 60, f: f.id, al: f.airline, shape, route, etag, eu, egate: eu && rnd() < (P.egateShare || 0), group, pri, ignorer: rnd() < (al.ignoreShare || 0), react2: rnd(),
+      out.push({ t: std - before * 60 + (+P.upstreamMin || 0) * 60, f: f.id, al: f.airline, shape, route, etag, eu, egate: eu && rnd() < (P.egateShare || 0), group, pri, ignorer: rnd() < (al.ignoreShare || 0), react2: rnd(),
         lounge: rnd() < (al.loungeShare || 0), persona: null, prm: rnd() < (P.prmShare || 0), liftPref: rnd() < (P.liftShare || 0), vr: [rnd(), rnd(), rnd(), rnd()],
         speed: (1 - 0.15 * (shape.trolley ? 1 : 0) - 0.08 * (shape.size > 2 ? 1 : 0)) * P.walkSpeed * (0.85 + 0.3 * rnd()), react: rnd() });
       const a0 = out[out.length - 1]; a0.persona = this.pickPersona(a0);
@@ -47,9 +47,20 @@ Sim.prototype.buildArrivals = function () {
   return out;
 };
 
+// the side of the border a door is on: its own setting, or for a gate the waiting area around it
+Sim.prototype.doorArea = function (d) {
+  if (d.kind !== 'gate') return d.area || 'any';
+  const zs = this.scn.zones.filter(z => (z.level || this.scn.levels[0].id) === (d.level || this.scn.levels[0].id) && (z.kind === 'schengen' || z.kind === 'nonschengen'));
+  let best = null, bd = Infinity; for (const z of zs) { const dd = Math.hypot(z.x - d.x, z.z - d.z); if (dd < bd) { bd = dd; best = z; } } return best ? best.kind : 'any';
+};
+// a departure boarding at this gate between t0 and t1 (from the gate plan), or null
+Sim.prototype.gateBoarding = function (gid, t0, t1) {
+  for (const u of (this.gateFlights && this.gateFlights[gid]) || []) { const T = this.ft[u[2]]; if (T && T.start < t1 && T.close > t0) return u[2]; } return null;
+};
 Sim.prototype.setupArrivals = function () {
   const scn = this.scn;
-  this.doors = scn.stations.filter(o => o.kind === 'arrdoor' && o.active !== false);
+  // where arriving passengers get off: arrival doors, and gates set to arrivals or to both (a shared door such as an air bridge)
+  this.doors = scn.stations.filter(o => o.active !== false && (o.kind === 'arrdoor' || (o.kind === 'gate' && (o.use === 'arr' || o.use === 'both'))));
   this.carousels = scn.stations.filter(o => o.kind === 'carousel' && o.active !== false).map(o => {
     const lv = lvOf(o), g = this.G(lv), slots = [];
     // standing spots round the belt: a first row 0.7 m from its edge and a second row behind
@@ -79,13 +90,14 @@ Sim.prototype.buildArrivingPax = function () {
     // where they get off: the flight's own door, else the least busy door on the right side of the border
     let door = this.doors.find(d => d.id === f.door || (f.door && d.name === f.door));
     if (!door && this.doors.length) {
-      const want = sch ? 'schengen' : 'nonschengen', fits = this.doors.filter(d => (d.area || 'any') === want || d.area === 'any'), pool = fits.length ? fits : this.doors;
-      const busy = d => doorUse[d.id].filter(u => Math.abs(u - open) < 1800).length;
+      const want = sch ? 'schengen' : 'nonschengen', fits = this.doors.filter(d => { const a = this.doorArea(d); return a === want || a === 'any'; }), pool = fits.length ? fits : this.doors;
+      const busy = d => doorUse[d.id].filter(u => Math.abs(u - open) < 1800).length + (this.gateBoarding(d.id, open, open + 1200) ? 100 : 0); // a shared gate busy with boarding is a last resort
       door = pool.slice().sort((a, b) => busy(a) - busy(b) || doorUse[a.id].length - doorUse[b.id].length)[0];
     }
     const st = this.arrStats[f.id] = { pax: 0, sta, open, door: door ? door.id : null, carousel: null, bags: 0, firstBag: null, lastBag: null, firstOut: null, lastOut: null, times: [], bagWaits: [], customs: 0 };
     if (!door) continue; // nowhere for them to get off
     doorUse[door.id].push(open); this.doorOf[f.id] = door.id;
+    { const b = door.kind === 'gate' && this.gateBoarding(door.id, open, open + 1200); if (b) (this.prob.clash || (this.prob.clash = [])).push({ key: 'clash:' + door.id + ':' + f.id, type: 'clash', id: door.id, name: door.name || door.id, kind: 'gate', lv: lvOf(door), x: door.x, z: door.z, r: 10, t0: open, t1: open + 1200, peakT: open, value: 1, unit: 'flights', arr: f.id, dep: b }); }
     const total = Math.round(flightPax(scn, f) * (P.demandScale || 1)), rate = Math.max(1, +fp.deboardRate || 18) / 60;
     let left = total, cum = 0; const parties = [];
     while (left > 0) {
