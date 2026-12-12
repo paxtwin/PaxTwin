@@ -48,6 +48,8 @@ This file is internal: it stays in the private repository and is left out of the
     engine, the scenario file, the kernel and the design system. Never a separate codebase per product.
   - **Market only what works:** no module is announced before it runs on the sample airport.
   - **UX first:** simplicity of use is the differentiator; every module follows `docs/specs/ux-modules.md`.
+  - **Bare start screen** (2026-12-12): open, try the sample, recent files. No questions or module cards; help
+    lives inside the workspaces.
 - **Focus on airports.** Stay a light, easy, enterprise-ready tool for small and regional airports, not a game. Other venues
   (concerts, fairs) are out of scope for now.
 - **Name: PaxTwin.** No conflicting trademark was found in WIPO's brand database for classes 9 and 42. An EU trademark
@@ -106,7 +108,10 @@ nearly doubled missed flights. Always run `tools/compare_seeds.js` with 20 seeds
      Arial (add the font file and its licence; get it from github.com/hikikomori82/osifont); black on white by
      default with colour as an option (now blue dimensions, red belts, green paths); scales 1:20, 1:50, 1:100, 1:200,
      1:500, 1:1000, 1:2000 only (drop 1:25 and 1:250); DXF with `$INSUNITS` and the layer names in the design system.
-2. **Interface, next steps.** A wording pass over every panel with an operations user; the store fields in
+2. **Interface, next steps.** First, align the app with `docs/specs/ux-modules.md` (rule 4 and *Screens*,
+   agreed 2026-12-12): replace the Getting started overlay with the bare start screen (logo, *Open airport*,
+   *Try the sample airport*, recent files that reopen in their last workspace, the one-line disclaimer), and bring
+   the top bar to the order in *Screens*. The Staff screens wait for Roster (priority 9). Then a wording pass over every panel with an operations user; the store fields in
    `apps/web/src/state.ts` are typed loosely (`any`) and should get real types; `app.ts` (~1,900 lines) still holds the
    3D view, selection and run controls and could be split further. Layouts under 1,000 px wide work but are cramped.
 3. **Walking model, remaining gaps.** At high density (4–5/m²) people walk faster than Weidmann says (test 4: 0.26 m/s
