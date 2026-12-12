@@ -1,10 +1,10 @@
 // Terminal flow engine — the simulation: set-up, one time step, run control.
-import { analyze } from '../analyze';
+import { analyze, queueCapacity } from '../analyze';
 import { OBJ_TYPES, PERSONAS, PKIND, RELIAB, flowOf, lvOf, parseHours, tplKey } from '../catalogue';
-import { benchSeats, connectorPts, counterServicePoints, entrancePoint, exitPoint, kioskServicePoint, nearestZone, stationPoints, venueDoor, zoneRect } from '../geometry';
+import { benchSeats, connectorPts, counterServicePoints, entrancePoint, exitPoint, kioskServicePoint, nearestZone, queueGeometry, stationPoints, venueDoor, zoneRect } from '../geometry';
 import { CELL } from '../grid';
 import { flightParams, normalize } from '../scenario';
-import { acceptsAirline, clone, fmtHM, hashStr, hm, mulberry32 } from '../util';
+import { acceptsAirline, clone, fmtHM, hashStr, hm, mix32, mulberry32, tf } from '../util';
 
 // ---------- engine ----------
 export function Sim(scnIn, opts) {
@@ -118,6 +118,9 @@ export function Sim(scnIn, opts) {
   // auto opening windows per airline
   this.win = {};
   for (const f of scn.flights) { const s = hm(f.std), fp = this.fp[f.id]; const w = this.win[f.airline] || (this.win[f.airline] = []); w.push([s - fp.ciOpen * 60, s - fp.ciClose * 60]); }
+  // a gate with no boarding queue: passengers bunch up loosely in front of its boarding-pass scanners, in one line
+  // down the middle or one line per scanner side (decided per flight); no barriers, nothing blocks walking
+  this.crowdLines(scn, A);
   // queues
   this.queues = scn.queues.map(q => {
     const g = A.geo[q.id];
@@ -169,6 +172,30 @@ export function Sim(scnIn, opts) {
   this.events = [];
 }
 
+Sim.prototype.crowdLines = function (scn, A) {
+  const P = this.P, maxL = Math.max(2, +P.crowdLineLen || 4.5);
+  for (const o of scn.stations) {
+    if (o.kind !== 'gate' || o.active === false || scn.queues.some(q => q.kind === 'board' && (q.targets || []).includes(o.id))) continue;
+    const g = this.G(lvOf(o)), n = Math.max(1, o.positions | 0), y0 = o.d / 2 + 1.0; // a step in front of where people stand to scan
+    // a line from (lx, y0) outward, fanning out by ang; cut short before a wall, seat or unit
+    const line = (id, name, lx, ang, mode) => {
+      let L = 0; for (let d = 0.5; d <= maxL; d += 0.5) { const w = tf(o, lx + Math.sin(ang) * d, y0 + Math.cos(ang) * d); if (g.isBlocked(w[0], w[1])) break; L = d; }
+      if (L < 2) return;
+      const q = { id, name, kind: 'board', level: o.level, x: o.x, z: o.z, rot: o.rot || 0, w: 0.9, path: [[lx + Math.sin(ang) * L, y0 + Math.cos(ang) * L], [lx, y0]], targets: [o.id], airlines: ['*'], loose: true, crowd: mode, auto: true };
+      const geo: any = queueGeometry(q); geo.belts = []; geo.posts = []; geo.loose = true;
+      A.geo[id] = geo; A.caps[id] = queueCapacity(scn, q, geo); scn.queues.push(q);
+    };
+    const nm = 'Gate ' + (o.name || o.id) + ' crowd';
+    line(o.id + '~c', nm, 0, 0, n > 1 ? 'one' : 'any');
+    if (n > 1) for (let i = 0; i < n; i++) { const lx = (i - (n - 1) / 2) * (o.w / n); line(o.id + '~c' + (i + 1), nm + ' ' + (i + 1), lx, Math.sign(lx) * 0.2, 'two'); }
+  }
+};
+// one line or one per scanner side, per flight (by hash, so it never changes who the passengers are)
+Sim.prototype.crowdMode = function (f) {
+  const c = this.crowdOf || (this.crowdOf = {});
+  if (c[f] == null) c[f] = ((mix32(hashStr('crowd:' + f)) >>> 0) / 4294967296) < (this.P.crowdOneLine ?? 0.4) ? 'one' : 'two';
+  return c[f];
+};
 Sim.prototype.G = function (lv) { return this.grids[lv] || this.grid; };
 Sim.prototype.connTime = function (c) { const o = c.o; return o.kind === 'lift' ? o.cycle * 0.5 + 15 : o.len / (o.speed || 0.5) + o.headway * 2; };
 // a target's flow field on every floor: the target floor directly, other floors through the connectors that lead towards it

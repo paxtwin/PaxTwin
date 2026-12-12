@@ -2,6 +2,7 @@
 import { queueDist } from '../geometry';
 import { CELL } from '../grid';
 import { Sim } from './core';
+import { hashStr, mix32 } from '../util';
 
 Sim.prototype.stepWalk = function (p, dt) {
   const g = this.G(p.lv); let tx, tz, F, tLv, near = 2.5, radius = 0.7, onArrive;
@@ -156,6 +157,7 @@ Sim.prototype.stepRide = function (p) {
 
 // spill-over stands in a half-ring blob in front of the queue entry, on free floor only
 Sim.prototype.overflowSlot = function (q, k) {
+  if (!q.slots && q.g.loose) q.slots = this.crowdSlots(q);
   if (!q.slots) {
     const e = q.g.entry, o = q.g.entryOut, ol = Math.hypot(o[0], o[1]) || 1, ux = o[0] / ol, uz = o[1] / ol, g = this.G(q.lv), out = [];
     for (let r = 0.7; r < 22 && out.length < 400; r += 0.85) {
@@ -164,7 +166,7 @@ Sim.prototype.overflowSlot = function (q, k) {
         const a = -Math.PI / 2 + Math.PI * i / n, c = Math.cos(a), sn = Math.sin(a);
         const x = e[0] + (ux * c - uz * sn) * r, z = e[1] + (uz * c + ux * sn) * r;
         if (g.isBlocked(x, z)) continue;
-        let inQ = false; for (const q2 of this.queues) if (q2 !== q && q2.lv === q.lv && queueDist(q2.o, x, z) < 0.4) { inQ = true; break; }
+        let inQ = false; for (const q2 of this.queues) if (q2 !== q && !q2.g.loose && q2.lv === q.lv && queueDist(q2.o, x, z) < 0.4) { inQ = true; break; }
         if (!inQ) out.push([x, z, -ux, -uz, r]);
       }
     }
@@ -173,6 +175,27 @@ Sim.prototype.overflowSlot = function (q, k) {
   }
   return q.slots[Math.min(k, q.slots.length - 1)];
 };
+// where people bunch up around a loose line at a gate: a loose lattice around the line's tail, nearest first;
+// never right beside the scanners (nobody jumps in at the front), and with two lines each crowd keeps to its side
+Sim.prototype.crowdSlots = function (q) {
+  const g = this.G(q.lv), path = q.g.path, head = path[path.length - 1], tail = q.g.entry;
+  const ul = Math.hypot(path[0][0] - head[0], path[0][1] - head[1]) || 1, ux = (path[0][0] - head[0]) / ul, uz = (path[0][1] - head[1]) / ul; // outward
+  const gate = q.targets[0] && q.targets[0].o, lines = this.queues.filter(o => o.g.loose && o.targets[0] === q.targets[0]);
+  let side = 0; if (q.o.crowd === 'two' && gate) { const c = gate; side = Math.sign((head[0] - c.x) * -uz + (head[1] - c.z) * ux); }
+  const near = (x, z) => lines.some(o => { const pp = o.g.path; for (let i = 1; i < pp.length; i++) if (segD(x, z, pp[i - 1], pp[i]) < 0.45) return true; return false; });
+  const out = [], sp = 0.75, R = 14;
+  for (let j = -R / sp; j <= R / sp; j++) for (let i = -R / sp; i <= R / sp; i++) {
+    const a = i * sp + (j & 1 ? sp / 2 : 0), b = j * sp * 0.87, h = (mix32(hashStr(q.o.id + ':' + i + ',' + j)) >>> 0) / 4294967296;
+    const x = tail[0] + ux * b - uz * a + (h - 0.5) * 0.3, z = tail[1] + uz * b + ux * a + ((h * 7) % 1 - 0.5) * 0.3;
+    const proj = (x - head[0]) * ux + (z - head[1]) * uz, lat = (x - head[0]) * -uz + (z - head[1]) * ux, r = Math.hypot(x - tail[0], z - tail[1]);
+    if (r > R || proj < 1.6 || (side && lat * side < -0.3) || g.isBlocked(x, z) || near(x, z)) continue;
+    out.push([x, z, -ux, -uz, r]);
+  }
+  out.sort((m, n) => m[4] - n[4]);
+  return out.length ? out.slice(0, 400) : [[tail[0], tail[1], -ux, -uz, 0]];
+};
+const segD = (x, z, a, b) => { const dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz || 1; let t = ((x - a[0]) * dx + (z - a[1]) * dz) / l2; t = Math.max(0, Math.min(1, t)); return Math.hypot(x - a[0] - t * dx, z - a[1] - t * dz); };
+
 Sim.prototype.stepOverflow = function (p, dt) {
   const s = this.overflowSlot(p.q, p.oslot); const dx = s[0] - p.x, dz = s[1] - p.z, d = Math.hypot(dx, dz);
   if (d > 0.05) { const v = Math.min(d, p.speed * 0.7 * dt); p.x += dx / d * v; p.z += dz / d * v; }

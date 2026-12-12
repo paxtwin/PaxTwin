@@ -1,5 +1,7 @@
 // Terminal flow engine — every person as a body, sampling for charts and comfort.
 import { pathAt } from '../geometry';
+// in a loose line people stand a little to either side, straightening out towards the scanner
+const qSway = p => { const g = p.q && p.q.g; return g && g.loose ? (p.qLat || 0) * Math.min(1, Math.max(0, g.len - p.s) / 2.5) : 0; };
 import { CELL } from '../grid';
 import { Sim } from './core';
 
@@ -23,8 +25,8 @@ Sim.prototype.sample = function () {
 // world positions of everything a party carries
 Sim.prototype.partyItems = function (p, cb) {
   if (p.state === 'queue') {
-    const g: any = p.q.g, f = p.formQ;
-    for (const it of f.items) { const a = pathAt(g, p.s - it.ds); cb(it.t, a[0] - a[3] * it.lat, a[1] + a[2] * it.lat, a[2], a[3], it); }
+    const g: any = p.q.g, f = p.formQ, sway = qSway(p);
+    for (const it of f.items) { const a = pathAt(g, p.s - it.ds), lat = it.lat + sway; cb(it.t, a[0] - a[3] * lat, a[1] + a[2] * lat, a[2], a[3], it); }
     return;
   }
   const f = p.formF, hx = p.hx, hz = p.hz, mp = p.memPos;
@@ -72,7 +74,7 @@ Sim.prototype.stepBodies = function (dt) {
         const m = it.m || 0, q = mp && mp[m];
         let x, z, hx, hz;
         if (q && q.hidden) { bs[m] = null; continue; }
-        if (p.state === 'queue') { const a = pathAt(p.q.g, p.s - it.ds); x = a[0] - a[3] * it.lat; z = a[1] + a[2] * it.lat; hx = a[2]; hz = a[3]; }
+        if (p.state === 'queue') { const a = pathAt(p.q.g, p.s - it.ds), lat = it.lat + qSway(p); x = a[0] - a[3] * lat; z = a[1] + a[2] * lat; hx = a[2]; hz = a[3]; }
         else if (q) { x = q.x; z = q.z; hx = q.hx; hz = q.hz; }
         else { const ds = it.ds - off; hx = p.hx; hz = p.hz; x = p.x - hx * ds - hz * it.lat; z = p.z - hz * ds + hx * it.lat; }
         let b = bs[m];

@@ -413,6 +413,16 @@ async def main():
             if 'Flow map' in (await E('__app.lastReport') or ''): break
         rep = await E('__app.lastReport') or ''
         check('HTML report has a flow map picture per floor', rep.count('alt="Flow map') >= 1 and 'data:image/jpeg' in rep, str(rep.count('alt="Flow map')))
+
+        # gates without a boarding queue: passengers bunch up loosely in front of the scanners
+        await E("__app.setFlowMap(false); __app.scn.queues = __app.scn.queues.filter(q => q.kind !== 'board'); __app.scn.params.detail = 'groups'; __app.resetSim()")
+        lv = await E("CheckinSim.analyze(__app.scn).warnings.filter(w => /no boarding queue/.test(w.msg)).map(w => w.level)")
+        check('a gate without a queue is a warning, not an error', len(lv) > 0 and all(x == 'warn' for x in lv), str(lv))
+        fld = await E("(()=>{const i=document.querySelector('#p-pax [data-k=\"params.crowdOneLine\"]'); if(!i) return null; i.value='100'; i.dispatchEvent(new Event('change',{bubbles:true})); return [__app.scn.params.crowdOneLine, !!document.querySelector('#p-pax [data-k=\"params.crowdLineLen\"]')]})()")
+        check('settings for gates without a queue (one-line share, line length) are offered and saved', fld and abs(fld[0] - 1) < 1e-9 and fld[1], str(fld))
+        await E("__app.scn.params.crowdOneLine = 0.4; __app.resetSim(); __app.sim.runUntil(CheckinSim.hm('07:00'), 1e9)")
+        cr = await E("(()=>{const sim=__app.sim; let b=0; for (const v of Object.values(sim.flightStats)) b+=v.boarded; return [b, sim.queues.filter(q=>q.o.loose && q.maxPax>0).length]})()")
+        check('without gate queues everyone still boards, through loose lines and crowds', cr[0] > 300 and cr[1] >= 2, str(cr))
         await E("document.getElementById('hModal').classList.remove('on')")
 
         check('no errors at the end', not errors, '; '.join(errors[:3]))

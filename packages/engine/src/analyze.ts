@@ -60,7 +60,7 @@ export function analyze(scnIn) {
       if (pk && pk !== q.kind) warnings.push({ level: 'warn', ids: [q.id, t], msg: 'Queue ' + (q.name || q.id) + ' (' + (KIND_NAMES[q.kind] || q.kind) + ') feeds ' + ((c || k || sn).name || t) + ', which is ' + (KIND_NAMES[pk] || pk) });
     }
   }
-  for (const g of (scn.stations || []).filter(o => o.kind === 'gate')) if (!scn.queues.some(q => q.kind === 'board' && (q.targets || []).includes(g.id))) warnings.push({ level: 'error', ids: [g.id], msg: 'Gate ' + g.name + ' has no boarding queue' });
+  for (const g of (scn.stations || []).filter(o => o.kind === 'gate')) if (!scn.queues.some(q => q.kind === 'board' && (q.targets || []).includes(g.id))) warnings.push({ level: 'warn', ids: [g.id], msg: 'Gate ' + g.name + ' has no boarding queue: passengers will bunch up loosely in front of its scanners (one line, or one per side)' });
   for (const z of scn.zones || []) for (const g of (scn.stations || []).filter(o => o.kind === 'gate')) void 0;
   if ((scn.flights || []).some(f => !f.schengen) && !(scn.stations || []).some(o => o.kind === 'passport' || o.kind === 'passport-eu' || o.kind === 'egate')) warnings.push({ level: 'warn', ids: [], msg: 'Non-Schengen flights but no passport control in the layout' });
   // reachability, level by level: from the entrance, or from where stairs, escalators and lifts arrive

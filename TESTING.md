@@ -38,7 +38,9 @@ Six template tests (packages/engine/test/templates.test.js): a service step of y
 
 Four tests for several days, problems and KPIs (packages/engine/test/kpis.test.js): times like 00:40+1 and the D2 clock; two days repeat the schedule, a flight limited to day 2 flies only then, hours apply each day and results come per day; a starved security queue is found with start, end, worst minute, a fix and a picture of that moment (and the normal layout is reported far less severely); IATA level of service grades, walking distance and the facility requirement.
 
-The engine is TypeScript (packages/engine/src) and the tests run against the built engine (dist/engine.js), so `npm run test:engine` builds it first. 45 tests.
+Three crowd tests (packages/engine/test/crowd.test.js): with no boarding queues the layout check only warns, everyone boards and the morning matches one with queues (boarded within 2 %, missed flights no more than 3 extra), at normal speed, through short loose lines without barriers; one line or one per scanner side as the share says (all one at 100 %, all two at 0 %, both at the default, the same every run); the crowd spots are never beside the scanners, not on anything that blocks walking, and keep to their line's side; people in a loose line are not ruler-straight.
+
+The engine is TypeScript (packages/engine/src) and the tests run against the built engine (dist/engine.js), so `npm run test:engine` builds it first. 48 tests.
 
 ## Type check
     npm run typecheck
@@ -60,3 +62,5 @@ v5.0 adds to the browser test: a dimension dragged with the mouse (12 m), an exi
 v5.2 adds: a unit type of your own (service step: name, place in the journey, who, share), a 3D model imported for it (size read from the file), the type in the palette, placed with a linked queue, the model drawn, moved to a free landside spot without layout errors; a whole-day run that opens the problem report with pictures by itself, passengers using the new step, level of service, walking and facility requirement in the results, the results tables as a CSV zip, and two repeat runs with 95 % ranges. The browser test serves the bundled build (dist/web). 72 checks.
 
 v5.3 adds the flow map: with it on, at least half of the middle of the view is black (under a tenth without), the heat is chosen and Save PNG appears; the PNG has a black background, white outlines and coloured footfall; switching to 3D turns it off; the HTML report has a flow map picture per floor. 76 checks.
+
+v5.4 adds gates without a boarding queue: a warning (not an error) in the layout check, the two settings offered and saved, and a morning without gate queues that boards everyone through loose lines. 79 checks.

@@ -218,7 +218,7 @@ export function defaultScenario() {
       bubble: 0.9, densityLimit: 1.0, minAisle: 2.0,
       targets: { manual: 20, bp: 15, sbd: 10, kiosk: 5, apv: 5, security: 10, egate: 5, 'passport-eu': 10, passport: 15, board: 15, oneway: 3, customs: 10, claim: 15 },
       escortShare: 0.2, escortMax: 3, farewellMin: 1, farewellMax: 4,
-      egateShare: 0.6, seatShare: 0.75, callReactMax: 4, earlyMax: 15,
+      egateShare: 0.6, seatShare: 0.75, crowdOneLine: 0.4, crowdLineLen: 4.5, callReactMax: 4, earlyMax: 15,
       needToilet: 0.28, needShop: 0.45, needFood: 0.4, personaMix: { business: 0.15, leisure: 0.45, shopper: 0.15, budget: 0.15, anxious: 0.1 }, prmShare: 0.02, liftShare: 0.04, guideCost: 0.75,
       // arrivals
       arrDoorOpen: 3, deboardRate: 18, bagFirst: 12, unloadRate: 25, arrBagShare: 0.55, arrBagsPerPax: 1.15, pickupSec: 15,

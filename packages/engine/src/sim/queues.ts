@@ -10,7 +10,7 @@ Sim.prototype.stepQueue = function (q, dt) {
   let pax = 0;
   for (let i = 0; i < q.list.length; i++) {
     const p = q.list[i];
-    const limit = i === 0 ? L : q.list[i - 1].s - q.list[i - 1].len - P.gap;
+    const limit = i === 0 ? L : q.list[i - 1].s - q.list[i - 1].len - P.gap - (q.g.loose ? 0.3 : 0); // a loose line keeps a little more distance
     const space = limit - p.s;
     if (p.moving) {
       if (space <= 0.02) { p.moving = false; p.v = 0; p.s = Math.min(p.s, limit); }

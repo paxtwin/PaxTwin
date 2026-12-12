@@ -28,6 +28,7 @@ Sim.prototype.chooseQueue = function (p, kinds) {
     if (kinds.indexOf(q.kind) < 0) continue;
     if (q.flow !== (p.arr ? 'arr' : 'dep')) continue;
     if (!acceptsAirline(q.o.airlines, p.al)) continue;
+    if (q.o.crowd && q.o.crowd !== 'any' && q.o.crowd !== this.crowdMode(p.f)) continue; // this flight forms the other kind of line
     let open = 0, any = false;
     for (const r of q.targets) {
       if (!this.targetFits(r, q.kind, p)) continue;
@@ -364,4 +365,5 @@ Sim.prototype.joinQueue = function (p) {
 Sim.prototype.tailSpace = function (q) { const last = q.list[q.list.length - 1]; return last ? last.s - last.len - this.P.gap : q.g.len; };
 Sim.prototype.enterPath = function (q, p) {
   p.state = 'queue'; p.s = Math.min(p.len, this.tailSpace(q)); p.v = 0; p.moving = true; p.rt = -1; q.list.push(p);
+  if (q.g.loose) p.qLat = ((mix32(hashStr('lat:' + p.id)) >>> 0) / 4294967296 - 0.5) * 1.1; // a loose line: people stand a little to either side
 };

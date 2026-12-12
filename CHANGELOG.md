@@ -1,5 +1,17 @@
 # Changelog
 
+## v5.4.0 — 2026-12-12
+New
+- **Gates without a boarding queue** now work, the way many small airports board without barriers: passengers bunch up loosely in front of the boarding-pass scanners. Per flight they form either one loose line down the middle or one per scanner side (share set under Passengers → Airside, default 40 % one line); the lines are short (4.5 m, cut before walls and seats), people in them stand a little to either side, and whoever doesn't fit stands around the end of the line, on its side, nearest first — never right beside the scanners. No barriers are drawn and nothing blocks walking. The layout check now warns about a gate without a queue instead of calling it an error.
+- Before: with no boarding queue nobody boarded, almost every passenger "missed" their flight and the run was 5 times slower.
+
+Unchanged
+- Layouts whose gates have boarding queues give byte-identical results to v5.3.0 (full day, groups; 4 hours, every person).
+
+Tests
+- Engine: three crowd tests (everyone boards and the day matches one with queues; one or two lines by the share set, same every run; crowd spots never beside the scanners and on their line's side; people in a loose line not ruler-straight). 48 tests.
+- Browser: the warning level, the two settings saved, a morning without gate queues boards everyone through loose lines. 79 checks.
+
 ## v5.3.0 — 2026-12-11
 New
 - **Flow map** (Simulate → plan view → Flow map): the floor as specialist pedestrian tools present it — black background, walls solid white, units outlined in white, entrances and exits in teal, only the heat map on top (dark purple → red → orange → pale yellow), no passengers, labels or furniture. Any heat kind: people per m² now, walked in the last 10 minutes, crowding or footfall over the run. Only the presentation changes; the run underneath still simulates every person and gives the same results. Pan, zoom, floors and Record work as usual; switching to 3D or Walk turns it off.
