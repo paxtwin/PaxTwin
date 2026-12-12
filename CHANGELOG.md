@@ -1,5 +1,7 @@
 # Changelog
 
+Versions before the first public release are build numbers. From the first release, releases are named R1, R1.1, R2, … and each names the build it was made from (see README).
+
 ## v5.8.0 — 2026-12-12
 New
 - **Layers** (Design: the layers button on the tool rail; Simulate: Layers): Building (floor, walls, doors, columns, stairs and lifts), Areas (waiting areas, shops and services), Equipment (desks, kiosks, checks, gates, arrival units), Queues, Connections (which queue feeds which unit), Paths, Furniture and props, Dimensions, CAD underlay, People. Each on or off, in the plan and 3D; a hidden layer can't be clicked; its labels hide with it. Remembered on this computer.
