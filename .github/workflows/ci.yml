@@ -1,13 +1,17 @@
-# CI: on every push, run every suite. If they all pass, build the Windows portable exe (kept 30 days as a run
-# artifact; on main also put on the "Latest build" pre-release, which only people with access to this private repo
-# can download). If a suite fails, Claude looks at the failure, fixes it on a new branch and opens a pull request
-# for a person to review; it never pushes to main. That step needs the ANTHROPIC_API_KEY repository secret and is
-# skipped without it.
+# CI: on every push, run every suite. If they all pass, build the Windows portable exe and test the compiled app the
+# way a person uses it (tools/exe-test.mjs: start screen, the window's File and Edit menus, the test terminal, play,
+# 3D, a whole day, then the app's own smoke test on the app and on the portable exe). The exe and screenshots are
+# kept 30 days with the run; from main the exe also goes on the "Latest build" pre-release (only people with access
+# to this private repo can download it). If anything fails, Claude looks at the failure, fixes it on a new branch and
+# opens a pull request for a person to review; it never pushes to main (needs the ANTHROPIC_API_KEY secret).
+# Every pull request, and every push to main, also gets a code review from another AI, OpenAI's (needs the
+# OPENAI_API_KEY secret; the model is the OPENAI_MODEL repository variable). Steps whose key is missing are skipped.
 name: CI
 
 on:
   push:
     branches: ['**']
+  pull_request:
   workflow_dispatch:
 
 concurrency:
@@ -20,10 +24,11 @@ permissions:
 jobs:
   test:
     name: Tests
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      CHROME: /usr/bin/google-chrome
+      CHROME: none   # use Playwright's own Chromium, the same browser as local runs
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -37,7 +42,8 @@ jobs:
         run: |
           npm ci
           pip install playwright pillow
-          sudo apt-get update -q && sudo apt-get install -y -q xvfb
+          python -m playwright install --with-deps chromium
+          sudo apt-get install -y -q xvfb
       # one after the other, as TESTING.md asks on small machines
       - name: Typecheck
         run: npm run typecheck
@@ -51,7 +57,7 @@ jobs:
         run: npm run test:desktop
 
   build-windows:
-    name: Windows exe
+    name: Windows exe, built and tested
     needs: test
     runs-on: windows-latest
     timeout-minutes: 30
@@ -76,6 +82,16 @@ jobs:
           v=$(node -p "require('./package.json').version")
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "file=dist/installers/PaxTwin $v portable.exe" >> "$GITHUB_OUTPUT"
+      - name: Test the compiled app
+        run: |
+          npm i --no-save playwright-core@1.63.0
+          node tools/exe-test.mjs dist/installers/win-unpacked/PaxTwin.exe --portable "${{ steps.exe.outputs.file }}" --shots exe-test-shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: app-test-screenshots
+          path: exe-test-shots
+          retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
           name: PaxTwin-${{ steps.exe.outputs.version }}-portable-exe
@@ -93,7 +109,7 @@ jobs:
 
   fix:
     name: Claude fixes a failure
-    needs: test
+    needs: [test, build-windows]
     if: failure() && !startsWith(github.ref_name, 'claude/ci-fix-')
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -104,7 +120,7 @@ jobs:
       id-token: write
     env:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-      CHROME: /usr/bin/google-chrome
+      CHROME: none   # use Playwright's own Chromium, the same browser as local runs
     steps:
       - name: Is there a key?
         id: key
@@ -128,7 +144,8 @@ jobs:
         run: |
           npm ci
           pip install playwright pillow
-          sudo apt-get update -q && sudo apt-get install -y -q xvfb
+          python -m playwright install --with-deps chromium
+          sudo apt-get install -y -q xvfb
           gh run view "$GITHUB_RUN_ID" --log-failed > ci-failure.log || true
           tail -c 60000 ci-failure.log > ci-failure-tail.log
       - uses: anthropics/claude-code-action@v1
@@ -141,7 +158,7 @@ jobs:
             A CI run on branch ${{ github.ref_name }} (commit ${{ github.sha }}) failed. The end of the failing log is in
             ci-failure-tail.log. Follow CLAUDE.md and docs/SNAPSHOT.md.
             1. Find the cause. Run the failing suite to reproduce it (npm run test:engine, test:core, test:ui or
-               test:desktop, or npm run typecheck).
+               test:desktop, or npm run typecheck; for the Windows app test, read tools/exe-test.mjs and the log).
             2. Fix the code, not the test, unless the test is wrong; if you change a test limit, write down why, as the
                snapshot's rules ask.
             3. Run the failing suite again, then the others the change touches.
@@ -149,3 +166,46 @@ jobs:
                push it and open a pull request into ${{ github.ref_name }} that says what failed, why and what you
                changed. Never push to main or to ${{ github.ref_name }} directly.
             If you cannot find or fix the cause, open an issue instead with what you found.
+
+  review:
+    name: Code review by OpenAI
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Is there a key?
+        id: key
+        run: |
+          if [ -n "$OPENAI_API_KEY" ]; then echo "ok=1" >> "$GITHUB_OUTPUT"; else echo "No OPENAI_API_KEY secret: skipping the review."; fi
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.ok
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        if: steps.key.outputs.ok
+        with:
+          node-version: 22
+      - name: Review and post it
+        if: steps.key.outputs.ok
+        run: |
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            base=${{ github.event.pull_request.base.sha }}; head=${{ github.event.pull_request.head.sha }}
+          else
+            base=${{ github.event.before }}; head=$GITHUB_SHA
+            git cat-file -e "$base" 2>/dev/null || base=$(git rev-parse "$head~1")
+          fi
+          node tools/ai-review.mjs "$base" "$head" > review.md
+          cat review.md >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            gh pr comment ${{ github.event.pull_request.number }} --body-file review.md
+          else
+            gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/comments" -F body=@review.md > /dev/null
+          fi

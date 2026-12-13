@@ -228,7 +228,10 @@ async def main():
         # follow a passenger in plan, then ride along in walk mode
         await E("__app.setView('plan')"); await pg.keyboard.press('f'); await pg.wait_for_timeout(1500)
         fid = await E('__app.follow && __app.follow.id')
-        pos = await E(f"(()=>{{const p=__app.findParty({fid or 0});return p?[p.x,p.z,__app.plan.cx,__app.plan.cz]:null}})()")
+        for _ in range(30):  # the camera glides to the passenger; on a slow machine (software 3D) that takes more frames
+            pos = await E(f"(()=>{{const p=__app.findParty({fid or 0});return p?[p.x,p.z,__app.plan.cx,__app.plan.cz]:null}})()")
+            if not pos or (abs(pos[0]-pos[2]) < 3 and abs(pos[1]-pos[3]) < 3): break
+            await pg.wait_for_timeout(500)
         card = await E("document.getElementById('follow').classList.contains('on') && document.querySelectorAll('#follow li').length")
         check('follow: plan camera centres on the passenger, card shows their steps', bool(fid) and pos and abs(pos[0]-pos[2]) < 3 and abs(pos[1]-pos[3]) < 3 and card and card >= 3, str(pos) + ' ' + str(card))
         await pg.click('#follow button[data-fl=walk]'); await E('__app.togglePlay()'); await pg.wait_for_timeout(2500); await E('__app.togglePlay()')
@@ -363,6 +366,9 @@ async def main():
 
         # record a few seconds of the 3D view
         await E("__app.setView('orbit')"); await E('__app.toggleRecord()'); await E('__app.togglePlay()'); await pg.wait_for_timeout(2500); await E('__app.togglePlay()'); await E('__app.toggleRecord()'); await pg.wait_for_timeout(1500)
+        for _ in range(30):  # the file is finished after the recorder stops; slower on a machine without a graphics card
+            if (await E('__app.recorded && __app.recorded.size') or 0) > 2000: break
+            await pg.wait_for_timeout(500)
         check('video recording of the view', await E('__app.recorded && __app.recorded.size') > 2000, str(await E('__app.recorded && __app.recorded.size')))
         await E("__app.setView('plan')")
 

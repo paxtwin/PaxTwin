@@ -185,6 +185,7 @@ async function smoke() {
     out.ok = true;
   } catch (e) { out.ok = false; out.error = String((e as Error)?.stack ?? e); }
   console.log('SMOKE ' + JSON.stringify(out));
+  if (env('SMOKE_OUT')) writeFileSync(env('SMOKE_OUT')!, JSON.stringify(out)); // a packaged Windows exe may have no console to print to
   app.exit(out.ok ? 0 : 1);
 }
 

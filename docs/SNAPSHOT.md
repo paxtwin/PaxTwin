@@ -6,7 +6,7 @@ That means the state line, the decisions, the priorities and anything else that 
 
 This file is internal: it stays in the private repository and is left out of the public copy (see *Going public*).
 
-## State (last updated 2026-12-12, build 5.9.2)
+## State (last updated 2026-12-13, build 5.9.2; GitHub now tests the compiled Windows app and gets a second-AI code review)
 - **Product:** PaxTwin, a passenger-flow simulator for small and regional airports (under about 2 million passengers a year).
   Its users are an airport's operations team, CEO and board. It runs in a browser, as an Electron desktop app with a local
   project library, and against an optional central server. The app, installer, workbook and docs now carry the name.
@@ -33,7 +33,7 @@ This file is internal: it stays in the private repository and is left out of the
 | What | Where |
 | --- | --- |
 | Code (private, working copy) | github.com/paxtwin/PaxTwin, branch `main` |
-| CI and the Windows exe to test | `.github/workflows/ci.yml`: every push runs every suite; if they pass, the portable exe is built (run artifact, 30 days; from main also the *Latest build* pre-release on GitHub). If a suite fails, Claude opens a fix pull request on `claude/ci-fix-<run>` (needs the `ANTHROPIC_API_KEY` repository secret; skipped without it). |
+| CI and the Windows exe to test | `.github/workflows/ci.yml`: every push runs every suite; if they pass, the portable exe is built (run artifact, 30 days; from main also the *Latest build* pre-release on GitHub). If a suite fails, Claude opens a fix pull request on `claude/ci-fix-<run>` (needs the `ANTHROPIC_API_KEY` repository secret; skipped without it). After the build, `tools/exe-test.mjs` tests the real exe on Windows (screenshots kept with the run); the release waits for it. Pull requests and pushes to main get a code review from OpenAI (`tools/ai-review.mjs`, secret `OPENAI_API_KEY`, optional variable `OPENAI_MODEL`; never blocks). |
 | Test terminal (fictional, three floors, every kind of unit; for trying changes) | `packages/engine/src/testterminal.ts`, `CheckinSim.testTerminal()`, File → *New test terminal*. Keep it free of layout errors and running a full day; its figures are invented. |
 | Company material: customer layouts, real airport data, business plan, sales | github.com/paxtwin/internal (private). Never put these in PaxTwin. |
 | Competitors, maturity and business model (Dec 2026) | paxtwin/internal `market/competitors-and-maturity.md`. Read it before product or priority decisions. |
