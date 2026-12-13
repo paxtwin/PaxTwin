@@ -32,6 +32,9 @@ async function drive() {
     page.on('pageerror', e => errors.push(String(e)));
     page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
     const E = (js, arg) => page.evaluate(js, arg);
+    // screenshots are for people to look at, not checks: without a graphics card (GitHub's Windows machines) one frame
+    // of the 3D view can take longer than Playwright's 30 s, so wait up to 2 minutes and carry on without the picture
+    const shot = path => page.screenshot({ path, timeout: 120000 }).catch(e => console.log('  (no screenshot ' + path + ': ' + String(e).split('\n')[0] + ')'));
     const menu = (top, label) => app.evaluate(({ Menu }, [top, label]) => {
       const m = Menu.getApplicationMenu().items.find(i => i.label === top), it = m && m.submenu.items.find(i => i.label === label);
       if (!it) throw new Error('no menu item ' + top + ' > ' + label); it.click(); return true;
@@ -41,7 +44,7 @@ async function drive() {
     check('the app starts and loads its interface', await until(() => E('!!window.__app && !!__app.scn'), 90000), errors.slice(0, 2).join('; '));
     check('it opens on the start screen, without the top bar', await E(`!document.getElementById('start').hidden && getComputedStyle(document.getElementById('top')).display === 'none'`));
     check('runs as the desktop app, with its build number', await E('!!window.desktop') && /^\d+\.\d+\.\d+/.test(await E('__app.version')));
-    await page.screenshot({ path: join(shots, '1-start.png') });
+    await shot(join(shots, '1-start.png'));
 
     const m = await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.map(i => ({ label: i.label, items: i.submenu ? i.submenu.items.map(x => x.label) : [] })));
     const sub = n => (m.find(x => x.label === n) || { items: [] }).items;
@@ -81,7 +84,7 @@ async function drive() {
       await page.click(btn, { force: true, timeout: 60000 }); const f0 = await E('__app.frames');
       const drew = await until(async () => (await E('__app.frames')) > f0 + 2, 20000, 250); // software 3D on a CI machine can be slow
       check(`the ${name} view draws`, drew && await E(`__app.view === ${JSON.stringify(btn === '#vOrbit' ? 'orbit' : btn === '#vWalk' ? 'walk' : 'plan')}`), `${f0} -> ${await E('__app.frames')} frames, view ${await E('__app.view')}`);
-      if (name === '3D') await page.screenshot({ path: join(shots, '2-test-terminal-3d.png') });
+      if (name === '3D') await shot(join(shots, '2-test-terminal-3d.png'));
     }
 
     await menu('File', 'New sample project'); await until(() => E('__app.scn.levels.length === 2'), 5000); await sleep(500);
@@ -93,7 +96,7 @@ async function drive() {
     await sleep(1500);
     const res = await E(`document.getElementById('p-results').innerText`);
     check('the results show passengers and missed flights', /Passengers/.test(res) && /Missed/.test(res), res.slice(0, 200));
-    await page.screenshot({ path: join(shots, '3-results.png') });
+    await shot(join(shots, '3-results.png'));
 
     await page.keyboard.press('Escape'); await sleep(300); // the results window opens after a day
     if (await E(`document.querySelector('.modal.on') !== null`)) await page.click('.modal.on .btn:text("Close")').catch(() => { });
