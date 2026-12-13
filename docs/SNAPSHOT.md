@@ -99,6 +99,10 @@ This file is internal: it stays in the private repository and is left out of the
   drawings use `end` and `fullLen`. Without openings the sample runs byte-identically, so no 20-seed comparison was
   needed. The user wants layouts drawn with the tools, not preset serpentines; the palette's box queues stay until
   the user says otherwise.
+- **2026-12-13: GitHub no longer drives the compiled app** (user). Clicking through the app failed run after run on its
+  Windows machines (no graphics card: 3D frames and the whole day too slow), so GitHub runs only the app's own smoke test
+  on the built and the portable exe (`exe-test.mjs --smoke-only`). The full click-through is run by hand or in a Claude
+  session before a release. The app is not slowed down or changed for slow machines.
 - **2026-12-13: new features get local tests even though GitHub's browser checks don't block** (user). Write the engine
   test and the browser test for each new feature, and run them in this session before saying it is done.
 - **2026-12-13: SheetJS is vendored** as `apps/web/assets/vendor/xlsx.full.min.js` (0.20.3, from the user; sha256
@@ -147,7 +151,8 @@ This file is internal: it stays in the private repository and is left out of the
 - **2026-12-13: CI saves minutes** (free plan). Checks run on main, pull requests and by hand only; the Windows build only
   on main; docs-only changes start no run. To test a branch before main, open a pull request.
 - **2026-12-13: the browser checks don't hold up the exe on GitHub.** They still run and show their result, but a few wait on
-  drawing speed and GitHub's machines have no graphics card; the compiled app is tested on Windows before it is published.
+  drawing speed and GitHub's machines have no graphics card; the compiled app runs its own smoke test on Windows before it
+  is published.
 - **Product family (decided 2026-12-12).** PaxTwin is the umbrella brand and one platform:
   - **PaxTwin Flow**: the passenger flow simulator and validator (today's app). Call the app just "PaxTwin" until a
     second module ships, then "PaxTwin Flow".

@@ -1,8 +1,8 @@
 # CI: on every push to main and every pull request, run every suite (other branches: open a pull request, or start the
 # run by hand under Actions). Changes to docs and .md files only don't start a run. On main, if the suites pass, build the
-# Windows portable exe and test the compiled app the
-# way a person uses it (tools/exe-test.mjs: start screen, the window's File and Edit menus, the test terminal, play,
-# 3D, a whole day, then the app's own smoke test on the app and on the portable exe). The exe and screenshots are
+# Windows portable exe and run the app's own smoke test on it and on the portable exe (tools/exe-test.mjs --smoke-only:
+# it starts, opens the project library and runs a day in the background). Clicking through the app (menus, 3D, a whole
+# day) is left to a computer with a graphics card: run tools/exe-test.mjs without --smoke-only there. The exe is
 # kept 30 days with the run; from main the exe also goes on the "Latest build" pre-release (only people with access
 # to this private repo can download it). If anything fails, Claude looks at the failure, fixes it on a new branch and
 # opens a pull request for a person to review; it never pushes to main (needs the ANTHROPIC_API_KEY secret).
@@ -60,7 +60,7 @@ jobs:
       - name: Core tests
         run: npm run test:core
       # Shown, but they don't hold up the exe: a few checks wait on drawing speed, and GitHub's machines have no graphics
-      # card. The compiled app is still tested on Windows before it is published (tools/exe-test.mjs).
+      # card. The compiled app still runs its own smoke test on Windows before it is published.
       - name: Browser checks (do not block the exe)
         continue-on-error: true
         run: npm run test:ui
@@ -97,13 +97,7 @@ jobs:
       - name: Test the compiled app
         run: |
           npm i --no-save playwright-core@1.63.0
-          node tools/exe-test.mjs dist/installers/win-unpacked/PaxTwin.exe --portable "${{ steps.exe.outputs.file }}" --shots exe-test-shots
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: app-test-screenshots
-          path: exe-test-shots
-          retention-days: 30
+          node tools/exe-test.mjs dist/installers/win-unpacked/PaxTwin.exe --smoke-only --portable "${{ steps.exe.outputs.file }}"
       - uses: actions/upload-artifact@v4
         with:
           name: PaxTwin-${{ steps.exe.outputs.version }}-portable-exe

@@ -18,7 +18,7 @@ Fixed
   - Names on the plan keep a readable size when zoomed in.
 - **Adding or removing a corner** of a drawn queue no longer shifts which stretch sides are open.
 - **Spreadsheet reader** updated to SheetJS 0.20.3, which fixes the known security issues of 0.18.5. It now ships with the app (`assets/vendor/xlsx.full.min.js`) instead of coming from npm.
-- The Windows app test on GitHub waits longer for clicks while the three-floor terminal is drawn without a graphics card.
+- GitHub no longer clicks through the compiled Windows app: its machines have no graphics card and the test failed run after run. It still runs the app's own smoke test on the built and the portable exe before publishing it. The full click-through (`tools/exe-test.mjs`) is run by hand or in a Claude session before a release.
 
 ## v5.11.0 — 2026-12-13
 Drawing aids for walls, paths and queues, one belt between the lanes of a drawn snake, and pictures in the README.

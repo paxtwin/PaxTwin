@@ -2,6 +2,8 @@
 // and its own File and Edit menus (Playwright's Electron driver). CI runs it on Windows against the built exe.
 //   node tools/exe-test.mjs "dist/installers/win-unpacked/PaxTwin.exe" [--portable "dist/installers/PaxTwin 5.9.2 portable.exe"] [--shots dir]
 //   here, on Linux:  xvfb-run -a node tools/exe-test.mjs node_modules/electron/dist/electron dist/desktop
+// --smoke-only skips driving the window and runs only the app's own smoke test (what CI on GitHub does: its Windows
+// machines have no graphics card, and clicking through the 3D views and a whole day there is too slow to finish).
 // Needs playwright-core (or playwright) installed; no browser download. Exit code 0 = every check passed.
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
@@ -13,6 +15,7 @@ import { smokeOk } from './smoke-check.mjs';
 const require = createRequire(import.meta.url);
 const pw = (() => { for (const m of ['playwright-core', 'playwright']) { try { return require(m); } catch (e) { } } throw new Error('install playwright-core first: npm i --no-save playwright-core'); })();
 const argv = process.argv.slice(2), opt = n => { const i = argv.indexOf(n); if (i < 0) return null; const v = argv[i + 1]; argv.splice(i, 2); return v; };
+const smokeOnly = argv.includes('--smoke-only'); if (smokeOnly) argv.splice(argv.indexOf('--smoke-only'), 1);
 const portable = opt('--portable'), shots = resolve(opt('--shots') || 'exe-test-shots');
 const exe = resolve(argv[0] || ''), appArgs = argv.slice(1).map(a => resolve(a));
 if (!argv[0] || !existsSync(exe)) { console.error('no executable: ' + argv[0]); process.exit(2); }
@@ -124,7 +127,7 @@ async function smoke(file, label) {
   await sleep(2000); clean(data);
 }
 
-try { await drive(); } catch (e) { check('the app could be driven to the end', false, String(e && e.stack || e).slice(0, 500)); }
+if (!smokeOnly) try { await drive(); } catch (e) { check('the app could be driven to the end', false, String(e && e.stack || e).slice(0, 500)); }
 await smoke(exe, 'the app');
 if (portable) await smoke(resolve(portable), 'the portable exe');
 const bad = results.filter(r => !r[1]).length;

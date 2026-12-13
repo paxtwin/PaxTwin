@@ -56,7 +56,8 @@ Event bus (order, a failing handler doesn't stop others); kernel (registration r
 `npm run test:desktop` builds the desktop app, starts Electron headless (Xvfb on Linux, software 3D) and checks: the interface loads from inside the app with no console errors, the desktop bridge and modules are present, 3D draws, a project and a version are saved to the library, a day runs in the separate process and its run is kept.
 
 ## Compiled app test
-    node tools/exe-test.mjs <PaxTwin.exe or electron> [app folder] [--portable <portable exe>] [--shots <folder>]
+    node tools/exe-test.mjs <PaxTwin.exe or electron> [app folder] [--portable <portable exe>] [--shots <folder>] [--smoke-only]
+Run it by hand, or in a Claude session, before a release: on GitHub's Windows machines (no graphics card) clicking through the 3D views and a whole day is too slow and failed run after run, so GitHub runs only `--smoke-only`, the app's own smoke test on the built exe and on the portable exe. Here (Linux): `npm run build && xvfb-run -a node tools/exe-test.mjs node_modules/electron/dist/electron dist/desktop` (22 checks).
 Drives the built app with Playwright, as a person would: the start screen, the window's File and Edit menus (and that the page has none), File > New test terminal with no layout errors, Undo and Redo, Check layout, Simulate, Play moving the clock, the 3D, walk and plan views, a whole day of the sample airport with results, and the logo going back to the recent files; no errors in the window. Then it runs the app's own `--smoke` check on the app and on the portable exe. On GitHub this runs on Windows after each build (`npm i --no-save playwright-core@1.63.0` first). Locally on Linux: `npm run build:desktop && xvfb-run -a node tools/exe-test.mjs node_modules/electron/dist/electron dist/desktop`.
 
 ## Browser smoke test
