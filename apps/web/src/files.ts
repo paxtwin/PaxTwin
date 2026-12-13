@@ -5,7 +5,7 @@ import { buildReport as buildHtmlReport } from './report';
 import * as THREE from 'three';
 import * as DRW from './drawing';
 import { store } from './state';
-import { D, DESKTOP, G, HUM, XLSX_URL, applyLevelVis, buildStatic, camPlan, canvas, commit, findObj, fitPlan, followMark, linkGroup, newId, plan, pushUndo, renderSimPanels, scene, selList, setView, sizeLabels, syncLvSel, toast, underGroup, underGroups, undoStack, updatePlanCam } from './app';
+import { D, DESKTOP, G, HUM, loadXLSX, applyLevelVis, buildStatic, camPlan, canvas, commit, findObj, fitPlan, followMark, linkGroup, newId, plan, pushUndo, renderSimPanels, scene, selList, setView, sizeLabels, syncLvSel, toast, underGroup, underGroups, undoStack, updatePlanCam } from './app';
 import { flowMapImage } from './flowmap-view';
 import { renderPax, setModuleValue } from './panels/passengers';
 import { problemPicture } from './panels/problems';
@@ -215,7 +215,7 @@ export function openDrawing() {
 }
 export const drName = ext => slug((drCache ? drCache.opts.title : 'layout') || 'layout') + '.' + ext;
 export async function importParams(buf, name) {
-  const XLSX = await import(XLSX_URL), wb = XLSX.read(new Uint8Array(buf), { type: 'array' });
+  const XLSX = await loadXLSX(), wb = XLSX.read(new Uint8Array(buf), { type: 'array' });
   const rows = n => wb.Sheets[n] ? XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: null }) : [];
   const yes = v => typeof v === 'boolean' ? v : /^(y|yes|true|1|da)$/i.test(String(v).trim());
   const P = store.scn.params, out = [], skip = [], fmt = v => typeof v === 'number' ? +v.toFixed(4) : v;

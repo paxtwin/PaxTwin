@@ -1,6 +1,7 @@
 // Terminal flow engine — the sample terminal, normalising scenarios, unit templates, flight parameters.
 import { AIRLINE_DEFAULTS, CONNECTOR_TYPES, DISPATCH, FLIGHT_KEYS, INDIV, KIND_NAMES, OBJ_TYPES, QUEUE_KINDS, RELIAB, STATION_TYPES, TPL_AFTER, TPL_DEFAULTS, VENUE_TYPES, acInfo, tplKey } from './catalogue';
 import { clone } from './util';
+import { isCustomQ } from './geometry';
 
 export function normTemplates(s) {
   const seen = new Set();
@@ -247,6 +248,7 @@ export function normalize(scn) {
   s.airlines = s.airlines.map(a => Object.assign({}, AIRLINE_DEFAULTS, a));
   s.stations = s.stations.map(o => Object.assign({ active: true, hours: 'auto' }, clone(STATION_TYPES[o.kind] || STATION_TYPES.gate), o));
   s.flights.forEach(f => { if (f.schengen === undefined) f.schengen = true; if (f.gate === undefined) f.gate = ''; if (!f.over || typeof f.over !== 'object') f.over = {}; });
+  s.queues.forEach(q => { if (q.gaps !== undefined) { q.gaps = Array.isArray(q.gaps) ? q.gaps.filter(g => g && isFinite(+g.s) && +g.s >= 0 && (g.side === 'L' || g.side === 'R')).map(g => ({ s: +(+g.s).toFixed(2), side: g.side, ...(isFinite(+g.w) && +g.w > 0.3 ? { w: +(+g.w).toFixed(2) } : {}) })) : []; if (!q.gaps.length || !isCustomQ(q)) delete q.gaps; } });
   s.queues.forEach(q => { if (q.open !== undefined && !(Array.isArray(q.open) && q.open.every(k => typeof k === 'string' && /^[LR]\d+$/.test(k)))) delete q.open; });
   s.queues.forEach(q => { if (q.path !== undefined && !(Array.isArray(q.path) && q.path.length >= 2 && q.path.every(p => Array.isArray(p) && isFinite(p[0]) && isFinite(p[1])))) delete q.path; });
   s.counters.forEach(c => { if (c.tBP == null) c.tBP = 30; if (c.mtbf == null) { c.mtbf = RELIAB.sbd[0]; c.mttr = RELIAB.sbd[1]; } if (c.hours == null) c.hours = 'auto'; });

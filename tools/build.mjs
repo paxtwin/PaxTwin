@@ -46,12 +46,11 @@ async function web(out = r('dist/web')) {
 async function desktop() {
   const out = r('dist/desktop'); rmSync(out, { recursive: true, force: true });
   const ren = await web(join(out, 'renderer'));
-  // offline: three.js and SheetJS from the app itself instead of the CDN
+  // offline: three.js from the app itself instead of the CDN (SheetJS is in assets/vendor for both)
   const vend = join(ren, 'vendor'); mkdirSync(vend, { recursive: true });
   cpSync(r('node_modules/three/build/three.module.js'), join(vend, 'three/build/three.module.js'));
   if (existsSync(r('node_modules/three/build/three.core.js'))) cpSync(r('node_modules/three/build/three.core.js'), join(vend, 'three/build/three.core.js'));
   cpSync(r('node_modules/three/examples/jsm'), join(vend, 'three/examples/jsm'), { recursive: true });
-  cpSync(r('node_modules/xlsx/xlsx.mjs'), join(vend, 'xlsx.mjs'));
   let html = readFileSync(join(ren, 'index.html'), 'utf8');
   if (html.includes('fonts.googleapis.com')) throw new Error('the page must not load fonts from Google');
   html = html.replace(/"three":"https:\/\/cdn\.jsdelivr\.net\/npm\/three@[\d.]+\/build\/three\.module\.js"/, '"three":"./vendor/three/build/three.module.js"')

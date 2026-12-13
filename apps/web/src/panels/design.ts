@@ -1,11 +1,34 @@
 // Design workspace: palette (Add), outline, building panel, inspector cards, aligning, palette drag and canvas tools.
 // Split out of app.ts in build 5.9.0 (tools/split_app.cjs). Shared state lives in state.ts.
 import { store } from '../state';
-import { POLY, QTEMPLATES, buildLinks, buildSelection, cancelDraw, canvas, centreOn, coll, commit, deleteSel, duplicateSel, findObj, fitPlan, fmtLen, fx2, isSelected, lvOfO, newId, objRect, ovalPts, plan, ptsCentre, pushUndo, rotateObj, saveLocal, selList, setMode, setSel, showTab, startDraw, toast, undoStack } from '../app';
+import { POLY, QTEMPLATES, buildLinks, buildSelection, cancelDraw, canvas, centreOn, coll, commit, deleteSel, duplicateSel, findObj, fitPlan, fmtLen, fx2, isSelected, projectOnPath, lvOfO, newId, objRect, ovalPts, plan, ptsCentre, pushUndo, rotateObj, saveLocal, selList, setMode, setSel, showTab, startDraw, toast, undoStack } from '../app';
 import { buildUnderlay, fitHallToUnderlay, importUnderlay, pickFile } from '../files';
 import { renderOps } from './operations';
 import { liveKinds } from './templates';
 import { $, S, clone, esc, r1 } from '../util';
+
+// ---- openings in a drawn queue's belt
+function gapStretch(o, at) { let run = 0; for (let k = 1; k < o.path.length; k++) { run += Math.hypot(o.path[k][0] - o.path[k - 1][0], o.path[k][1] - o.path[k - 1][1]); if (at < run) return k; } return o.path.length - 1; }
+function unitPoints(o) { // service points of the units this queue feeds
+  const sc = store.scn, pts = [];
+  if (o.kind === 'kiosk') { for (const k of sc.kiosks) if (!o.targets.length || o.targets.includes(k.id)) pts.push(S.kioskServicePoint(k)); }
+  else if (o.kind === 'manual' || o.kind === 'sbd') { for (const c of sc.counters) if (o.targets.length ? o.targets.includes(c.id) : c.mode === o.kind) pts.push(...S.counterServicePoints(c)); }
+  else for (const x of sc.stations) if (o.targets.length ? o.targets.includes(x.id) : (x.kind === 'gate' ? 'board' : x.kind) === o.kind) pts.push(...S.stationPoints(x).map(p => p.svc));
+  return pts;
+}
+// an opening on the facing belt wherever a desk the queue feeds stands beside a stretch (within 2.5 m of the belt)
+export function autoGaps(o) {
+  const half = Math.max(0.6, o.w) / 2; let len = 0; for (let k = 1; k < o.path.length; k++) len += Math.hypot(o.path[k][0] - o.path[k - 1][0], o.path[k][1] - o.path[k - 1][1]);
+  const gaps = (o.gaps || []).slice(); let added = 0;
+  for (const p of unitPoints(o)) {
+    const l = S.toLocal(o, p[0], p[1]), r = projectOnPath(o, l[0], l[1]);
+    if (r.bd < half || r.bd > half + 2.5 || r.bs < 0.5 || r.bs > len - 1) continue;
+    if (gaps.some(g => g.side === r.bside && Math.abs(g.s - r.bs) < 0.8)) continue;
+    gaps.push({ s: +r.bs.toFixed(2), side: r.bside }); added++;
+  }
+  gaps.sort((a, b) => a.s - b.s); if (gaps.length) o.gaps = gaps; else delete o.gaps;
+  return added;
+}
 
 // ---- design workspace: palette (Add), outline, building
 const CAT_COL = { mine: '#0f766e', checkin: '#257de0', queues: '#5b6672', checks: '#f47230', gates: '#6a4ce2', arrivals: '#b5179e', building: '#101418', venues: '#f2a600', props: '#00b894' };
@@ -139,7 +162,10 @@ function renderSelCardNow(el) {
       ${S.isCustomQ(o) ? '' : '<label class="fld">Entry side<select data-p="flip" data-t="bool"><option value="false">Left (normal)</option><option value="true">Right (mirrored)</option></select></label>'}</div>
     ${S.isCustomQ(o) ? `<p class="note">Drawn queue with ${o.path.length} points. Drag a point to move it (it snaps to 0°, 45° and 90°, parallel lines and one lane apart; Alt moves it freely), double-click a lane to add a point, double-click a point to remove it. The large point is where people join.</p>
       <details class="qopen"${(o.open || []).length ? ' open' : ''}><summary>Belts along each stretch</summary><p class="note" style="margin:4px 0">Untick a side that runs along kiosks, desks or a wall, so no belt is drawn there. Stretches are counted from where people join; left and right as people walk.</p>
-      <table class="mini"><thead><tr><th>Stretch</th><th class="n">Length</th><th>Left</th><th>Right</th></tr></thead><tbody>${o.path.slice(1).map((p, i) => `<tr><td>${i + 1}</td><td class="n">${(Math.hypot(p[0] - o.path[i][0], p[1] - o.path[i][1])).toFixed(1)} m</td>${['L', 'R'].map(k => `<td><input type="checkbox" data-qopen="${k}${i + 1}" ${(o.open || []).includes(k + (i + 1)) ? '' : 'checked'} aria-label="${k === 'L' ? 'Left' : 'Right'} belt of stretch ${i + 1}"></td>`).join('')}</tr>`).join('')}</tbody></table></details>` : ''}
+      <table class="mini"><thead><tr><th>Stretch</th><th class="n">Length</th><th>Left</th><th>Right</th></tr></thead><tbody>${o.path.slice(1).map((p, i) => `<tr><td>${i + 1}</td><td class="n">${(Math.hypot(p[0] - o.path[i][0], p[1] - o.path[i][1])).toFixed(1)} m</td>${['L', 'R'].map(k => `<td><input type="checkbox" data-qopen="${k}${i + 1}" ${(o.open || []).includes(k + (i + 1)) ? '' : 'checked'} aria-label="${k === 'L' ? 'Left' : 'Right'} belt of stretch ${i + 1}"></td>`).join('')}</tr>`).join('')}</tbody></table></details>
+      <details class="qgaps"${(o.gaps || []).length ? ' open' : ''}><summary>Openings in the belt (${(o.gaps || []).length})</summary><p class="note" style="margin:4px 0">An opening lets the person at the front step out to the desk beyond it when that desk is free, instead of walking to the end of the queue. Double-click a belt on the plan to open or close it there.</p>
+      ${(o.gaps || []).length ? `<table class="mini"><thead><tr><th>Stretch</th><th class="n">From start</th><th>Side</th><th></th></tr></thead><tbody>${o.gaps.map((g, i) => `<tr><td>${gapStretch(o, g.s)}</td><td class="n">${g.s.toFixed(1)} m</td><td>${g.side === 'L' ? 'Left' : 'Right'}</td><td><button class="btn sm" data-gapdel="${i}" aria-label="Close opening ${i + 1}">Close</button></td></tr>`).join('')}</tbody></table>` : ''}
+      <div class="row" style="margin-top:6px"><button class="btn sm" data-act="gapsAuto">Openings at the desks it feeds</button>${(o.gaps || []).length ? '<button class="btn sm" data-act="gapsClear">Close all</button>' : ''}</div></details>` : ''}
     <div class="card" style="margin:10px 0 0;padding:9px 11px;font-size:12.5px">
       <b>${o.capOverride || cap.pax} passengers</b> fit ${o.capOverride ? '(set by hand)' : '(from geometry)'} · walk path ${r1(cap.pathLen)} m · ${cap.perRow === 2 ? 'pairs side by side' : 'single file'} · footprint ${(() => { const r = S.queueRect(o); return r1(r.x1 - r.x0) + ' × ' + r1(r.z1 - r.z0); })()} m${rq ? ` · now <b>${rq.paxNow || 0}</b> in lanes, ${rq.overNow || 0} spilling` : ''}
       <br>${(() => { const g = S.queueGeometry(o), bl = g.belts.reduce((t, b) => t + Math.hypot(b[2] - b[0], b[3] - b[1]), 0); return `Equipment: <b>${g.posts.length}</b> posts, <b>${g.belts.length}</b> belts, ${r1(bl)} m of belt in all (posts at most 2.4 m apart)`; })()}
@@ -281,6 +307,7 @@ export function onLayoutClick(ev) {
     else if (key === 'units') { const l = o.units || []; o.units = l.includes(v) ? l.filter(x => x !== v) : l.concat(v); }
     commit('layout', { noUndo: true }); return;
   }
+  if (t.dataset.gapdel && store.sel && store.sel.type === 'queue') { const q = findObj('queue', store.sel.id); if (!q || !q.gaps) return; pushUndo(); q.gaps.splice(+t.dataset.gapdel, 1); if (!q.gaps.length) delete q.gaps; commit('layout', { noUndo: true }); return; }
   const act = t.dataset.act;
   if (act && store.sel) {
     const o = findObj(store.sel.type, store.sel.id);
@@ -290,6 +317,8 @@ export function onLayoutClick(ev) {
     if (act === 'split') splitQueue(o);
     if (act === 'shape') { pushUndo(); o.path = S.queueToPath(o); commit('layout', { noUndo: true }); toast('Drag the points to reshape the queue · double-click a lane to add a point'); }
     if (act === 'unshape') { pushUndo(); const r = S.queueRect(o), c = S.tf(o, (r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2); delete o.path; o.x = +c[0].toFixed(2); o.z = +c[1].toFixed(2); o.L = Math.max(2, +(r.x1 - r.x0).toFixed(1)); o.lanes = Math.max(1, Math.round((r.z1 - r.z0) / o.w)); commit('layout', { noUndo: true }); }
+    if (act === 'gapsAuto') { pushUndo(); const n = autoGaps(o); commit('layout', { noUndo: true }); toast(n ? `${n} opening${n > 1 ? 's' : ''} added in front of the desks` : 'No desk the queue feeds stands beside its belt (within 2.5 m)'); }
+    if (act === 'gapsClear') { pushUndo(); delete o.gaps; commit('layout', { noUndo: true }); }
     if (act === 'reverse') { pushUndo(); o.path.reverse(); commit('layout', { noUndo: true }); }
     return;
   }

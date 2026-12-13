@@ -6,7 +6,7 @@ That means the state line, the decisions, the priorities and anything else that 
 
 This file is internal: it stays in the private repository and is left out of the public copy (see *Going public*).
 
-## State (last updated 2026-12-13, build 5.11.0; AGPL-3.0; server in its own repository; GitHub tests the compiled Windows app; bugs and roadmap are GitHub issues)
+## State (last updated 2026-12-13, build 5.12.0; AGPL-3.0; server in its own repository; GitHub tests the compiled Windows app; bugs and roadmap are GitHub issues)
 - **Product:** PaxTwin, a passenger-flow simulator for small and regional airports (under about 2 million passengers a year).
   Its users are an airport's operations team, CEO and board. It runs in a browser, as an Electron desktop app with a local
   project library, and against an optional central server. The app, installer, workbook and docs now carry the name.
@@ -87,8 +87,28 @@ This file is internal: it stays in the private repository and is left out of the
 - **2026-12-13: belts of a drawn queue are drawing only.** `mergeBelts` in `geometry.ts` merges belts that run parallel
   within 0.45 m (or 0.4 × lane width), on the centre line between them. `q.open` (for example `["R1"]`) lists stretch
   sides with no belt: L or R as people walk, stretches numbered from 1 where people join. Neither changes the
-  simulation: people keep to the lane either way, so the sample runs byte-identically. Inserting or removing a corner
-  does not renumber `q.open` yet.
+  simulation: people keep to the lane either way, so the sample runs byte-identically. Inserting a corner keeps both
+  halves of an open stretch open; removing one keeps the joined stretch open only if both were (`shiftStretches`).
+- **2026-12-13: openings (`q.gaps`) do change the simulation, and only for queues that have them.** `q.gaps` =
+  `[{ s, side: 'L'|'R', w? }]` (metres along the centre line from where people join; width 1 m by default). The belt is
+  cut there. The waiting line ends at the first opening: `queueGeometry` then returns `len` = that point (the waiting
+  length, used for packing and capacity), `exit` = the head's place, `fullLen` = the whole line and `end` = the far
+  end. The person called walks on along the lane (`p.via`, `gapRoute`) to the opening nearest their desk (or the far
+  end if that is nearer) and steps out. Split groups (security and the like) still leave from the head straight to the
+  unit. Openings are for drawn queues only; normalize drops them elsewhere. The link handle on the plan and the
+  drawings use `end` and `fullLen`. Without openings the sample runs byte-identically, so no 20-seed comparison was
+  needed. The user wants layouts drawn with the tools, not preset serpentines; the palette's box queues stay until
+  the user says otherwise.
+- **2026-12-13: new features get local tests even though GitHub's browser checks don't block** (user). Write the engine
+  test and the browser test for each new feature, and run them in this session before saying it is done.
+- **2026-12-13: SheetJS is vendored** as `apps/web/assets/vendor/xlsx.full.min.js` (0.20.3, from the user; sha256
+  cc015130…3c6f41), loaded on demand by `loadXLSX()` in both the web and desktop builds. There is no npm `xlsx` any
+  more. To update it, replace the file and run the UI test (it imports `params-filled.xlsx`).
+- **2026-12-13: plan zoom** is from `min(2, fit × 0.5)` to 120 px a metre. The wheel zooms at the pointer, at most one
+  step per event. Buttons and + / − zoom ×1.4 about the centre. Labels keep their size on screen, growing at most a
+  third.
+- **2026-12-13: double-clicks on the plan are counted by time and place** (`isDouble`: 450 ms, 6 px), because
+  pointerdown's `detail` is 0 in Chromium and Electron.
 - **2026-12-13: mouse drawing snaps by aids, the API does not.** `__app.drawQueue`, `drawPath` and `drawWall` keep
   plain grid snapping, so tests and scripts place exactly the points they give.
 - **2026-12-13: the server is a separate private repository, paxtwin/PaxTwin-BackendService** (user's decision). It holds
@@ -261,26 +281,20 @@ nearly doubled missed flights. Always run `tools/compare_seeds.js` with 20 seeds
    gates and RiMEA.
 12. **Model gaps listed in the manual:** (#19) transfers, PRM assistance, delays, evacuation, landside traffic, and passengers who
     leave airside and come back through security.
-13. **Queues that feed a row of desks along their last stretch** (user's sketch, 2026-12-13). A snake whose last
-    stretch runs along the SBD desks, with an opening in the belt at each desk; people leave at the opening of the desk
-    that is free. Today people leave a drawn queue only at its end and walk from there, and the queue's area is blocked
-    for walking. Needs openings at desks on the plan and in the engine, a 20-seed comparison, and a check that
-    `q.open` is renumbered when corners are added or removed.
-14. **Plan labels grow with the zoom** and cover the plan when zoomed in (seen while taking the README pictures).
-    Cap their size on screen.
-15. **User manual:** add the drawing aids, open stretch sides and the equipment line (the manual is kept outside this
+13. ~~Queues that feed a row of desks along their last stretch~~ **done in 5.12.0** (openings, `q.gaps`). Next, if
+    users ask: show the openings on the plan with a mark of their own (today the belt is just cut), and let split groups
+    use them too.
+14. ~~Plan labels grow with the zoom~~ **done in 5.12.0.**
+15. **User manual:** add the drawing aids, open stretch sides, openings in belts, zoom buttons and the equipment line (the manual is kept outside this
     repository).
 16. **Code review of 13 December, still open** (paxtwin/internal `codereview-131226.md`):
-    - SheetJS (`xlsx` 0.18.5) has two known flaws when reading a crafted spreadsheet (prototype pollution, slow
-      regular expressions); fixed versions (0.20.x) are published only on cdn.sheetjs.com, which this session could not
-      reach. Update the vendored copy and the web version's link.
+    - ~~SheetJS 0.18.5~~ **done in 5.12.0** (0.20.3 vendored).
     - The other 11 audit warnings are in the Windows build tools (electron-builder and its tar, glob, minimatch); they
       are not in the app. `npm audit fix` would also pull in TypeScript 7: upgrade electron-builder on purpose instead.
     - No multi-window test yet (open a second window, check a menu action reaches the window in front).
-    - The browser checks on GitHub still do not block the exe (the user's decision); the review asks to make them a
-      release gate.
-    - Server: PaxTwin Backend Service now answers 404/400 when an uploaded run names a missing version or one from
-      another project (not committed yet). Run its test after moving its submodule to this build.
+    - The browser checks on GitHub still do not block the exe (the user confirmed this on 2026-12-13); new features
+      are tested locally instead.
+    - ~~Server version check~~ done (backend 3f0f657). Move the backend's submodule to 5.12.0 when it is pushed.
 
 ## Rules the code keeps
 - **Deterministic engine.** One seeded random stream (mulberry32). Anything that must not change who the passengers are

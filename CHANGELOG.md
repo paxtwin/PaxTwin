@@ -2,6 +2,24 @@
 
 Versions before the first public release are build numbers. From the first release, releases are named R1, R1.1, R2, … and each names the build it was made from (see README).
 
+## v5.12.0 — 2026-12-13
+Openings in drawn queues (a lane along the desks), zoom that works, and the spreadsheet reader updated.
+
+New
+- **Openings in a queue's belt.** Double-click a belt of a drawn queue to open it there, and again to close it. The queue card lists the openings under *Openings in the belt*, with *Close* for each. *Openings at the desks it feeds* opens the belt in front of every desk that stands within 2.5 m of the belt. With openings, the waiting line ends at the first one. The person called walks on along the lane and steps out through the opening in front of their desk. The rest of the lane is a walkway, not waiting space, so the queue's capacity counts only the part up to the first opening. This draws the second sketch: a snake whose last stretch runs along the bag-drop desks. In a test on the sample's bag drop, the walk from the line to a free desk fell from 10.7 s to 6.2 s.
+- Together with the open sides from 5.11.0 (untick a side that runs along kiosks), both layouts sent in can be drawn by hand with the queue tool. No preset is needed.
+
+Fixed
+- **Double-click on the plan did nothing.** Chromium and Electron don't count clicks in pointer events, so double-clicking a corner (remove), a lane (add a corner) or the last point of a drawing (finish) was never seen. It now works; Enter still finishes a drawing.
+- **Zoom.**
+  - The mouse wheel zooms in steps of about 15 % at the pointer, and a fast spin no longer jumps.
+  - New zoom in and out buttons, and + and − keys, zoom about the centre.
+  - You can zoom out to see the whole airport small, and in to about one desk.
+  - Names on the plan keep a readable size when zoomed in.
+- **Adding or removing a corner** of a drawn queue no longer shifts which stretch sides are open.
+- **Spreadsheet reader** updated to SheetJS 0.20.3, which fixes the known security issues of 0.18.5. It now ships with the app (`assets/vendor/xlsx.full.min.js`) instead of coming from npm.
+- The Windows app test on GitHub waits longer for clicks while the three-floor terminal is drawn without a graphics card.
+
 ## v5.11.0 — 2026-12-13
 Drawing aids for walls, paths and queues, one belt between the lanes of a drawn snake, and pictures in the README.
 

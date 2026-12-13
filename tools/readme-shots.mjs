@@ -14,7 +14,6 @@ const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-un
 const p = await b.newPage({ viewport: { width: 1440, height: 860 }, deviceScaleFactor: 1, colorScheme: 'light' });
 await p.route('**/*', r => { const u = r.request().url(); // the three.js and spreadsheet libraries come from a CDN; use the installed copies
   if (u.includes('cdn.jsdelivr.net/npm/three@')) return r.fulfill({ path: join(NM, 'three', u.split(/three@[\d.]+\//)[1]), contentType: 'text/javascript' });
-  if (u.includes('xlsx.mjs')) return r.fulfill({ path: join(NM, 'xlsx/xlsx.mjs'), contentType: 'text/javascript' });
   return r.continue(); });
 p.on('pageerror', e => console.log('page error:', e.message));
 const E = js => p.evaluate(js);

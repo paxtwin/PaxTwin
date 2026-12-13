@@ -8,7 +8,7 @@ The simulator's own code (engine, interface, desktop app, modules, tools and tes
 |---|---|---|
 | three.js 0.170 (incl. GLTFLoader from its examples) | 3D view, model import | MIT |
 | Electron 45 (bundles Chromium, Node.js, FFmpeg and others; their notices ship as `LICENSES.chromium.html` inside the desktop app) | desktop app | MIT (Chromium parts BSD-style and others; FFmpeg LGPL-2.1, linked dynamically) |
-| SheetJS xlsx 0.18.5 (community edition) | reading and writing the experts' spreadsheet | Apache-2.0 |
+| SheetJS xlsx 0.20.3 (community edition, `assets/vendor/xlsx.full.min.js`, from SheetJS) | reading the experts' spreadsheet | Apache-2.0 |
 | Manrope font (variable, latin and latin-ext; served from the app's own files, `apps/web/assets/fonts`, never from Google; licence in `Manrope-OFL.txt`) | interface font and reports | SIL Open Font Licence 1.1 |
 | osifont (github.com/hikikomori82/osifont, commit 2e9aa86a; ISO 3098 lettering; `apps/web/assets/fonts/osifont-lgpl3fe.woff`, licence in `osifont-LICENCE.txt`) | text on drawings | LGPL-3 with font exception |
 

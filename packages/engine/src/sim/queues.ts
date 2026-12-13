@@ -94,6 +94,7 @@ Sim.prototype.dispatch = function (q) {
     best.party = p; p.server = best; p.state = 'toServer';
     const ex = q.g.exit; p.x = ex[0]; p.z = ex[1];
     const h = pathAt(q.g, q.g.len); p.hx = h[2]; p.hz = h[3];
+    p.via = this.gapRoute(q, best);
     p.cur.tDisp = this.t; p.cur.res = best.res.id;
   }
 };
@@ -160,7 +161,28 @@ Sim.prototype.edgeNear = function (lv, x, z, r) {
   return best || (g.isBlocked(x, z) ? (() => { const k = g.nearestFree(x, z); return k >= 0 ? [(k % g.cols + 0.5) * CELL, (((k / g.cols) | 0) + 0.5) * CELL] : [x, z]; })() : [x, z]);
 };
 
+// A drawn queue with openings in its belts (q.gaps): the party at the head walks back along the lane to the opening
+// nearest its unit and steps out there, if that is nearer than the end of the queue. Returns the corners to walk
+// through, or null to go straight from the end as usual.
+Sim.prototype.gapRoute = function (q, s) {
+  // a queue with openings: the head stands at the first one; walk on along the lane to the opening (or the far end)
+  // nearest the unit, then out to it
+  const g = q.g, G = g.gaps; if (!G || !G.length) return null;
+  const end = g.end, P = g.path, cum = g.cum, head = g.len;
+  let to = g.fullLen, out = null, bd = Math.hypot(s.x - end[0], s.z - end[1]); // the opening in front of the unit, not one that saves a step on the lane
+  for (const o of G) { const d = Math.hypot(s.x - o.x, s.z - o.z); if (d < bd) { bd = d; to = Math.max(head, o.s); out = o; } }
+  const pts = [];
+  for (let i = 1; i < P.length; i++) if (cum[i] > head + 0.05 && cum[i] < to - 0.05) pts.push([P[i][0], P[i][1]]); // corners on the way
+  if (out) pts.push([out.c[0], out.c[1]], [out.x, out.z]); else pts.push([end[0], end[1]]);
+  return pts;
+};
 Sim.prototype.stepToServer = function (p, dt) {
+  if (p.via) { // first along the lane to the opening, then out to the unit
+    const t = p.via[0], vx = t[0] - p.x, vz = t[1] - p.z, vd = Math.hypot(vx, vz), sp = Math.min(this.P.walkSpeed, p.speed) * 0.9;
+    if (vd <= sp * dt + 0.05) { p.x = t[0]; p.z = t[1]; p.via.shift(); if (!p.via.length) p.via = null; }
+    else { p.x += vx / vd * sp * dt; p.z += vz / vd * sp * dt; p.hx = vx / vd; p.hz = vz / vd; }
+    return;
+  }
   const s = p.server, dx = s.x - p.x, dz = s.z - p.z, d = Math.hypot(dx, dz), v = Math.min(this.P.walkSpeed, p.speed) * 0.9;
   if (d < 0.08 + v * dt) {
     p.x = s.x; p.z = s.z; p.state = 'service';

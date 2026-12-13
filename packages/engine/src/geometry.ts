@@ -99,16 +99,42 @@ export function customGeometry(q) {
   // q.open lists sides with no belt, e.g. 'L2' = left of stretch 2 (counted from where people join), along kiosks or a wall.
   // Left and right as seen on the plan walking the way people go (the plan's z runs down the screen, so the offset
   // that offsetLine calls left is on the right there)
-  const edges = [], open = new Set(Array.isArray(q.open) ? q.open : []);
+  // q.gaps are openings in a belt, e.g. in front of each desk along the last stretch: { s: metres along the centre line
+  // from where people join, side: 'L' or 'R', w: width (default 1 m) }. The party at the head leaves through the opening
+  // nearest its desk (see dispatch in sim/queues.ts). With openings the waiting line ends at the first one: len is
+  // then the waiting length, fullLen the whole centre line, exit the head's place and end the far end; the stretch
+  // past the first opening is a walkway to the other openings (a feeder lane along the desks).
+  const edges = [], open = new Set(Array.isArray(q.open) ? q.open : []), gaps = Array.isArray(q.gaps) ? q.gaps : [];
+  const lcum = [0]; for (let i = 1; i < n; i++) lcum.push(lcum[i - 1] + Math.hypot(lp[i][0] - lp[i - 1][0], lp[i][1] - lp[i - 1][1]));
   for (const side of [1, -1]) {
-    const off = offsetLine(lp, side * w / 2).map(p => tf(q, p[0], p[1]));
-    for (let i = 1; i < off.length; i++) if (!open.has((side > 0 ? 'R' : 'L') + i) && Math.hypot(off[i][0] - off[i - 1][0], off[i][1] - off[i - 1][1]) >= 0.1) edges.push([off[i - 1], off[i]]);
+    const sk = side > 0 ? 'R' : 'L', off = offsetLine(lp, side * w / 2).map(p => tf(q, p[0], p[1]));
+    for (let i = 1; i < off.length; i++) {
+      if (open.has(sk + i) || Math.hypot(off[i][0] - off[i - 1][0], off[i][1] - off[i - 1][1]) < 0.1) continue;
+      const s0 = lcum[i - 1], s1 = lcum[i], sl = s1 - s0 || 1, cuts: number[][] = [];
+      for (const g of gaps) if (g.side === sk) { const a = Math.max(s0, g.s - (g.w || 1) / 2), b = Math.min(s1, g.s + (g.w || 1) / 2); if (b > a) cuts.push([(a - s0) / sl, (b - s0) / sl]); }
+      cuts.sort((x, y) => x[0] - y[0]);
+      const at = t => [off[i - 1][0] + (off[i][0] - off[i - 1][0]) * t, off[i - 1][1] + (off[i][1] - off[i - 1][1]) * t];
+      let t = 0; for (const [a, b] of cuts) { if (a > t) edges.push([at(t), at(a)]); t = Math.max(t, b); } if (t < 1) edges.push([at(t), at(1)]);
+    }
   }
   for (const [a, b] of mergeBelts(edges, Math.min(0.45, w * 0.4))) {
     const sl = Math.hypot(b[0] - a[0], b[1] - a[1]), m = Math.max(1, Math.ceil(sl / 2.4)); let prev = a; addPost(a[0], a[1]);
     for (let j = 1; j <= m; j++) { const p = [a[0] + (b[0] - a[0]) * j / m, a[1] + (b[1] - a[1]) * j / m]; belts.push([prev[0], prev[1], p[0], p[1]]); addPost(p[0], p[1]); prev = p; }
   }
-  return { path, cum, len, entry, entryOut: [e2[0] - entry[0], e2[1] - entry[1]], exit, belts, posts, perRow: w >= 1.5 ? 2 : 1, corners: rectCorners(q, queueRect(q)), custom: true };
+  // where each opening is: on the centre line (c) and in the belt line (x, z), in plan coordinates
+  const gapAt = gaps.map(g => {
+    let i = 1; while (i < n - 1 && lcum[i] < g.s) i++;
+    const s0 = lcum[i - 1], sl = (lcum[i] - s0) || 1, t = Math.max(0, Math.min(1, (g.s - s0) / sl));
+    const dx = lp[i][0] - lp[i - 1][0], dz = lp[i][1] - lp[i - 1][1], l = Math.hypot(dx, dz) || 1, d = (g.side === 'R' ? 1 : -1) * w / 2;
+    const cx = lp[i - 1][0] + dx * t, cz = lp[i - 1][1] + dz * t, c = tf(q, cx, cz), b = tf(q, cx - dz / l * d, cz + dx / l * d);
+    return { s: Math.max(0, Math.min(len, g.s)), side: g.side, c, x: b[0], z: b[1] };
+  });
+  const G = { path, cum, len, entry, entryOut: [e2[0] - entry[0], e2[1] - entry[1]], exit, belts, posts, perRow: w >= 1.5 ? 2 : 1, corners: rectCorners(q, queueRect(q)), custom: true, gaps: gapAt } as any;
+  if (gapAt.length) {
+    const head = Math.min(len, Math.max(1.2, Math.min(...gapAt.map(g => g.s)))), h = pathAt(G, head);
+    G.fullLen = len; G.end = exit; G.len = head; G.exit = [h[0], h[1]];
+  }
+  return G;
 }
 // distance from a point to a queue's floor area (0 inside)
 export function queueDist(q, x, z) {
@@ -180,7 +206,7 @@ export function queueGeometry(q) {
 }
 export function pathAt(g, s) {
   const cum = g.cum, p = g.path; if (s <= 0) { const dx = p[1][0] - p[0][0], dz = p[1][1] - p[0][1], l = Math.hypot(dx, dz) || 1; return [p[0][0] + dx / l * s, p[0][1] + dz / l * s, dx / l, dz / l]; }
-  if (s >= g.len) { const n = p.length - 1, dx = p[n][0] - p[n - 1][0], dz = p[n][1] - p[n - 1][1], l = Math.hypot(dx, dz) || 1; return [p[n][0], p[n][1], dx / l, dz / l]; }
+  if (s >= (g.fullLen || g.len)) { const n = p.length - 1, dx = p[n][0] - p[n - 1][0], dz = p[n][1] - p[n - 1][1], l = Math.hypot(dx, dz) || 1; return [p[n][0], p[n][1], dx / l, dz / l]; }
   let lo = 0, hi = cum.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (cum[m] <= s) lo = m; else hi = m; }
   const seg = cum[hi] - cum[lo] || 1, f = (s - cum[lo]) / seg; const dx = p[hi][0] - p[lo][0], dz = p[hi][1] - p[lo][1], l = Math.hypot(dx, dz) || 1;
   return [p[lo][0] + dx * f, p[lo][1] + dz * f, dx / l, dz / l];

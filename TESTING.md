@@ -88,6 +88,8 @@ v5.10.0 follows the design system: the wording checks use *Open project*, *Try t
 
 v5.11.0 adds the drawing aids and open queue sides: the queue card lists posts and belts, and unticking the left (outer) side of the first stretch records it and drops those belts; a queue drawn with the mouse with a corner a little off square ends up square. The engine tests add a hand-drawn snake (no two belts side by side between lanes, the shared belt runs the whole lane) and an open side (no belt there, the other side unchanged, a bad list dropped). 123 checks.
 
+v5.12.0 adds zoom and openings in belts. Zoom: the buttons and + / − keys zoom ×1.4 about the centre, the wheel zooms at the pointer, and zooming stops at both limits. Openings: a corner added by double-click keeps an open side open on both halves; double-clicking a belt opens it there (1 m less belt, listed in the card) and again closes it; *Openings at the desks it feeds* opens the belt in front of two desks beside the last stretch; *Close* removes one; undo takes it all back; a double-click ends a drawing. The engine test draws the second sketch (a snake whose last stretch runs past four bag-drop desks). It checks that four 1 m openings are cut, each facing its desk, and that the line ends at the first opening. Bad openings are dropped, and a box queue has none. A day serves the same parties with nobody skipping a step, and the walk to a free desk is shorter. The route never cuts through a belt. 133 browser checks, 71 engine tests.
+
 The test terminal itself: `node -e "const S=require('./packages/engine/dist/engine.js'); const s=S.normalize(S.testTerminal()); console.log(S.analyze(s).warnings)"` must print `[]`; a full day must finish with nobody left in the building.
 
 ## RiMEA

@@ -37,7 +37,6 @@ async def main():
             if 'three.module.js' in u: await r.fulfill(path=THREE, content_type='application/javascript')
             elif '/three@' in u and '/examples/jsm/' in u:
                 rel = u.split('/examples/jsm/')[1]; await r.fulfill(path=os.path.join(os.path.dirname(os.path.dirname(THREE)), 'examples/jsm', rel), content_type='application/javascript')
-            elif 'xlsx.mjs' in u: await r.fulfill(path=os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(THREE))), 'xlsx/xlsx.mjs'), content_type='application/javascript')
             elif 'fonts.g' in u: await r.abort()
             else: await r.continue_()
         await pg.route('**/*', route)
@@ -147,6 +146,26 @@ async def main():
 
         # drag a tile from the palette onto the plan
         S2 = "(x,z)=>{const r=document.getElementById('cv').getBoundingClientRect(),P=__app.plan;return [r.left+r.width/2+(x-P.cx)*P.zoom, r.top+r.height/2+(z-P.cz)*P.zoom]}"
+        # zoom: the buttons and + / - keys zoom about the centre, the wheel about the pointer, and there are limits both ways
+        z0 = (await E('__app.planPos'))[2]; c0 = (await E('__app.planPos'))[:2]
+        await pg.click('[data-tool=zoomin]'); await pg.wait_for_timeout(150); z1 = (await E('__app.planPos'))[2]
+        await pg.mouse.move(5, 5); await pg.keyboard.press('-'); await pg.wait_for_timeout(150); z2 = (await E('__app.planPos'))[2]
+        await pg.keyboard.press('+'); await pg.keyboard.press('+'); await pg.wait_for_timeout(150); z3 = (await E('__app.planPos'))[2]
+        c3 = (await E('__app.planPos'))[:2]
+        check('zoom buttons and + / - keys zoom in and out about the centre', abs(z1 / z0 - 1.4) < 0.02 and abs(z2 - z0) < 0.01 and abs(z3 / z0 - 1.96) < 0.03 and abs(c3[0] - c0[0]) < 0.01 and abs(c3[1] - c0[1]) < 0.01, f'{z0:.2f} {z1:.2f} {z2:.2f} {z3:.2f}')
+        pt = await E("(()=>{const r=document.getElementById('cv').getBoundingClientRect();return [r.left+r.width/2+80, r.top+r.height/2+40]})()")
+        wp = await E(f"(()=>{{const r=document.getElementById('cv').getBoundingClientRect(),P=__app.plan;return [P.cx+({pt[0]}-r.left-r.width/2)/P.zoom, P.cz+({pt[1]}-r.top-r.height/2)/P.zoom]}})()")
+        await pg.mouse.move(pt[0], pt[1])
+        for _ in range(3): await pg.mouse.wheel(0, -100); await pg.wait_for_timeout(60)
+        await pg.wait_for_timeout(150); back = await E(f"(()=>{{const r=document.getElementById('cv').getBoundingClientRect(),P=__app.plan;return [P.cx+({pt[0]}-r.left-r.width/2)/P.zoom, P.cz+({pt[1]}-r.top-r.height/2)/P.zoom, P.zoom]}})()")
+        check('the wheel zooms in about the pointer', back[2] > z3 * 1.3 and abs(back[0] - wp[0]) < 0.1 and abs(back[1] - wp[1]) < 0.1, f'{back} vs {wp}')
+        for _ in range(60): await pg.mouse.wheel(0, 240)
+        await pg.wait_for_timeout(300); zmin = (await E('__app.planPos'))[2]
+        for _ in range(80): await pg.mouse.wheel(0, -240)
+        await pg.wait_for_timeout(300); zmax = (await E('__app.planPos'))[2]
+        check('zoom stops at sensible limits (whole airport small, about one desk large)', 0.4 < zmin < z0 and zmin >= min(2, z0 * 0.5) - 0.01 and 100 <= zmax <= 120, f'{zmin:.2f} .. {zmax:.1f}')
+        await E("__app.fitPlan()"); await pg.wait_for_timeout(200)
+
         v0 = await E('__app.scn.venues.length'); t = pg.locator('.tile', has_text='Restaurant'); await t.scroll_into_view_if_needed(); bb = await t.bounding_box()
         to = await E(f"({S2})(60, 30)")
         await pg.mouse.move(bb['x'] + 20, bb['y'] + 10); await pg.mouse.down(); await pg.mouse.move(bb['x'] + 90, bb['y'] + 40, steps=4); await pg.mouse.move(to[0], to[1], steps=8); await pg.mouse.up(); await pg.wait_for_timeout(600)
@@ -191,6 +210,32 @@ async def main():
         check('queue card lists the posts and belts, and a stretch side can be left open', 'Equipment:' in card and 'posts' in card and await E(f"JSON.stringify(__app.scn.queues.find(q=>q.id==='{qid}').open)") == '["L1"]' and b1 < b0, f'belts {b0} -> {b1}')
         await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(300)
         await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(500)
+        # openings in a drawn queue's belt (a feeder lane along desks): double-click a belt to open it, again to close it;
+        # a corner added on a stretch with an open side keeps both halves open; the card adds openings at its desks
+        qn0 = await E('__app.scn.queues.length')
+        qid = await E("__app.drawQueue([[150,40],[160,40],[160,41.2],[150,41.2],[150,42.4],[162,42.4]])"); await pg.wait_for_timeout(500)
+        await E(f"__app.select('queue', '{qid}'); __app.lookAt(156, 41.5, 40)"); await pg.wait_for_timeout(300)
+        await E(f"(()=>{{const q=__app.findObj('queue','{qid}'); q.open=['L1']; __app.commit('layout')}})()"); await pg.wait_for_timeout(300)
+        QS = f"__app.scn.queues.find(q=>q.id==='{qid}')"
+        sx, sy = await E(f"(({S2}))(155, 40)"); await pg.mouse.dblclick(sx, sy); await pg.wait_for_timeout(400)
+        q = await E(QS)
+        check('a corner added by double-click keeps the open side open on both halves', len(q['path']) == 7 and sorted(q.get('open') or []) == ['L1', 'L2'], f"{q.get('open')} {len(q['path'])} points")
+        bl = f"__app.geo['{qid}'].belts.reduce((t,b)=>t+Math.hypot(b[2]-b[0],b[3]-b[1]),0)"
+        L0 = await E(bl); sx, sy = await E(f"(({S2}))(156, 42.85)"); await pg.mouse.dblclick(sx, sy); await pg.wait_for_timeout(400)
+        g1 = (await E(QS)).get('gaps'); L1 = await E(bl)
+        card = await E("document.getElementById('p-insp').innerText")
+        check('double-click on a belt opens it there, and the card lists the opening', g1 and len(g1) == 1 and abs(L0 - L1 - 1) < 0.3 and 'Openings in the belt (1)' in card, f'{g1} belt {L0:.1f} -> {L1:.1f} m')
+        await pg.mouse.dblclick(sx, sy); await pg.wait_for_timeout(400)
+        check('double-click on the opening closes it again', (await E(QS)).get('gaps') is None and abs(await E(bl) - L0) < 0.05)
+        # desks beside the last stretch: the button puts an opening in front of each
+        await E(f"(()=>{{const s=__app.scn, q=__app.findObj('queue','{qid}'); const b=s.counters.find(c=>c.mode==='sbd'); s.counters.push(Object.assign(JSON.parse(JSON.stringify(b)),{{id:'GX1',name:'GX1',x:153,z:45.6,rot:180}}),Object.assign(JSON.parse(JSON.stringify(b)),{{id:'GX2',name:'GX2',x:157,z:45.6,rot:180}})); q.kind='sbd'; q.targets=['GX1','GX2']; __app.commit('layout'); __app.select('queue','{qid}')}})()"); await pg.wait_for_timeout(500)
+        await pg.click('details.qgaps summary'); await pg.click('[data-act=gapsAuto]'); await pg.wait_for_timeout(400)
+        g2 = (await E(QS)).get('gaps') or []; geo = await E(f"__app.geo['{qid}'].gaps")
+        check('“Openings at the desks it feeds” opens the belt in front of each desk', len(g2) == 2 and all(abs(a['x'] - b) < 0.3 for a, b in zip(sorted(geo, key=lambda o: o['x']), [153, 157])), f'{g2}')
+        await pg.click('[data-gapdel="0"]'); await pg.wait_for_timeout(300)
+        check('Close in the list removes one opening', len((await E(QS)).get('gaps') or []) == 1)
+        await E(f"(()=>{{for(let i=0;i<30&&(__app.scn.queues.length>{qn0}||__app.scn.counters.some(c=>c.id==='GX1'));i++)__app.undo()}})()"); await pg.wait_for_timeout(500)
+        check('undo takes it all back', await E('__app.scn.queues.length') == qn0 and not await E("__app.scn.counters.some(c=>c.id==='GX1')"))
         # drawing with the mouse: a corner a little off square snaps to 90°, and the length pill shows on the plan
         await E("__app.setSel(null); __app.lookAt(155, 50, 20)"); await E("__app.setTool('queue')"); await pg.wait_for_timeout(300)
         qn = await E('__app.scn.queues.length')
@@ -200,6 +245,14 @@ async def main():
         mq = await E("__app.scn.queues[__app.scn.queues.length-1]")
         pth = mq and mq.get('path') or []
         check('drawing with the mouse snaps corners square', await E('__app.scn.queues.length') == qn + 1 and len(pth) == 3 and abs(pth[1][1] - pth[0][1]) < 1e-6 and abs(pth[2][0] - pth[1][0]) < 1e-6, str(pth))
+        if await E('__app.scn.queues.length') == qn + 1: await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(500)
+        # a double-click also ends a drawing (the last point is where it was double-clicked)
+        await E("__app.setSel(null); __app.setTool('queue')"); await pg.wait_for_timeout(300)
+        for (x, z) in [(150, 50), (156, 50)]:
+            sx, sy = await E(f"(({S2}))({x}, {z})"); await pg.mouse.move(sx, sy, steps=3); await pg.mouse.click(sx, sy); await pg.wait_for_timeout(200)
+        sx, sy = await E(f"(({S2}))(156, 53)"); await pg.mouse.move(sx, sy, steps=3); await pg.mouse.dblclick(sx, sy); await pg.wait_for_timeout(500)
+        dq = await E("__app.scn.queues[__app.scn.queues.length-1]")
+        check('a double-click ends a drawing', await E('__app.scn.queues.length') == qn + 1 and len(dq.get('path') or []) == 3, str(dq.get('path')))
         if await E('__app.scn.queues.length') == qn + 1: await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(500)
         await E("__app.setTool('select')")
         await E("__app.select('queue', __app.scn.queues[0].id)"); await pg.wait_for_timeout(300)

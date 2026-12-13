@@ -60,10 +60,10 @@ async function drive() {
     await menu('Edit', 'Redo');
     check('Edit > Redo brings the test terminal back', await until(() => E('__app.scn.levels.length === 3'), 5000));
 
-    await page.click('#bCheck');
-    check('Check layout opens the layout check', await until(() => E(`!document.getElementById('p-insp').hidden`), 3000));
+    await page.click('#bCheck', { timeout: 120000 }); // the three-floor terminal draws slowly without a graphics card
+    check('Check layout opens the layout check', await until(() => E(`!document.getElementById('p-insp').hidden`), 30000));
 
-    await page.click('#mSim'); await sleep(800);
+    await page.click('#mSim', { timeout: 120000 }); await sleep(800);
     check('Simulate: Run the day is the main button', await E(`[...document.querySelectorAll('#top .btn.pri')].filter(b => b.offsetParent).map(b => b.textContent).join()`) === 'Run the day');
     // Play, then pause. The simulation takes at most 30 ms of each frame; drawing takes the rest, and on GitHub's Windows
     // machines (no graphics card) one frame can take seconds, so a click waits for the next frame. The test says how

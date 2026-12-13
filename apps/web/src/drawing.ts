@@ -46,7 +46,7 @@ export function collect(scn, S, lv, opts: any = {}) {
     const r = custom ? null : S.queueRect(q);
     const beltLen = g.belts.reduce((a, b) => a + Math.hypot(b[2] - b[0], b[3] - b[1]), 0);
     out.queues.push({ id: q.id, label: (q.priority ? '★ ' : '') + (q.name || q.id), kind: q.kind, custom, lanes: q.lanes, L: q.L, w: q.w, c: r ? S.rectCorners(q, r) : null, rw: r ? r.x1 - r.x0 : null, rd: r ? r.z1 - r.z0 : null,
-      posts: g.posts.map(p => [p[0], p[1]]), belts: g.belts, path: g.path, entry: g.entry, exit: g.exit, len: g.len, beltLen, cap: (A.caps[q.id] || {}).pax || 0 });
+      posts: g.posts.map(p => [p[0], p[1]]), belts: g.belts, path: g.path, entry: g.entry, exit: g.end || g.exit, len: g.fullLen || g.len, beltLen, cap: (A.caps[q.id] || {}).pax || 0 });
   }
   return out;
 }

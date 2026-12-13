@@ -214,7 +214,8 @@ let labelOn = (() => { const d = {}; for (const [k] of LABEL_TYPES) d[k] = true;
 store.showLabels = LABEL_TYPES.some(([k]) => labelOn[k]); // for the keyboard shortcut: all on / all off
 const saveLabels = () => { try { localStorage.setItem('tfs-labels', JSON.stringify(labelOn)); } catch (e) { } };
 export function sizeLabels() {
-  const k = store.view === 'plan' ? Math.max(1, 20 / plan.zoom) : store.view === 'walk' ? 0.3 : 1;
+  // on the plan a label keeps its size on screen as you zoom (it may grow by up to a third when zoomed in close)
+  const k = store.view === 'plan' ? 20 / plan.zoom * Math.min(1.33, Math.max(1, Math.pow(plan.zoom / 20, 0.2))) : store.view === 'walk' ? 0.3 : 1;
   for (const s of labels) { s.visible = labelOn[s.userData.lt] !== false; const hh = s.userData.base * k; s.scale.set(hh * s.userData.aspect, hh, 1); s.material.depthTest = store.view === 'walk'; }
 }
 export function boxAt(parent, mat, cx, cz, rot, lx, lz, w, d, h, y0?) {
@@ -616,8 +617,8 @@ export function buildLinks(rubber?) {
   for (const q of store.scn.queues) {
     if (lvOfO(q) !== store.activeLv) continue; const g = store.ana.geo[q.id]; if (!g) continue;
     const isSel = store.sel && ((store.sel.type === 'queue' && store.sel.id === q.id) || (q.targets.includes(store.sel.id)));
-    for (const id of q.targets) { const u = unitOf(id); if (!u) continue; (isSel ? selSegs : segs).push(g.exit[0], 0.6, g.exit[1], u.x, 0.6, u.z); }
-    const n = new THREE.Mesh(NODE_G, isSel ? LM.nodeSel : LM.node); n.position.set(g.exit[0], 0.7, g.exit[1]); n.scale.setScalar(isSel ? 1.2 : 0.8); linkGroup.add(n);
+    for (const id of q.targets) { const u = unitOf(id); if (!u) continue; (isSel ? selSegs : segs).push((g.end || g.exit)[0], 0.6, (g.end || g.exit)[1], u.x, 0.6, u.z); }
+    const n = new THREE.Mesh(NODE_G, isSel ? LM.nodeSel : LM.node); n.position.set((g.end || g.exit)[0], 0.7, (g.end || g.exit)[1]); n.scale.setScalar(isSel ? 1.2 : 0.8); linkGroup.add(n);
   }
   const mk = (arr, m) => { if (!arr.length) return; const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3)); linkGroup.add(new THREE.LineSegments(geo, m)); };
   mk(segs, LM.line); mk(selSegs, LM.sel);
@@ -625,7 +626,7 @@ export function buildLinks(rubber?) {
 }
 function linkNodeAt(w) { // a queue's exit node under the pointer
   if (!w || store.view !== 'plan') return null; let best = null, bd = Math.max(0.6, 9 / plan.zoom);
-  for (const q of store.scn.queues) { if (lvOfO(q) !== store.activeLv) continue; const g = store.ana.geo[q.id]; if (!g) continue; const d = Math.hypot(g.exit[0] - w[0], g.exit[1] - w[1]); if (d < bd) { bd = d; best = q; } }
+  for (const q of store.scn.queues) { if (lvOfO(q) !== store.activeLv) continue; const g = store.ana.geo[q.id]; if (!g) continue; const d = Math.hypot((g.end || g.exit)[0] - w[0], (g.end || g.exit)[1] - w[1]); if (d < bd) { bd = d; best = q; } }
   return best;
 }
 function toggleLink(q, u) {
@@ -859,10 +860,23 @@ export function updatePlanCam() {
   camPlan.left = -W / 2 / plan.zoom; camPlan.right = W / 2 / plan.zoom; camPlan.top = H / 2 / plan.zoom; camPlan.bottom = -H / 2 / plan.zoom;
   camPlan.position.set(plan.cx, 300, plan.cz); camPlan.lookAt(plan.cx, 0, plan.cz); camPlan.updateProjectionMatrix();
 }
-export function fitPlan() {
+function fitZoom() {
   const r = canvas.getBoundingClientRect(), W = r.width || 800, H = r.height || 600;
   const l = store.mode === 'design' ? 74 : 12, t = store.mode === 'design' ? 30 : 12, rt = 12, bt = store.mode === 'sim' ? 90 : 52; // room for the tools, rulers and HUD
-  plan.zoom = Math.max(1, Math.min((W - l - rt) / (store.scn.hall.w + 2), (H - t - bt) / (store.scn.hall.d + 2)));
+  return Math.max(0.5, Math.min((W - l - rt) / (store.scn.hall.w + 2), (H - t - bt) / (store.scn.hall.d + 2)));
+}
+// Zoom the plan by a factor, keeping the point under (sx, sy) in place (the middle of the plan when not given). The plan
+// zooms out to half the whole floor and in to 120 px a metre (a person is then about 60 px wide).
+export function zoomPlan(f, sx?, sy?) {
+  const r = canvas.getBoundingClientRect(); if (sx == null) { sx = r.left + r.width / 2; sy = r.top + r.height / 2; }
+  const before = screenToWorld({ clientX: sx, clientY: sy });
+  plan.zoom = Math.min(120, Math.max(Math.min(2, fitZoom() * 0.5), plan.zoom * f));
+  plan.cx = before[0] - (sx - r.left - r.width / 2) / plan.zoom; plan.cz = before[1] - (sy - r.top - r.height / 2) / plan.zoom; updatePlanCam(); sizeLabels();
+}
+export function fitPlan() {
+  const r = canvas.getBoundingClientRect(), W = r.width || 800, H = r.height || 600;
+  const l = store.mode === 'design' ? 74 : 12, t = store.mode === 'design' ? 30 : 12, rt = 12, bt = store.mode === 'sim' ? 90 : 52;
+  plan.zoom = fitZoom();
   plan.cx = store.scn.hall.w / 2 - (l - rt) / 2 / plan.zoom; plan.cz = store.scn.hall.d / 2 - (t - bt) / 2 / plan.zoom; updatePlanCam(); sizeLabels();
 }
 function updateOrbitCam() {
@@ -1087,8 +1101,16 @@ $('follow').addEventListener('click', (ev: any) => {
 let drag = null;
 canvas.addEventListener('contextmenu', (e: any) => e.preventDefault());
 const snapW = (w, prev?, shift?) => snapPt(w, prev, shift);
+// a second press within 450 ms and a few pixels of the first is a double-click. Pointer events don't count clicks
+// (Chromium and Electron give pointerdown a detail of 0), so ev.detail alone never saw one.
+let lastDown = { t: -1e9, x: 0, y: 0 };
+function isDouble(ev) {
+  const now = performance.now(), dbl = ev.detail >= 2 || (now - lastDown.t < 450 && Math.hypot(ev.clientX - lastDown.x, ev.clientY - lastDown.y) < 6);
+  lastDown = dbl ? { t: -1e9, x: 0, y: 0 } : { t: now, x: ev.clientX, y: ev.clientY }; return dbl;
+}
 canvas.addEventListener('pointerdown', (ev: any) => {
   canvas.setPointerCapture(ev.pointerId);
+  const dbl = isDouble(ev);
   const w = screenToWorld(ev);
   if (store.view === 'walk') {
     if (!document.pointerLockElement) { try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => { }); } catch (e) { } }
@@ -1100,7 +1122,7 @@ canvas.addEventListener('pointerdown', (ev: any) => {
   if (panNow) { drag = { mode: 'pan', x: ev.clientX, y: ev.clientY, moved: 0 }; canvas.style.cursor = 'grabbing'; return; }
   // Simulate: the layout is locked; a click selects a unit to see how it runs, a drag pans
   if (store.mode === 'sim') { drag = { mode: 'pan', x: ev.clientX, y: ev.clientY, moved: 0, click: true, w }; return; }
-  if (store.drawMode) { drawClick(drawAssist(w, ev).p, ev.detail >= 2, true); return; }
+  if (store.drawMode) { drawClick(drawAssist(w, ev).p, dbl, true); return; }
   if (store.tool === 'measure') { const p = (!ev.altKey && featureSnap(w)) || snapW(w); store.measure = { a: p, b: p }; drag = { mode: 'measure', moved: 0 }; return; }
   if (store.tool === 'dimension') { const p = (!ev.altKey && featureSnap(w)) || snapW(w); store.measure = { a: p, b: p, dim: true }; drag = { mode: 'measure', moved: 0, dim: true }; return; }
   if (store.view === 'plan') { const nq = linkNodeAt(w); if (nq) { setSel({ type: 'queue', id: nq.id }); drag = { mode: 'link', q: nq, moved: 0 }; return; } }
@@ -1117,9 +1139,16 @@ canvas.addEventListener('pointerdown', (ev: any) => {
   if (hit && hit.type === 'queue' && S.isCustomQ(findObj('queue', hit.id))) {
     const o = findObj('queue', hit.id); setSel(hit); pushUndo();
     const wp = o.path.map(p => S.tf(o, p[0], p[1])), vi = wp.findIndex(p => Math.hypot(p[0] - w[0], p[1] - w[1]) < Math.max(0.45, 8 / plan.zoom));
-    if (ev.detail >= 2) { // double-click: on a corner removes it, on a lane adds one
-      if (vi >= 0) { if (o.path.length > 2) o.path.splice(vi, 1); else { undoStack.pop(); return toast('A queue needs at least two points'); } }
-      else { const l = S.toLocal(o, w[0], w[1]); let bi = 1, bd = Infinity; for (let k = 1; k < o.path.length; k++) { const a = o.path[k - 1], b = o.path[k], dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz || 1; let t = ((l[0] - a[0]) * dx + (l[1] - a[1]) * dz) / l2; t = Math.max(0, Math.min(1, t)); const d = Math.hypot(l[0] - a[0] - t * dx, l[1] - a[1] - t * dz); if (d < bd) { bd = d; bi = k; } } o.path.splice(bi, 0, [+l[0].toFixed(2), +l[1].toFixed(2)]); }
+    if (dbl) { // double-click: on a corner removes it, on a belt opens or closes it there, on a lane adds a corner
+      if (vi >= 0) { if (o.path.length > 2) { o.path.splice(vi, 1); shiftStretches(o, 'remove', vi); } else { undoStack.pop(); return toast('A queue needs at least two points'); } }
+      else {
+        const l = S.toLocal(o, w[0], w[1]), { bi, bd, bs, bside } = projectOnPath(o, l[0], l[1]);
+        if (bd > Math.max(0.6, o.w) / 2 - 0.25) { // on a belt: an opening, e.g. in front of a desk
+          const gaps = o.gaps || (o.gaps = []), near = gaps.findIndex(g => g.side === bside && Math.abs(g.s - bs) < 0.8);
+          if (near >= 0) gaps.splice(near, 1); else gaps.push({ s: +bs.toFixed(2), side: bside });
+          if (!gaps.length) delete o.gaps; toast(near >= 0 ? 'Opening closed' : 'Opening in the belt: the person at the front steps out here when the unit beyond it is free');
+        } else { o.path.splice(bi, 0, [+l[0].toFixed(2), +l[1].toFixed(2)]); shiftStretches(o, 'insert', bi); }
+      }
       commit('layout', { noUndo: true }); return;
     }
     if (vi >= 0) { drag = { mode: 'qvert', o, vi, moved: 0 }; return; }
@@ -1148,7 +1177,7 @@ canvas.addEventListener('pointermove', (ev: any) => {
     else { const ddx = sn(w[0] - drag.start[0]), ddz = sn(w[1] - drag.start[1]); o.points = drag.orig.map(p => [+(p[0] + ddx).toFixed(2), +(p[1] + ddz).toFixed(2)]); }
     drag.moved++; liveLayout(); return;
   }
-  if (drag.mode === 'link') { const w = screenToWorld(ev), g = store.ana.geo[drag.q.id]; if (w && g) buildLinks([g.exit[0], g.exit[1], w[0], w[1]]); drag.moved++; return; }
+  if (drag.mode === 'link') { const w = screenToWorld(ev), g = store.ana.geo[drag.q.id]; if (w && g) buildLinks([(g.end || g.exit)[0], (g.end || g.exit)[1], w[0], w[1]]); drag.moved++; return; }
   if (drag.mode === 'qvert') {
     const w = screenToWorld(ev), sn = v => store.snap ? Math.round(v / store.snap) * store.snap : v, o = drag.o;
     drag.ast = cornerAssist(o.path.map(q => S.tf(o, q[0], q[1])), drag.vi, w, ev, o, Math.max(0.6, o.w)); const p = drag.ast.p;
@@ -1191,6 +1220,31 @@ function snapPt(w, prev, shift) {
   const sn = v => store.snap ? Math.round(v / store.snap) * store.snap : v; let p = [sn(w[0]), sn(w[1])];
   if (prev && shift) { const dx = p[0] - prev[0], dz = p[1] - prev[1], a = Math.round(Math.atan2(dz, dx) / (Math.PI / 4)) * Math.PI / 4, l = Math.hypot(dx, dz); p = [prev[0] + Math.cos(a) * l, prev[1] + Math.sin(a) * l]; } // Shift: 45° steps
   return [+p[0].toFixed(2), +p[1].toFixed(2)];
+}
+// A drawn queue's open belt sides are numbered by stretch (q.open, e.g. 'L2'): keep them on the same stretches when a
+// corner is added (the stretch it splits stays open on both halves) or removed (the two stretches it joins stay open
+// only where both were).
+// the nearest point of a drawn queue's centre line to a local point: stretch (1 = first), distance, path length to it, side (as people walk)
+export function projectOnPath(o, lx, lz) {
+  let bi = 1, bd = Infinity, bs = 0, bside = 'R', run = 0;
+  for (let k = 1; k < o.path.length; k++) {
+    const a = o.path[k - 1], b = o.path[k], dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz || 1, sl = Math.sqrt(l2);
+    let t = ((lx - a[0]) * dx + (lz - a[1]) * dz) / l2; t = Math.max(0, Math.min(1, t));
+    const fx = lx - a[0] - t * dx, fz = lz - a[1] - t * dz, d = Math.hypot(fx, fz);
+    if (d < bd) { bd = d; bi = k; bs = run + t * sl; bside = (-dz * fx + dx * fz) > 0 ? 'R' : 'L'; } run += sl;
+  }
+  return { bi, bd, bs, bside };
+}
+function shiftStretches(o, op, vi) {
+  if (!Array.isArray(o.open) || !o.open.length) return;
+  const set = new Set(o.open), out = new Set<string>();
+  for (const side of ['L', 'R']) for (let k = 1; k <= o.path.length + 1; k++) {
+    let on;
+    if (op === 'insert') on = k < vi ? set.has(side + k) : k === vi || k === vi + 1 ? set.has(side + vi) : set.has(side + (k - 1));
+    else on = k < vi ? set.has(side + k) : k === vi ? set.has(side + vi) && set.has(side + (vi + 1)) : set.has(side + (k + 1));
+    if (on && k <= o.path.length - 1) out.add(side + k);
+  }
+  if (out.size) o.open = [...out]; else delete o.open;
 }
 // ---- drawing aids: where the next corner goes while drawing or dragging a corner, and why.
 // Snaps (strongest first): onto a corner of something already there; the line's direction to 0°, 45° and 90° and to
@@ -1358,8 +1412,11 @@ canvas.addEventListener('pointerup', (ev: any) => {
 document.addEventListener('mousemove', (ev: any) => { if (document.pointerLockElement === canvas && store.view === 'walk') { walk.yaw -= ev.movementX * 0.0025; walk.pitch = Math.max(-1.3, Math.min(1.3, walk.pitch - ev.movementY * 0.0025)); } });
 canvas.addEventListener('wheel', (ev: any) => {
   ev.preventDefault();
-  if (store.view === 'plan') { const before = screenToWorld(ev); plan.zoom = Math.min(120, Math.max(2, plan.zoom * Math.exp(-ev.deltaY * 0.0015))); const r = canvas.getBoundingClientRect(); plan.cx = before[0] - (ev.clientX - r.left - r.width / 2) / plan.zoom; plan.cz = before[1] - (ev.clientY - r.top - r.height / 2) / plan.zoom; updatePlanCam(); sizeLabels(); }
-  else if (store.view === 'orbit') orbit.dist = Math.min(400, Math.max(5, orbit.dist * Math.exp(ev.deltaY * 0.0012)));
+  // one mouse-wheel notch zooms about 15 %; Firefox counts lines or pages instead of pixels; a fast spin or a touchpad
+  // burst is capped so the plan never jumps
+  const dy = Math.max(-240, Math.min(240, ev.deltaY * (ev.deltaMode === 1 ? 33 : ev.deltaMode === 2 ? 400 : 1)));
+  if (store.view === 'plan') zoomPlan(Math.exp(-dy * 0.0014), ev.clientX, ev.clientY);
+  else if (store.view === 'orbit') orbit.dist = Math.min(400, Math.max(5, orbit.dist * Math.exp(dy * 0.0012)));
 }, { passive: false });
 let liveRaf = 0;
 function liveLayout() { if (liveRaf) return; liveRaf = requestAnimationFrame(() => { liveRaf = 0; if (drag && drag.o && store.sel && store.sel.type === 'queue') store.ana.geo[drag.o.id] = S.queueGeometry(drag.o); if (drag && drag.items) for (const it of drag.items) if (it.s.type === 'queue') store.ana.geo[it.o.id] = S.queueGeometry(it.o); buildStatic(); renderSelCard(); }); }
@@ -1382,6 +1439,8 @@ document.addEventListener('keydown', (ev: any) => {
   if (!mod && !ev.altKey) {
     if (k === '1') { setView('plan'); fitPlan(); return; } if (k === '2') { setView('orbit'); return; } if (k === '3') { setView('walk'); return; }
     if (k === '0') { setView('plan'); fitPlan(); return; }
+    if (k === '+' || k === '=') { if (store.view === 'plan') zoomPlan(1.4); else if (store.view === 'orbit') orbit.dist = Math.max(5, orbit.dist / 1.4); return; }
+    if (k === '-' || k === '_') { if (store.view === 'plan') zoomPlan(1 / 1.4); else if (store.view === 'orbit') orbit.dist = Math.min(400, orbit.dist * 1.4); return; }
     if (k === 'd' && store.mode !== 'design') { setMode('design'); return; }
     if (k === 'd' && store.mode === 'design' && store.view === 'plan' && !store.drawMode) { setTool('dimension'); return; } if (k === 's' && store.mode !== 'sim') { setMode('sim'); return; }
   }
@@ -1734,7 +1793,17 @@ $('drDxf').onclick = () => { const c = drBuild(); saveFile(drName('zip'), DRW.zi
 $('drCsv').onclick = () => { const c = drBuild(); saveFile(drName('csv'), DRW.postsCSV(c.G, c.area, c.opts.datum), 'text/csv'); };
 
 // ---------------------------------------------------------------- parameters back from the experts' spreadsheet
-export const XLSX_URL = DESKTOP ? './vendor/xlsx.mjs' : 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/xlsx.mjs';
+// SheetJS 0.20.3 is served with the app (assets/vendor), in the browser and the desktop app alike: the copy on npm
+// (0.18.5) has known flaws when reading a crafted spreadsheet, and the fixed versions are published only by SheetJS.
+export const XLSX_URL = './assets/vendor/xlsx.full.min.js';
+export function loadXLSX(): Promise<any> {
+  const w = window as any; if (w.XLSX && w.XLSX.read) return Promise.resolve(w.XLSX);
+  return new Promise((ok, no) => {
+    const s = document.createElement('script'); s.src = XLSX_URL;
+    s.onload = () => w.XLSX && w.XLSX.read ? ok(w.XLSX) : no(new Error('the spreadsheet reader did not start'));
+    s.onerror = () => no(new Error('the spreadsheet reader could not be loaded')); document.head.appendChild(s);
+  });
+}
 
 // ---------------------------------------------------------------- workspaces: Design and Simulate
 let heatSaved = 'off';
@@ -1835,6 +1904,7 @@ $('tools').addEventListener('click', (ev: any) => {
   if (k === 'labels') { openLabelMenu(b); return; }
   if (k === 'layers') { openLayerMenu(b); return; }
   if (k === 'fit') { if (store.view !== 'plan') setView('plan'); fitPlan(); return; }
+  if (k === 'zoomin' || k === 'zoomout') { const f = k === 'zoomin' ? 1.4 : 1 / 1.4; if (store.view === 'plan') zoomPlan(f); else if (store.view === 'orbit') orbit.dist = Math.min(400, Math.max(5, orbit.dist / f)); return; }
   setTool(k);
 });
 $('snapSel').onchange = e => { store.snap = +e.target.value; if (store.snap) store.lastSnap = store.snap; setToolUI(store.tool); };
@@ -2029,7 +2099,7 @@ if (DESKTOP) {
 function rotateSel(deg) { const L = selList(); if (!L.length || store.mode !== 'design') return; pushUndo(); for (const s of L) { const o = findObj(s.type, s.id); if (o) { const keep = store.sel; store.sel = s; rotateObj(o, deg); store.sel = keep; } } commit('layout', { noUndo: true }); }
 function showKeys() {
   $('mTitle').textContent = 'Keyboard shortcuts'; $('mNote').textContent = ''; $('mSave').hidden = true;
-  $('mText').value = ['Workspaces    D  Design      S  Simulate (not in Walk view)', 'Views         1  Plan        2  3D        3  Walk        0  Fit floor', '', 'Design tools  V  Select      H  Pan (or hold Space, or right-drag)', '              M  Measure     D  Dimension (prints on drawings)', '              W  Draw wall   Q  Draw queue     E  Draw exit path', '              G  Snap to grid on/off', '', 'Selection     Shift+click  add or remove     drag on empty space  box select', '              Ctrl+A  everything on this floor     Esc  clear', '              Arrows  nudge 0.1 m (Shift: 1 m)     R  rotate 15° (Shift: back)', '              Ctrl+D  duplicate     Delete  remove', '', 'Edit          Ctrl+Z  undo     Ctrl+Shift+Z or Ctrl+Y  redo', '', 'Simulate      Space  play/pause     Home  restart the day     F  follow a random passenger', 'Walk view     W A S D  move     Shift  run     Esc  release the mouse'].join('\n');
+  $('mText').value = ['Workspaces    D  Design      S  Simulate (not in Walk view)', 'Views         1  Plan        2  3D        3  Walk        0  Fit floor', 'Zoom          +  In          −  Out         mouse wheel  at the pointer', '', 'Design tools  V  Select      H  Pan (or hold Space, or right-drag)', '              M  Measure     D  Dimension (prints on drawings)', '              W  Draw wall   Q  Draw queue     E  Draw exit path', '              G  Snap to grid on/off', '', 'Selection     Shift+click  add or remove     drag on empty space  box select', '              Ctrl+A  everything on this floor     Esc  clear', '              Arrows  nudge 0.1 m (Shift: 1 m)     R  rotate 15° (Shift: back)', '              Ctrl+D  duplicate     Delete  remove', '', 'Edit          Ctrl+Z  undo     Ctrl+Shift+Z or Ctrl+Y  redo', '', 'Simulate      Space  play/pause     Home  restart the day     F  follow a random passenger', 'Walk view     W A S D  move     Shift  run     Esc  release the mouse'].join('\n');
   $('modal').classList.add('on');
 }
 
@@ -2070,4 +2140,4 @@ initStart({
   pause: () => { if (store.playing) { store.playing = false; updatePlayBtn(); } },
 });
 requestAnimationFrame(frame);
-(window as any).__app = { screenOf: (x, y, z) => { const r = canvas.getBoundingClientRect(); _pv.set(x, y, z).project(store.view === 'plan' ? camPlan : camPersp); return [r.left + (_pv.x + 1) / 2 * r.width, r.top + (1 - _pv.y) / 2 * r.height]; }, get followState() { return follow && { id: follow.id, m: follow.m, inspect: !!follow.inspect }; }, get planPos() { return [plan.cx, plan.cz, plan.zoom]; }, lookAt: (x, z, zoom) => { plan.cx = x; plan.cz = z; if (zoom) plan.zoom = zoom; updatePlanCam(); }, get flowMap() { return store.flowMap; }, setFlowMap, flowMapImage, resetSim: () => resetSim(0), get kernel() { return store.kernel; }, showModules, showLibrary, showTemplates, showProblems, repeatRunsDialog, exportTablesCsv, get lastCsvZip() { return store.lastCsvZip; }, get lastReps() { return store.lastReps; }, modelState(id) { return (MODELS[id] || {}).state || 'none'; }, findObj, renderPalette, get frames() { return frames; }, htmlReport, keepBaseline, get lastReport() { return store.lastReportHtml; }, get recorded() { return store.recorded; }, toggleRecord, liveHeatCells() { if (!LIVE.mesh) return -1; let n = 0; const d = LIVE.tex.image.data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; }, get geo() { return store.ana.geo; }, get composer() { return composer; }, get follow() { return follow; }, startFollow, followRandom, stopFollow, findParty, setQuality, drawPath(points) { startDraw('path'); for (const p of points) drawClick(p, false); finishDraw(); return store.sel && store.sel.id; }, drawQueue(points) { startDraw('queue'); for (const p of points) drawClick(p, false); finishDraw(); return store.sel && store.sel.id; }, get flightCol() { return store.flightCol; }, get ana() { return store.ana; }, select(type, id) { setSel({ type, id }); }, drawWall(points, kind) { pushUndo(); const w = { id: newId('W', store.scn.walls), kind: kind || 'wall', level: store.activeLv, points, thickness: 0.2 }; store.scn.walls.push(w); commit('layout', { noUndo: true }); return w.id; }, version: APP_VERSION, showStart, hideStart, recentList, setLv(l) { store.activeLv = l; syncLvSel(); renderLayout(); }, get sim() { return store.sim; }, get view() { return store.view; }, get scn() { return store.scn; }, updatePlanCam, sizeLabels, setSel, setView, togglePlay, fitPlan, plan, orbit, walk, runDayFast, renderResults, showTab, setMode, openDrawing, importParams, DRW, get mode() { return store.mode; }, addObject, get multi() { return store.multi; }, get selList() { return selList(); }, setTool, get tool() { return store.tool; }, alignSel, selectAllOnFloor, undo, redo, get measure() { return store.measure; }, renderOps, get units() { return units; } };
+(window as any).__app = { screenOf: (x, y, z) => { const r = canvas.getBoundingClientRect(); _pv.set(x, y, z).project(store.view === 'plan' ? camPlan : camPersp); return [r.left + (_pv.x + 1) / 2 * r.width, r.top + (1 - _pv.y) / 2 * r.height]; }, get followState() { return follow && { id: follow.id, m: follow.m, inspect: !!follow.inspect }; }, get planPos() { return [plan.cx, plan.cz, plan.zoom]; }, lookAt: (x, z, zoom) => { plan.cx = x; plan.cz = z; if (zoom) plan.zoom = zoom; updatePlanCam(); }, get flowMap() { return store.flowMap; }, setFlowMap, flowMapImage, resetSim: () => resetSim(0), get kernel() { return store.kernel; }, showModules, showLibrary, showTemplates, showProblems, repeatRunsDialog, exportTablesCsv, get lastCsvZip() { return store.lastCsvZip; }, get lastReps() { return store.lastReps; }, modelState(id) { return (MODELS[id] || {}).state || 'none'; }, findObj, renderPalette, get frames() { return frames; }, htmlReport, keepBaseline, get lastReport() { return store.lastReportHtml; }, get recorded() { return store.recorded; }, toggleRecord, liveHeatCells() { if (!LIVE.mesh) return -1; let n = 0; const d = LIVE.tex.image.data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; }, get geo() { return store.ana.geo; }, get composer() { return composer; }, get follow() { return follow; }, startFollow, followRandom, stopFollow, findParty, setQuality, drawPath(points) { startDraw('path'); for (const p of points) drawClick(p, false); finishDraw(); return store.sel && store.sel.id; }, drawQueue(points) { startDraw('queue'); for (const p of points) drawClick(p, false); finishDraw(); return store.sel && store.sel.id; }, get flightCol() { return store.flightCol; }, get ana() { return store.ana; }, select(type, id) { setSel({ type, id }); }, commit, drawWall(points, kind) { pushUndo(); const w = { id: newId('W', store.scn.walls), kind: kind || 'wall', level: store.activeLv, points, thickness: 0.2 }; store.scn.walls.push(w); commit('layout', { noUndo: true }); return w.id; }, version: APP_VERSION, showStart, hideStart, recentList, setLv(l) { store.activeLv = l; syncLvSel(); renderLayout(); }, get sim() { return store.sim; }, get view() { return store.view; }, get scn() { return store.scn; }, updatePlanCam, sizeLabels, setSel, setView, togglePlay, fitPlan, plan, orbit, walk, runDayFast, renderResults, showTab, setMode, openDrawing, importParams, DRW, get mode() { return store.mode; }, addObject, get multi() { return store.multi; }, get selList() { return selList(); }, setTool, get tool() { return store.tool; }, alignSel, selectAllOnFloor, undo, redo, get measure() { return store.measure; }, renderOps, get units() { return units; } };

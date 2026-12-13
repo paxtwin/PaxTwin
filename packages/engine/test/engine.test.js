@@ -136,6 +136,41 @@ test('drawn queue: a hand-drawn snake has one belt between lanes, and a side can
   assert.equal(n.queues[0].open, undefined, 'a list with unknown sides is dropped as a whole');
 });
 
+// ---------------------------------------------------------------- openings in the belt (a feeder lane along the desks)
+// Sketch 2 from the users: a snake whose last stretch runs past the bag-drop desks, with an opening in front of each desk
+test('drawn queue: openings in the belt by the desks; the line ends at the first one and people walk on to their desk', () => {
+  const W = [[172, 8.8], [159, 8.8], [159, 7.6], [172, 7.6], [172, 6.4], [159, 6.4], [159, 5.2], [174, 5.2]], ox = 165, oz = 7;
+  const desksX = [159.4, 162.2, 165, 167.8], gapS = x => +(13 * 3 + 1.2 * 3 + (x - 159)).toFixed(2);
+  const scn = gaps => { const s = sample(), q = s.queues.find(q => q.id === 'Q4');
+    Object.assign(q, { x: ox, z: oz, rot: 0, path: W.map(p => [p[0] - ox, p[1] - oz]) }); if (gaps) q.gaps = gaps; s.flights = s.flights.slice(0, 10); return s; };
+  const gaps = desksX.map(x => ({ s: gapS(x), side: 'L' }));
+  const qOf = s => S.normalize(s).queues.find(q => q.id === 'Q4');
+  const g0 = S.queueGeometry(qOf(scn())), g1 = S.queueGeometry(qOf(scn(gaps)));
+  const beltLen = g => g.belts.reduce((t, b) => t + Math.hypot(b[2] - b[0], b[3] - b[1]), 0);
+  near(beltLen(g0) - beltLen(g1), 4, 0.6, 'four 1 m openings cut from the belt');
+  assert.equal(g1.gaps.length, 4, 'four openings');
+  g1.gaps.forEach((o, i) => { near(o.x, desksX[i], 0.01, 'opening ' + (i + 1) + ' faces its desk'); near(o.z, 4.6, 0.01, 'opening in the belt on the desk side'); });
+  near(g1.len, gapS(desksX[0]), 0.01, 'the waiting line ends at the first opening');
+  near(g1.fullLen, g0.len, 0.01, 'the whole lane is still there to walk');
+  assert.deepEqual(g1.end, g0.exit, 'the far end is unchanged');
+  // the editor checks openings: bad entries are dropped, and a box queue cannot have any
+  const n = qOf(scn([{ s: 3, side: 'L' }, { s: -1, side: 'L' }, { s: 4, side: 'X' }, { s: 5, side: 'R', w: 0.1 }, { s: 6.456, side: 'R', w: 1.5 }]));
+  assert.deepEqual(n.gaps, [{ s: 3, side: 'L' }, { s: 5, side: 'R' }, { s: 6.46, side: 'R', w: 1.5 }], 'invalid openings dropped, a too narrow width falls back to 1 m');
+  const box = S.normalize(Object.assign(sample(), {})); box.queues[0].gaps = [{ s: 2, side: 'L' }];
+  assert.equal(S.normalize(box).queues[0].gaps, undefined, 'no openings on a box queue');
+  // a day: everyone at bag drop is served, each leaves through an opening, and the walk from the line is shorter
+  const day = s => { const sim = S.create(s, { batch: true }); sim.runUntil(sim.t1, 1e9); while (!sim.finished()) sim.runUntil(sim.t + 600, 1e9); return sim; };
+  const walk = sim => { const w = []; for (const p of sim.done.concat(sim.active)) for (const r of p.rec || []) if (r.kind === 'sbd' && r.tStart != null && r.tDisp != null) w.push(r.tStart - r.tDisp); return w; };
+  const a = day(scn()), b = day(scn(gaps)), wa = walk(a), wb = walk(b), mean = l => l.reduce((t, x) => t + x, 0) / l.length;
+  assert.equal(wb.length, wa.length, 'the same parties are served at bag drop');
+  assert.deepEqual(b.results().skippedSteps, {}, 'nobody skips a step');
+  assert.ok(mean(wb) < mean(wa) * 0.8, `walk to a free desk is shorter: ${mean(wa).toFixed(1)} s -> ${mean(wb).toFixed(1)} s`);
+  // the route the gapRoute gives: on along the lane, out through the opening of the desk
+  const q = b.queues.find(q => q.id === 'Q4'), sv = { x: desksX[2], z: 2.85 }, r = b.gapRoute(q, sv), last = r[r.length - 1];
+  near(last[0], desksX[2], 0.01, 'leaves through the opening in front of desk 3'); near(last[1], 4.6, 0.01, 'in the belt line');
+  assert.ok(r.every(p => p[1] > 4.5), 'never cuts through a belt');
+});
+
 // ---------------------------------------------------------------- required checks (code review 2026-12-13)
 test('a required check with no queue for some passengers is a layout error, and a run reports who skipped it', () => {
   const errs = s => S.analyze(s).warnings.filter(w => w.level === 'error').map(w => w.msg);
