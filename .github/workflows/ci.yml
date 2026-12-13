@@ -1,4 +1,6 @@
-# CI: on every push, run every suite. If they all pass, build the Windows portable exe and test the compiled app the
+# CI: on every push to main and every pull request, run every suite (other branches: open a pull request, or start the
+# run by hand under Actions). Changes to docs and .md files only don't start a run. On main, if the suites pass, build the
+# Windows portable exe and test the compiled app the
 # way a person uses it (tools/exe-test.mjs: start screen, the window's File and Edit menus, the test terminal, play,
 # 3D, a whole day, then the app's own smoke test on the app and on the portable exe). The exe and screenshots are
 # kept 30 days with the run; from main the exe also goes on the "Latest build" pre-release (only people with access
@@ -8,10 +10,14 @@
 # OPENAI_API_KEY secret; the model is the OPENAI_MODEL repository variable). Steps whose key is missing are skipped.
 name: CI
 
+# Free plan: 2,000 minutes a month for private repositories, Windows minutes count double; so one run per commit, and
+# the Windows build only on main.
 on:
   push:
-    branches: ['**']
+    branches: [main]
+    paths-ignore: ['docs/**', '**/*.md', '.github/ISSUE_TEMPLATE/**']
   pull_request:
+    paths-ignore: ['docs/**', '**/*.md', '.github/ISSUE_TEMPLATE/**']
   workflow_dispatch:
 
 concurrency:
@@ -24,7 +30,6 @@ permissions:
 jobs:
   test:
     name: Tests
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -59,6 +64,7 @@ jobs:
   build-windows:
     name: Windows exe, built and tested
     needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 30
     permissions:
@@ -110,7 +116,7 @@ jobs:
   fix:
     name: Claude fixes a failure
     needs: [test, build-windows]
-    if: failure() && !startsWith(github.ref_name, 'claude/ci-fix-')
+    if: failure() && !startsWith(github.head_ref || github.ref_name, 'claude/ci-fix-')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:

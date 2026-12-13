@@ -33,7 +33,7 @@ This file is internal: it stays in the private repository and is left out of the
 | What | Where |
 | --- | --- |
 | Code (private, working copy) | github.com/paxtwin/PaxTwin, branch `main` |
-| CI and the Windows exe to test | `.github/workflows/ci.yml`: every push runs every suite; if they pass, the portable exe is built (run artifact, 30 days; from main also the *Latest build* pre-release on GitHub). If a suite fails, Claude opens a fix pull request on `claude/ci-fix-<run>` (needs the `ANTHROPIC_API_KEY` repository secret; skipped without it). After the build, `tools/exe-test.mjs` tests the real exe on Windows (screenshots kept with the run); the release waits for it. Pull requests and pushes to main get a code review from OpenAI (`tools/ai-review.mjs`, secret `OPENAI_API_KEY`, optional variable `OPENAI_MODEL`; never blocks). |
+| CI and the Windows exe to test | `.github/workflows/ci.yml`: every push to main and every pull request runs every suite (other branches: open a pull request or start it by hand under Actions; docs-only changes don't run); on main, if they pass, the portable exe is built (run artifact, 30 days; from main also the *Latest build* pre-release on GitHub). If a suite fails, Claude opens a fix pull request on `claude/ci-fix-<run>` (needs the `ANTHROPIC_API_KEY` repository secret; skipped without it). After the build, `tools/exe-test.mjs` tests the real exe on Windows (screenshots kept with the run); the release waits for it. Pull requests and pushes to main get a code review from OpenAI (`tools/ai-review.mjs`, secret `OPENAI_API_KEY`, optional variable `OPENAI_MODEL`; never blocks). |
 | Test terminal (fictional, three floors, every kind of unit; for trying changes) | `packages/engine/src/testterminal.ts`, `CheckinSim.testTerminal()`, File → *New test terminal*. Keep it free of layout errors and running a full day; its figures are invented. |
 | Company material: customer layouts, real airport data, business plan, sales | github.com/paxtwin/internal (private). Never put these in PaxTwin. |
 | Competitors, maturity and business model (Dec 2026) | paxtwin/internal `market/competitors-and-maturity.md`. Read it before product or priority decisions. |
@@ -54,6 +54,8 @@ This file is internal: it stays in the private repository and is left out of the
   `.github/ISSUE_TEMPLATE`. No airport data in issues (it belongs in paxtwin/internal). This file keeps the order and the reasons.
 - **2026-12-13: no AI keys on GitHub for now** (user's choice). The automatic fix and the OpenAI review stay in `ci.yml`
   but skip themselves until `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` are added.
+- **2026-12-13: CI saves minutes** (free plan). Checks run on main, pull requests and by hand only; the Windows build only
+  on main; docs-only changes start no run. To test a branch before main, open a pull request.
 - **Product family (decided 2026-12-12).** PaxTwin is the umbrella brand and one platform:
   - **PaxTwin Flow**: the passenger flow simulator and validator (today's app). Call the app just "PaxTwin" until a
     second module ships, then "PaxTwin Flow".
