@@ -2,6 +2,37 @@
 
 Versions before the first public release are build numbers. From the first release, releases are named R1, R1.1, R2, … and each names the build it was made from (see README).
 
+## v5.9.2 — 2026-12-12
+New
+- **Start screen** (as agreed in `docs/specs/ux-modules.md`, rule 4): the logo, *Open airport*, *Try the sample airport*, the recent files and the line "Decision support only, not for safety-critical decisions." Nothing else, and no top bar. Each recent file shows its name, the workspace it was last open in and when; it reopens in that workspace, as it was left (a copy is kept in the browser, or on the computer in the desktop app). The logo in the top bar goes back to it. It replaces *Getting started*.
+- **Test terminal** (File → *New test terminal (three floors)*): a fictional airport of about 4 million passengers a year for trying changes on something closer to a real building than the sample. Ground floor: a check-in hall with 32 desks in airline groups, 8 bag drops and 10 bag tag kiosks, bag wrapping, three entrances (main, taxi and bus, railway station), boarding pass gates, eight security lanes and a fast-track lane, the baggage hall with four belts, customs and the meeting hall. First floor: a Schengen pier with five gates, passport control, a non-Schengen pier with four gates and a second document check for long haul, duty free, cafés, a restaurant, a pharmacy, a play area, toilets and a small lounge. Mezzanine: the business lounge and a food court, reached by escalators and a lift. Six airlines (network, low cost, holidays, long haul, two regional with a bus door), 30 departures and 22 arrivals between 05:15 and 14:30, and cost and income figures. It uses every kind of unit, object and template, has no layout errors, and a full day ends with everyone out of the building (seed 11, every person: 4,107 departing passengers boarded, 11 missed their flight; about 95 s on the test machine).
+
+Changed
+- **Top bar** in the agreed order: logo, Design / Simulate, the clock, the time bar, what is being looked at in plain words (airport, one day, departures and arrivals), the menus and view buttons, then the main action last as the one dark button: *Check layout* in Design, *Run the day* in Simulate. *Play* is now an ordinary button. The clock and time bar show in both workspaces; a time set in Design is where Simulate opens.
+- **Desktop app:** File and Edit are in the window's own menu, not in the page. Shortcuts handled by the page (undo, delete, rotate…) are shown in the menu and keep working as before, also in text fields.
+- **Yellow** only for the clock, the logo and the workspace switch: the selection in the plan and 3D is now blue, the selected row in Operations and the live card of a selected unit are no longer yellow.
+
+Fixed
+- File → *New sample terminal* left the 3D views and the walk view broken until the next reload ("paths is not iterable").
+- Well-wishers leaving by one of several entrances could stop at the facade short of the one they had picked and stay there for the rest of the day. They now leave by the entrance they reach. With one entrance (the sample) nothing changes: results are byte-identical (`tools/compare_engines.js`).
+
+Checks
+- Engine 68 (two new: the test terminal has no layout warnings and uses every kind of unit; a whole day ends with everyone out, the mezzanine used and few missed flights), core 13, browser 115 (the Getting started checks are replaced by the start screen, top bar, main buttons, yellow and test terminal checks), typecheck, desktop smoke test (also checks the start screen and that File and Edit are in the window's menu). RiMEA 12 of 12, results unchanged.
+
+## v5.9.1 — 2026-12-12
+Changed (walking)
+- **People in a dense crowd no longer walk backwards** (2 people per m² or more ahead of them). They get pushed aside but hold their place; in a looser crowd a step back still keeps personal space. Before, a jam at a door slowly shoved those at the back away along the wall, sometimes 20 m, and in the sample day some passengers on their way to a café, seat or gate got stuck the same way and missed their flight.
+- **Someone standing at an open exit goes through it**, whichever exit they had in mind.
+- **The crowd ahead is measured per m² of floor people can stand on**, not counting walls, so a crowd along a wall or in a corridor is not taken for a thinner one.
+- **People waiting for stairs and escalators** no longer walk through each other on the way to their place in the queue.
+- Results of the sample day over 20 seeds against 5.9.0 (`tools/compare_seeds.js`): missed flights 10.1 a day against 14.4 (lower on 14 seeds, higher on 6; spread between seeds about ±7), mostly fewer passengers stuck on the way to a café, seat or gate; manual check-in wait −0.35 min, security +0.22 min, boarding unchanged; walking distance per departing passenger +1.5 m; arrivals' door-to-exit time unchanged.
+
+RiMEA
+- Test 9: doors now pass 1.5 people per second per metre for as long as a crowd stands at them (1,000 people out in 173 s with four exits, was 301 s; the figure in the report is 1.4 people/s per metre, was 0.8).
+- Test 4 compares speed with Weidmann's at the density measured where the speed is measured. The corridor with no end bunches people at its start, so the middle is thinner than the density set; compared at the measured density, speeds are within 0.12 m/s of Weidmann's (within 0.04 from 2 to 3.2 people/m²). The corridor cannot be made denser than about 3.2 people/m² in the middle, so 4–5 people/m² are not really tested.
+- Tests 12 and 13 judge a crowd's density over 2 m × 2 m squares (limit 6.5 people/m², the most that fit standing 0.42 m apart). A single 1 m square can hold up to 9 people without anyone overlapping, and 5.9.0 already reached 7 there on 3 of 5 seeds. Jams now stand a little closer: about 6 people/m² at the bottleneck (was about 5).
+- Engine tests: the quick test 9 also checks that a door is used to the full (at least 1 person a second through a 1 m door). The check that gates without a boarding queue miss no more flights than with one allows 10 more by 10:00, not 3: over seeds 1–8 the difference ran from −14 to +13 in 5.9.0 itself.
+
 ## v5.9.0 — 2026-12-12
 New
 - **PaxTwin.** The app, window, page title, installer and portable exe (*PaxTwin Setup 5.9.0.exe*), desktop shortcut, reports, technical drawings, the experts' workbook (*PaxTwin parameters v5.9.xlsx*), the server and the README now carry the name. The desktop app's library moves to the PaxTwin folder: on the first start it copies the library and settings from the old *Terminal flow simulator* folder (the old folder is left as it was). Environment variables are now `PAXTWIN_DB`, `PAXTWIN_TOKENS` and so on; the old `TFS_*` names still work.

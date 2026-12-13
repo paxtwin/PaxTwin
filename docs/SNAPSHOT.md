@@ -6,11 +6,23 @@ That means the state line, the decisions, the priorities and anything else that 
 
 This file is internal: it stays in the private repository and is left out of the public copy (see *Going public*).
 
-## State (last updated 2026-12-12, build 5.9.0)
+## State (last updated 2026-12-12, build 5.9.2)
 - **Product:** PaxTwin, a passenger-flow simulator for small and regional airports (under about 2 million passengers a year).
   Its users are an airport's operations team, CEO and board. It runs in a browser, as an Electron desktop app with a local
   project library, and against an optional central server. The app, installer, workbook and docs now carry the name.
-- **Build 5.9.0** is the latest. It renamed the product, added the About box and the public-copy script, split the
+- **Build 5.9.2** is the latest. The app now follows `docs/specs/ux-modules.md` rules 4, 5 and 10: a bare start
+  screen with recent files that reopen in their last workspace (it replaces Getting started), the top bar in the agreed
+  order with one main ink button per workspace (*Check layout*, *Run the day*), and yellow only for the clock, the logo
+  and the workspace switch. In the desktop app File and Edit are in the window's own menu. New: a test terminal
+  (File → *New test terminal*): a fictional airport on three floors with every kind of unit, template and the cost
+  module, for trying changes. Engine: well-wishers no longer get stuck at the facade when there are several entrances
+  (the sample, with one, runs byte-identically). Every suite passes: engine 68, core 13, browser 115, typecheck,
+  desktop smoke test; RiMEA 12 of 12, unchanged.
+- **Build 5.9.1** It closed the walking-model gaps found in 5.9.0: people in a crowd no longer walk
+  backwards in a jam (doors now run at their full flow, and fewer passengers get stuck on the way and miss their flight), and
+  the crowd ahead is measured per m² of open floor. Missed flights over 20 seeds: 10.1 a day against
+  14.4 in 5.9.0. Every suite passes: engine 66, core 13, browser 107, typecheck; RiMEA 12 of 12.
+- **Build 5.9.0** renamed the product, added the About box and the public-copy script, split the
   interface into a store and panel files, added a "Getting started" guide and a closable side panel for small screens,
   and brought the walking model in line with RiMEA (exit door flow, switching exits, no overlap, stair queues).
   The engine is also about 1.8× faster (a full day per person 82 s → 45 s), with byte-identical results.
@@ -21,6 +33,7 @@ This file is internal: it stays in the private repository and is left out of the
 | What | Where |
 | --- | --- |
 | Code (private, working copy) | github.com/paxtwin/PaxTwin, branch `main` |
+| Test terminal (fictional, three floors, every kind of unit; for trying changes) | `packages/engine/src/testterminal.ts`, `CheckinSim.testTerminal()`, File → *New test terminal*. Keep it free of layout errors and running a full day; its figures are invented. |
 | Company material: customer layouts, real airport data, business plan, sales | github.com/paxtwin/internal (private). Never put these in PaxTwin. |
 | Competitors, maturity and business model (Dec 2026) | paxtwin/internal `market/competitors-and-maturity.md`. Read it before product or priority decisions. |
 | UX rules for several modules in one app | `docs/specs/ux-modules.md`. Read it before adding a workspace, a module panel or a module's results. |
@@ -82,6 +95,10 @@ This file is internal: it stays in the private repository and is left out of the
   jammed; the rest keep the nearest door. Who looks again is decided by hashing. People do not walk into each other closer
   than about 0.4 m (more for groups and trolleys), and speed falls with the crowd ahead (Weidmann). People waiting for
   stairs and escalators take places on a 0.5 m grid in front of them, ordered by walking distance.
+- **Walking model (5.9.1).** In a dense crowd (2 people/m² or more ahead) people are pushed aside but never walk
+  backwards; in a looser one a step back keeps personal space (strangers under 0.45 m stay below 7%); someone at an open exit uses it;
+  the crowd ahead is counted per m² of open floor (`Grid.coneOpen`). RiMEA crowd densities are judged over 2 m × 2 m
+  (6.5 people/m² at most), since a 1 m square can hold 9 people standing 0.42 m apart without overlapping.
 - **Engine speed (5.9).** Speed-ups must leave results byte-identical (`tools/compare_engines.js`, plus a full day per
   person on a few seeds). Every field set on a party must be in `PARTY_KEYS` (catalogue.ts): parties are copies of one
   template, and one unlisted field turns them all into slow objects (that alone cost 1.7×). The full-day engine test
@@ -116,17 +133,19 @@ nearly doubled missed flights. Always run `tools/compare_seeds.js` with 20 seeds
      Arial (add the font file and its licence; get it from github.com/hikikomori82/osifont); black on white by
      default with colour as an option (now blue dimensions, red belts, green paths); scales 1:20, 1:50, 1:100, 1:200,
      1:500, 1:1000, 1:2000 only (drop 1:25 and 1:250); DXF with `$INSUNITS` and the layer names in the design system.
-2. **Interface, next steps.** First, align the app with `docs/specs/ux-modules.md` (rule 4 and *Screens*,
-   agreed 2026-12-12): replace the Getting started overlay with the bare start screen (logo, *Open airport*,
-   *Try the sample airport*, recent files that reopen in their last workspace, the one-line disclaimer), and bring
-   the top bar to the order in *Screens*. The Staff screens wait for Roster (priority 9). Then a wording pass over every panel with an operations user; the store fields in
+2. **Interface, next steps.** ~~Align the app with `docs/specs/ux-modules.md` (start screen, top bar order, one main
+   button per workspace, yellow rule)~~ done in 5.9.2. Still open from the spec: the logo is an inline stand-in drawn from
+   the design system's description; put the real logo files (`paxtwin-logo.svg` and the others) into the app when they
+   are added to the repo (R1 prep), and load Manrope from the app's own files, not Google's (the design system forbids
+   Google-hosted fonts). In Design the clock and time bar show the time Simulate will open at; they do not change the
+   plan. The Staff screens wait for Roster (priority 9). Then a wording pass over every panel with an operations user; the store fields in
    `apps/web/src/state.ts` are typed loosely (`any`) and should get real types; `app.ts` (~1,900 lines) still holds the
    3D view, selection and run controls and could be split further. Layouts under 1,000 px wide work but are cramped.
-3. **Walking model, remaining gaps.** At high density (4–5/m²) people walk faster than Weidmann says (test 4: 0.26 m/s
-   against 0.04 at 5/m²); fine for terminals, not for crush studies. People only switch exits in arrivals and only once.
-   In test 14 people follow the documented route but never weigh leaving the floor by another stair. In test 9 the
-   measured flow is 0.8 people/s per metre of door, under the 1.5 limit: the crowd reaches the door too slowly to use it
-   fully, so the jam forms in the room. Worth checking against RiMEA's own reference figures.
+3. **Walking model, remaining gaps** (the test 4 and test 9 gaps were closed in 5.9.1). Test 4 cannot get the middle of
+   its corridor denser than about 3.2 people/m², so speeds at 4–5 people/m² are untested; a corridor fed from one end
+   would reach them. Each person switches exit at most once. In test 14 people follow the documented route but never
+   weigh leaving the floor by another stair. Jams stand at about 6 people/m² at a bottleneck (5 in 5.9.0), within
+   what experiments show (about 6–7).
 4. **Calibrate against a real Ljubljana day.** Use measured process times, the show-up curve and queue lengths, kept in
    paxtwin/internal. Until this is done, results are "plausible", not "validated". With RiMEA passing, this is now the
    biggest gap against the established tools (CAST, ArcPORT): see the market analysis in paxtwin/internal.
@@ -176,11 +195,11 @@ nearly doubled missed flights. Always run `tools/compare_seeds.js` with 20 seeds
 ## Layout
 | Where | What | Size (formatted lines) |
 | --- | --- | --- |
-| `packages/engine/src` | The simulation: 16 modules (util, catalogue, geometry, scenario, grid, analyze, sim/*). Built to one `dist/engine.js` (global `CheckinSim`). Loose TypeScript. | ~9,000 |
-| `apps/web/src` | The interface: `app.ts` (3D view, selection, run controls, wiring), `state.ts` (the one store), `panels/*` (design, schedule, passengers, operations, results, templates, problems, optimizer, library), `files.ts` (open, save, import), `guide.ts` (Getting started), `version.ts`, gfx, drawing, flowmap, report, worker, kernel. Bundled by esbuild; three.js comes from the import map. Loose TypeScript. | ~13,500 |
+| `packages/engine/src` | The simulation: 17 modules (util, catalogue, geometry, scenario, testterminal, grid, analyze, sim/*). Built to one `dist/engine.js` (global `CheckinSim`). Loose TypeScript. | ~9,000 |
+| `apps/web/src` | The interface: `app.ts` (3D view, selection, run controls, wiring), `state.ts` (the one store), `panels/*` (design, schedule, passengers, operations, results, templates, problems, optimizer, library), `files.ts` (open, save, import), `start.ts` (start screen, recent files), `logo.ts`, `version.ts`, gfx, drawing, flowmap, report, worker, kernel. Bundled by esbuild; three.js comes from the import map. Loose TypeScript. | ~13,500 |
 | `packages/core`, `store`, `modules/*` | Kernel, event bus, scenario types, sync client; SQLite library; modules (finance works; sortation, airside and staff are specified in `docs/specs`). Strict TypeScript. | ~2,000 |
 | `apps/desktop`, `apps/server` | Electron main, preload and runner; node:http server with `openapi.yaml`. Strict. | ~700 |
-| tests | Engine 66 (node:test), core 13 (with the public-copy tests), browser 107 checks (Playwright, Python), desktop smoke test, RiMEA 12 (`npm run rimea`; `--only 9,11` runs some without writing docs). | ~2,700 |
+| tests | Engine 68 (node:test), core 13 (with the public-copy tests), browser 115 checks (Playwright, Python), desktop smoke test, RiMEA 12 (`npm run rimea`; `--only 9,11` runs some without writing docs). | ~2,700 |
 
 ## Commands
     npm install

@@ -11,8 +11,8 @@
 /* VOICE: a working operations tool — calm, exact, nothing decorative.
    IDEA: an airport layout drawing on a light table; the hall itself is the picture.
    PICTURE: the live WebGL hall fills the stage; the side panel is the drawing's legend and spec sheet.
-   COLOUR and TYPE: white and ink #101418, slate greys, one warm signage yellow #ffd84a for the clock and selection; Manrope.
-   LAYOUT: top transport bar, 380px spec panel left, stage right; panel drops below the stage under 900px. */
+   COLOUR and TYPE: white and ink #101418, slate greys, one warm signage yellow #ffd84a for the clock, the logo and the workspace switch only; Manrope.
+   LAYOUT: a bare start screen first (logo, Open airport, sample, recent files); then a top bar in a fixed order (logo, workspace, clock, time bar, what is shown, buttons, main action last), 380px spec panel left, stage right; panel drops below the stage under 900px. */
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#101418);--panel:light-dark(#f6f7f8,#161b21);--ink:light-dark(#101418,#e9edf1);--mute:light-dark(#5b6672,#9aa6b2);--line:light-dark(#dde1e5,#2a323b);--field:light-dark(#ffffff,#0f1317);--yel:#ffd84a;--acc:light-dark(#1d4ed8,#7aa2ff);--bad:light-dark(#c62828,#ff6b6b);--warn:light-dark(#a15c00,#f2b544);--ok:light-dark(#18794e,#4cc38a)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
@@ -23,11 +23,30 @@ button,input,select,textarea{font:inherit;color:inherit}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
-<body>
+<body class="start">
 <style>
 .top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--bg);min-height:56px}
 .ver{font-weight:600;font-size:11px;color:var(--mute);margin-left:4px;background:none;border:0;padding:0;cursor:pointer;font-family:inherit}.ver:hover{color:var(--ink,inherit);text-decoration:underline}
-.brand{font-weight:800;font-size:15px;letter-spacing:-.01em;margin-right:4px;white-space:nowrap}
+.brand{font-weight:800;font-size:15px;letter-spacing:-.01em;white-space:nowrap}
+.logo{display:inline-flex;align-items:center;gap:7px;border:0;background:none;padding:2px 4px;border-radius:8px;cursor:pointer;color:var(--ink);height:36px}
+.logo:hover{background:var(--panel)}.logo:focus-visible,.start a:focus-visible,.strecent button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.logo-mark{width:26px;height:26px;flex:none}.logo-mark .lp{fill:light-dark(#101418,#ffd84a)}.logo-mark .lr{stroke:light-dark(#ffd84a,#101418)}.logo-mark .ld{fill:light-dark(#ffd84a,#101418)}
+.ctx{font-size:13px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 240px}
+#lvSel{max-width:150px}
+.top{gap:8px}
+@media (min-width:1251px){.top{flex-wrap:nowrap}.top>*,.transport>*{flex-shrink:0}.top>.scrub,.top>.ctx{flex-shrink:1}}
+body.start .top{display:none}
+body.desktop #fileMenu,body.desktop #editMenu{display:none}
+.start{position:fixed;inset:0;z-index:100;background:var(--bg);display:flex;justify-content:center;align-items:center;overflow:auto;padding:32px 16px}
+.start[hidden]{display:none}
+.stcol{width:min(480px,100%);display:flex;flex-direction:column;gap:28px}
+.stlogo{display:flex;align-items:center;gap:12px}.stlogo .logo-mark{width:48px;height:48px}.stlogo .brand{font-size:28px}
+.stacts{display:flex;align-items:center;gap:18px;flex-wrap:wrap}.stacts a{color:var(--acc);font-weight:600}
+.strecent h2{margin:0 0 6px;color:var(--mute);font-size:11px;font-weight:600}
+.strecent ul{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.strecent button{display:flex;justify-content:space-between;align-items:baseline;gap:16px;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:10px 6px;cursor:pointer}
+.strecent button:hover{background:var(--panel)}.strecent b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.strecent span{color:var(--mute);font-size:12.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.stnote{margin:0;color:var(--mute);font-size:12px}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .seg button{border:0;background:transparent;padding:0 12px;height:36px;cursor:pointer;font-weight:600;color:var(--mute)}
 .seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
@@ -36,8 +55,8 @@ button,input,select,textarea{font:inherit;color:inherit}
 .btn.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .btn.sm{height:30px;padding:0 9px;font-size:13px;border-radius:8px}
 .btn svg{width:16px;height:16px}
-.clock{font-weight:800;font-size:20px;font-variant-numeric:tabular-nums;background:var(--yel);color:#101418;border-radius:8px;padding:2px 10px;letter-spacing:.01em}
-.scrub{flex:1 1 200px;display:flex;align-items:center;gap:8px;color:var(--mute);font-size:12px;font-variant-numeric:tabular-nums}
+.clock{font-weight:800;font-size:20px;line-height:28px;font-variant-numeric:tabular-nums;background:var(--yel);color:#101418;border-radius:8px;padding:2px 10px;letter-spacing:.01em}
+.scrub{flex:1 1 160px;min-width:190px;display:flex;align-items:center;gap:8px;color:var(--mute);font-size:12px;font-variant-numeric:tabular-nums}
 .scrub input{flex:1;accent-color:#101418}
 select.sel{height:36px;border:1px solid var(--line);border-radius:10px;background:var(--field);padding:0 8px;font-weight:600}
 .menu{position:relative}
@@ -49,21 +68,25 @@ select.sel{height:36px;border:1px solid var(--line);border-radius:10px;backgroun
 .menu>div button:disabled{opacity:.45;cursor:default}
 .transport{display:contents}.spacer{flex:1}
 .seg.mode button[aria-pressed=true]{background:var(--yel);color:#101418}
-body.m-design .transport,body.m-design .lay,body.m-design .hud,body.m-design #heatLeg{display:none!important}
+body.m-design .transport,body.m-design #bRunDay,body.m-sim #bCheck,body.m-design .lay,body.m-design .hud,body.m-design #heatLeg{display:none!important}
 body.m-sim .tools,body.m-sim .ruler-note{display:none!important}
 #bRight{display:none}
 </style>
 <claude-header class="top" id="top">
-  <span class="brand">PaxTwin <button id="ver" class="ver" title="About">v</button></span>
+  <button class="logo" id="bHome" title="Back to the start screen"></button><button id="ver" class="ver" title="About">v</button>
   <div class="seg mode" role="group" aria-label="Workspace">
     <button id="mDesign" aria-pressed="true" title="Design the terminal: walls, units, queues, shops (D)">Design</button><button id="mSim" aria-pressed="false" title="Set operations and run the day (S)">Simulate</button>
   </div>
+  <span class="clock" id="clock">00:00:00</span>
+  <label class="scrub"><span id="tStart">--:--</span><input type="range" id="scrub" min="0" max="1000" value="0" aria-label="Time of day"><span id="tEnd">--:--</span></label>
+  <span class="ctx" id="ctx" aria-live="polite"></span>
   <div class="menu" id="fileMenu"><button class="btn" id="bFile" aria-haspopup="true">File ▾</button>
     <div>
       <button data-act="library" class="desk-only" hidden>Project library… <kbd>Ctrl L</kbd></button>
       <button data-act="saveVersion" class="desk-only" hidden>Save version to library <kbd>Ctrl S</kbd></button>
       <button data-act="server" class="desk-only" hidden>Server connection…</button>
       <button data-act="new">New sample terminal</button>
+      <button data-act="newTest" title="A larger, fictional airport on three floors that uses every kind of unit: for trying changes">New test terminal (three floors)</button>
       <button data-act="openScn">Open scenario (.json)…</button>
       <button data-act="saveScn">Save scenario (.json)</button>
       <hr>
@@ -102,32 +125,29 @@ body.m-sim .tools,body.m-sim .ruler-note{display:none!important}
   <select class="sel" id="lvSel" title="Floor shown and edited"></select>
   <div class="transport" id="transport">
     <button class="btn" id="bReset" title="Restart the day (Home)"><svg viewBox="0 0 16 16"><path d="M3 2v12M13 2 5 8l8 6z" fill="currentColor"/></svg></button>
-    <button class="btn pri" id="bPlay" title="Play / pause (Space)"><svg viewBox="0 0 16 16" id="playIco"><path d="M4 2l10 6-10 6z" fill="currentColor"/></svg><span id="playTxt">Play</span></button>
+    <button class="btn" id="bPlay" title="Play / pause (Space)"><svg viewBox="0 0 16 16" id="playIco"><path d="M4 2l10 6-10 6z" fill="currentColor"/></svg><span id="playTxt">Play</span></button>
     <select class="sel" id="speed" title="Simulation speed">
       <option value="1">×1</option><option value="2">×2</option><option value="5">×5</option><option value="10">×10</option><option value="30" selected>×30</option><option value="60">×60</option><option value="120">×120</option><option value="300">×300</option><option value="600">×600</option>
     </select>
-    <span class="clock" id="clock">00:00:00</span>
-    <label class="scrub"><span id="tStart">--:--</span><input type="range" id="scrub" min="0" max="1000" value="0" aria-label="Time of day"><span id="tEnd">--:--</span></label>
   </div>
-  <span class="spacer"></span>
-  <button class="btn" id="bGuide" title="Three steps from the sample airport to the results">Getting started</button>
   <button class="btn" id="bRight" title="Show or hide the right-hand panel">Panel</button>
+  <button class="btn pri" id="bCheck" title="Check the layout for problems: blocked routes, missing queues, units nobody can reach">Check layout</button>
+  <button class="btn pri" id="bRunDay" title="Simulate the whole day now and show the results">Run the day</button>
 </claude-header>
+<div class="start" id="start" role="dialog" aria-label="PaxTwin">
+  <div class="stcol">
+    <div class="stlogo" id="startLogo"></div>
+    <div class="stacts"><button class="btn pri" id="stOpen" title="Open an airport saved as a PaxTwin file (.json)">Open airport</button><a href="#" id="stSample">Try the sample airport</a></div>
+    <div class="strecent" id="startRecent"></div>
+    <p class="stnote">Decision support only, not for safety-critical decisions.</p>
+  </div>
+</div>
 
 <style>
 .app{display:grid;grid-template-columns:330px minmax(0,1fr) 350px;flex:1;min-height:0;position:relative}
 body.m-sim .app{grid-template-columns:390px minmax(0,1fr) 400px}
 .side.right{border-right:0;border-left:1px solid var(--line)}
 .tabs button[hidden]{display:none}
-.guide{position:absolute;left:84px;bottom:16px;z-index:15;width:min(400px,calc(100% - 100px));max-height:calc(100% - 32px);overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.18);padding:12px 14px}
-.guide[hidden]{display:none}.ghead{display:flex;align-items:center;justify-content:space-between;font-size:15px}
-.gclose{background:none;border:0;font-size:22px;line-height:1;color:var(--mute);cursor:pointer;padding:0 4px}
-.guide ol{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:10px}.guide li{display:flex;gap:10px}
-.guide li p{margin:2px 0 6px;color:var(--mute);font-size:13px}.guide .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.gnum{flex:0 0 24px;height:24px;border-radius:50%;background:var(--yel);color:#101418;font-weight:800;display:grid;place-items:center;font-size:13px}.gnum.done{background:var(--ok);color:#fff}
-.gfoot{margin:10px 0 0;font-size:12px}.guide .btn:disabled{opacity:.45;cursor:default}
-body.m-sim .guide{left:16px}
-@media (max-width:900px){.guide{left:8px;width:calc(100% - 16px)}}
 .closeRight{display:none;margin-left:auto;background:none;border:0;font-size:22px;line-height:1;padding:0 12px;color:var(--mute);cursor:pointer}
 @media (max-width:1250px){.right-on .closeRight{display:block}.app,body.m-sim .app{grid-template-columns:330px minmax(0,1fr)}.side.right{position:absolute;right:0;top:0;bottom:0;width:min(380px,90vw);z-index:20;box-shadow:-12px 0 30px rgba(0,0,0,.15);display:none}body.right-on .side.right{display:flex}#bRight{display:inline-flex}}
 .side{border-right:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;min-height:0}
@@ -255,7 +275,7 @@ body:not(.v-plan) .coords,body:not(.v-plan) .tools{display:none}
 .outline details{border-bottom:1px solid var(--line);padding:4px 0}.outline summary{cursor:pointer;font-weight:700;font-size:13px;padding:4px 0;display:flex;justify-content:space-between}
 .outline ul{list-style:none;margin:0;padding:0 0 4px}.outline li{display:flex;justify-content:space-between;gap:8px;padding:4px 8px;border-radius:7px;cursor:pointer;font-size:12.5px}
 .outline li:hover{background:var(--bg)}.outline li.on{background:var(--ink);color:var(--bg)}.outline li span{color:var(--mute)}.outline li.on span{color:inherit;opacity:.7}
-.ops table td{white-space:nowrap}.ops td input[type=number]{width:58px}.ops td input.h{width:88px}.ops td select{width:auto}.ops tr.sel td{background:color-mix(in srgb,var(--yel) 30%,transparent)}
+.ops table td{white-space:nowrap}.ops td input[type=number]{width:58px}.ops td input.h{width:88px}.ops td select{width:auto}.ops tr.sel td{background:color-mix(in srgb,var(--acc) 14%,transparent)}
 .ops .grp{display:flex;justify-content:space-between;align-items:center;margin:16px 0 6px}.ops .grp h3{margin:0}
 body.m-design .card .ops{display:none!important}body.m-sim .card .geo{display:none!important}
 .lock{font-size:12px;background:var(--panel);border-radius:8px;padding:6px 8px;color:var(--mute);margin-bottom:8px}
@@ -263,7 +283,7 @@ body.m-design .card .ops{display:none!important}body.m-sim .card .geo{display:no
 .drgrid{display:grid;grid-template-columns:300px minmax(0,1fr);gap:14px;min-height:0;overflow:auto}.drform{display:flex;flex-direction:column;gap:8px}
 .drprev{background:#e9ecef;border-radius:10px;padding:10px;overflow:auto;min-height:300px}.drprev svg{width:100%;height:auto;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.15)}
 @media (max-width:800px){.drgrid{grid-template-columns:1fr}}
-.live{font-size:12.5px;background:color-mix(in srgb,var(--yel) 22%,var(--bg));border-radius:8px;padding:7px 9px;margin-bottom:8px;line-height:1.5}
+.live{font-size:12.5px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 9px;margin-bottom:8px;line-height:1.5}
 .opsres svg{width:100%;height:auto;display:block}.opsres .card{padding:6px}.opsres .leg{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:11.5px;color:var(--mute)}.opsres .leg i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px}.opsres .tw{overflow:auto}
 body.m-sim #p-insp>h3,body.m-sim #warnList{display:none}
 .ops table{font-size:12px}.ops td{padding:3px 2px}.ops td input[type=number]{width:48px;padding:0 4px}.ops td input.h{width:150px}.ops td input.xs{width:38px}.ops td input.bad{border-color:#d32f2f;background:#fdecea}.ops td select{max-width:80px;padding:0 2px}.ops th{padding:4px 2px}
@@ -276,11 +296,6 @@ body.m-sim #p-insp>h3,body.m-sim #warnList{display:none}
 .lay.noleg .legend#legend{display:none}
 </style>
 <section class="stage" id="stage">
-  <div id="guide" class="guide" hidden role="dialog" aria-labelledby="guideT">
-    <div class="ghead"><b id="guideT">Getting started</b><button class="gclose" aria-label="Close" title="Close (open it again from Getting started at the top)">×</button></div>
-    <ol></ol>
-    <p class="note gfoot">To model your own airport: <b>File → Open scenario</b>, or draw it in <b>Design</b> with the tiles under <b>Add</b>.</p>
-  </div>
   <canvas id="cv"></canvas>
   <div class="loading" id="loading">Loading the 3D engine…</div>
   <div class="cross" id="cross"></div>

@@ -70,6 +70,29 @@ Grid.prototype.edgeDist = function (x, z) {
   }
   const k = this.idx(x, z); return k < 0 ? 0 : this.edge[k] * CELL;
 };
+// share of the floor in the 120° cone ahead (1.8 m) that people can stand on, for 8 headings; worked out once per grid.
+// Used to turn "people ahead" into people per m² of real floor, so a crowd along a wall or in a corridor is not taken
+// for a thinner one (RiMEA test 4).
+const CONE_R = 1.8;
+Grid.prototype.coneOpen = function (x, z, dx, dz) {
+  const k = this.idx(x, z); if (k < 0) return 1;
+  if (!this.cone) {
+    const cols = this.cols, rows = this.rows, n = cols * rows, bl = this.blocked, out = new Float32Array(n * 8), R = Math.ceil(CONE_R / CELL);
+    const offs = []; // per heading: the cell offsets inside its cone
+    for (let h = 0; h < 8; h++) {
+      const c = Math.cos(h * Math.PI / 4), sn = Math.sin(h * Math.PI / 4), list = [];
+      for (let dj = -R; dj <= R; dj++) for (let di = -R; di <= R; di++) { const d = Math.hypot(di, dj) * CELL; if (d === 0 || d > CONE_R) continue; if ((di * c + dj * sn) * CELL > 0.5 * d) list.push(di, dj); }
+      offs.push(list);
+    }
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+      const kk = j * cols + i; if (bl[kk]) continue;
+      for (let h = 0; h < 8; h++) { const L = offs[h]; let free = 0; for (let m = 0; m < L.length; m += 2) { const ii = i + L[m], jj = j + L[m + 1]; if (ii >= 0 && jj >= 0 && ii < cols && jj < rows && !bl[jj * cols + ii]) free++; } out[kk * 8 + h] = free / (L.length / 2); }
+    }
+    this.cone = out;
+  }
+  const h = ((Math.round(Math.atan2(dz, dx) / (Math.PI / 4)) % 8) + 8) % 8;
+  return this.cone[k * 8 + h] || 1;
+};
 Grid.prototype.isHard = function (x, z) { const k = this.idx(x, z); return k < 0 || this.hard[k] === 1; };
 Grid.prototype.nearestFree = function (x, z) {
   let k = this.idx(Math.min(this.W - 0.01, Math.max(0.01, x)), Math.min(this.D - 0.01, Math.max(0.01, z)));

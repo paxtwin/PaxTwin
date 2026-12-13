@@ -13,7 +13,9 @@ test('a gate without a boarding queue still boards everyone: the layout check on
   const b = S.create((() => { const x = S.defaultScenario(); x.params.detail = 'groups'; return x; })(), {}); b.runUntil(S.hm('10:00'), 1e9);
   const ta = totals(a), tb = totals(b);
   assert.ok(ta.boarded > 0 && Math.abs(ta.boarded - tb.boarded) <= tb.boarded * 0.02, `boarded ${ta.boarded} vs ${tb.boarded} with queues`);
-  assert.ok(ta.missed <= tb.missed + 3, `missed ${ta.missed} vs ${tb.missed}`);
+  // missed by 10:00 swing a lot between seeds: over seeds 1–8 "without minus with queues" ran from −14 to +13 in 5.9.0
+  // (over +3 on 3 of 8 seeds) and from −13 to +9 in 5.9.1, so the margin is 10, not 3
+  assert.ok(ta.missed <= tb.missed + 10, `missed ${ta.missed} vs ${tb.missed}`);
   assert.ok(ms < 60000, 'runs at normal speed: ' + ms + ' ms');
   const lines = a.queues.filter(q => q.o.loose);
   assert.ok(lines.length >= 14 && lines.every(q => q.kind === 'board' && q.g.belts.length === 0 && q.g.len >= 2 && q.g.len <= 4.5 + 1e-9), 'short loose lines, no barriers');

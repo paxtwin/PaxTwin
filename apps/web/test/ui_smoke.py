@@ -45,24 +45,47 @@ async def main():
         E = pg.evaluate
 
         check('page loads without errors', not errors, '; '.join(errors[:3]))
+        # the start screen (docs/specs/ux-modules.md, rule 4): logo, Open airport, the sample, recent files, the disclaimer; no top bar
+        check('start screen first, without the top bar', await E("!document.getElementById('start').hidden && getComputedStyle(document.getElementById('top')).display === 'none'"))
+        st = await E("document.getElementById('start').innerText")
+        check('start screen: logo, Open airport, the sample airport and the disclaimer, nothing else',
+              'PaxTwin' in st and 'Open airport' in st and 'Try the sample airport' in st and 'Decision support only, not for safety-critical decisions.' in st
+              and await E("document.querySelectorAll('#start button, #start a').length") == 2, st[:200])
+        check('no Getting started card any more', await E("!document.getElementById('guide') && !document.getElementById('bGuide')"))
+        await pg.click('#stSample'); await pg.wait_for_timeout(600)
+        rec = await E("__app.recentList()")
+        check('Try the sample airport opens it in Design and lists it as a recent file',
+              await E("document.getElementById('start').hidden && __app.mode") == 'design' and len(rec) == 1 and rec[0]['mode'] == 'design', str(rec))
+        order = await E("[...document.getElementById('top').children].filter(e => getComputedStyle(e).display !== 'none').map(e => e.id || e.className)")
+        check('top bar order: logo, workspace switch, clock, time bar, what is shown, ..., main action last',
+              order[0] == 'bHome' and order.index('seg mode') < order.index('clock') < order.index('scrub') < order.index('ctx') and order[-1] == 'bCheck', str(order))
+        check('one ink button in Design: Check layout', await E("[...document.querySelectorAll('#top .btn.pri')].filter(b => b.offsetParent).map(b => b.textContent)") == ['Check layout'])
+        check('what is shown, in plain words', 'departures' in await E("document.getElementById('ctx').textContent"))
+        await pg.click('#bCheck'); await pg.wait_for_timeout(300)
+        check('Check layout opens the layout check', await E("!document.getElementById('p-insp').hidden"))
+        await E("document.body.classList.remove('right-on')")  # wide screen: the panel shows anyway; start the small-screen check below from shut
+        await E("__app.setMode('sim')"); await pg.wait_for_timeout(300)
+        check('one ink button in Simulate: Run the day, last', await E("[...document.querySelectorAll('#top .btn.pri')].filter(b => b.offsetParent).map(b => b.textContent)") == ['Run the day']
+              and await E("[...document.getElementById('top').children].filter(e => getComputedStyle(e).display !== 'none').pop().id") == 'bRunDay')
+        await pg.click('#bHome'); await pg.wait_for_timeout(1200)
+        rtext = await E("document.getElementById('startRecent').innerText")
+        check('the logo goes back to the start screen; the recent file says where it was left', await E("!document.getElementById('start').hidden") and 'Simulate' in rtext and 'today' in rtext, rtext[:120])
+        await E("__app.setMode('design')"); await pg.click('#startRecent button[data-r]'); await pg.wait_for_timeout(800)
+        check('a recent file reopens in the workspace it was left in', await E("document.getElementById('start').hidden && __app.mode") == 'sim')
+        await E("__app.setMode('design')"); await pg.wait_for_timeout(300)
+        check('yellow only for the clock, the logo and the workspace switch',
+              await E("[...document.querySelectorAll('body *')].filter(e => e.offsetParent && getComputedStyle(e).backgroundColor === 'rgb(255, 216, 74)').every(e => e.closest('#clock, .seg.mode, .logo'))"))
+        # the test terminal: three floors, every kind of unit, no layout errors
+        await E("document.querySelector('#fileMenu [data-act=newTest]').click()"); await pg.wait_for_timeout(1500)
+        tt = await E("(()=>{const s=__app.scn; const k=new Set([...s.stations.map(o=>o.kind), ...s.venues.map(o=>o.kind), ...s.connectors.map(o=>o.kind), ...s.objects.map(o=>o.type)]); return [s.levels.length, k.size, __app.ana.warnings.filter(w=>w.level==='error').length, s.templates.length, !!(s.modules&&s.modules.finance)]})()")
+        check('File → New test terminal: three floors, every kind of unit and template, no layout errors', tt[0] == 3 and tt[1] >= 30 and tt[2] == 0 and tt[3] == 7 and tt[4], str(tt))
+        await E("document.querySelector('#fileMenu [data-act=new]').click()"); await pg.wait_for_timeout(800)
         check('version shown', bool(await E("(document.getElementById('ver')||{}).textContent")))
-        check('named PaxTwin: page title and top bar', await E("document.title") == 'PaxTwin' and await E("document.querySelector('.brand').textContent.startsWith('PaxTwin')"))
+        check('named PaxTwin: page title and top bar', await E("document.title") == 'PaxTwin' and await E("document.querySelector('#top .brand').textContent.startsWith('PaxTwin')"))
         await pg.click('#ver'); await pg.wait_for_timeout(300)
         about = await E("document.getElementById('hModal').classList.contains('on') ? document.getElementById('hModal').innerText : ''")
         check('About box names the product, the release and the build', 'About PaxTwin' in about and 'Build' in about and await E("__app.version") in about, about[:120])
         await E("document.getElementById('hModal').classList.remove('on')")
-        # getting started: opens by itself the first time, three steps, results buttons wait for a run
-        check('getting started opens by itself the first time, with three steps', await E("!document.getElementById('guide').hidden") and await E("document.querySelectorAll('#guide ol > li').length") == 3)
-        check('getting started: results wait until the day has run', await E("document.querySelector('#guide [data-g=results]').disabled"))
-        await pg.click('#guide [data-g="3d"]'); await pg.wait_for_timeout(300)
-        g3d = await E("document.getElementById('vOrbit').getAttribute('aria-pressed')")
-        await pg.click('#guide [data-g="plan"]'); await pg.wait_for_timeout(300)
-        check('getting started: see it in 3D and back to the plan', g3d == 'true' and await E("document.getElementById('vPlan').getAttribute('aria-pressed')") == 'true')
-        await pg.click('#guide .gclose'); await pg.wait_for_timeout(200)
-        check('getting started closes and stays closed', await E("document.getElementById('guide').hidden") and await E("localStorage.getItem('paxtwin-guide')") == 'closed')
-        await pg.click('#bGuide'); await pg.wait_for_timeout(200); reopened = await E("!document.getElementById('guide').hidden")
-        await pg.click('#bGuide'); await pg.wait_for_timeout(200)
-        check('getting started opens again from the top bar', reopened and await E("document.getElementById('guide').hidden"))
         # small screens: the right-hand panel lies over the plan only when asked for, and Esc closes it
         await pg.set_viewport_size({'width': 1100, 'height': 780}); await pg.wait_for_timeout(400)
         await E("__app.setMode('sim')"); await E("__app.setMode('design')"); await pg.wait_for_timeout(300)

@@ -1,6 +1,6 @@
 {
   "name": "paxtwin",
-  "version": "5.9.0",
+  "version": "5.9.2",
   "release": "",
   "private": true,
   "description": "PaxTwin: passenger flow simulator for small and regional airports (web, desktop and server)",

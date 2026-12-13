@@ -54,16 +54,55 @@ function createWindow() {
   void win.loadURL('app://local/index.html');
 }
 
+// The window's own File and Edit menus hold what the top bar's File and Edit buttons hold in a browser (the page
+// hides those two buttons in the desktop app). Each item sends the same action name as the page's menu button.
+// Shortcuts that the page handles itself are only shown here (registerAccelerator: false), so Ctrl+Z still undoes
+// typing in a text field and the plan's own keys keep working.
 function menu() {
   const send = (act: string) => () => win?.webContents.send('menu', act);
+  const item = (label: string, act: string, accelerator?: string, own = false): Electron.MenuItemConstructorOptions =>
+    ({ label, click: send(act), ...(accelerator ? { accelerator, registerAccelerator: own } : {}) });
+  const sep: Electron.MenuItemConstructorOptions = { type: 'separator' };
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'File', submenu: [
-      { label: 'Project library…', accelerator: 'CmdOrCtrl+L', click: send('library') },
-      { label: 'Save version to library', accelerator: 'CmdOrCtrl+S', click: send('saveVersion') },
-      { type: 'separator' },
-      { label: 'Server connection…', click: send('server') },
-      { type: 'separator' }, { role: 'quit' }] },
-    { role: 'editMenu' },
+      item('Start screen', 'start'),
+      sep,
+      item('Project library…', 'library', 'CmdOrCtrl+L', true),
+      item('Save version to library', 'saveVersion', 'CmdOrCtrl+S', true),
+      item('Server connection…', 'server'),
+      sep,
+      item('New sample terminal', 'new'),
+      item('New test terminal (three floors)', 'newTest'),
+      item('Open scenario (.json)…', 'openScn'),
+      item('Save scenario (.json)', 'saveScn'),
+      sep,
+      item('Import floor plan underlay (.json)…', 'impUnd'),
+      item('Import parameters from experts (.xlsx)…', 'impPar'),
+      item('Import queue definitions (.json)…', 'impQ'),
+      item('Export queue definitions (.json)', 'expQ'),
+      sep,
+      item('Import flight schedule (.csv)…', 'impCsv'),
+      item('Export flight schedule (.csv)', 'expCsv'),
+      sep,
+      item('Technical drawing (PDF, SVG, CAD)…', 'drawing'),
+      item('HTML report…', 'html'),
+      item('Export run data (.json)', 'report'),
+      item('Copy summary for Claude', 'summary'),
+      item('Modules…', 'modules'),
+      sep, { role: 'quit' }] },
+    { label: 'Edit', submenu: [
+      item('Undo', 'undo', 'CmdOrCtrl+Z'),
+      item('Redo', 'redo', 'CmdOrCtrl+Shift+Z'),
+      sep,
+      { role: 'cut' }, { role: 'copy' }, { role: 'paste' },
+      sep,
+      item('Duplicate', 'dup', 'CmdOrCtrl+D'),
+      item('Delete', 'del', 'Delete'),
+      item('Rotate 15°', 'rot', 'R'),
+      item('Select everything on this floor', 'all', 'CmdOrCtrl+A'),
+      item('Clear selection', 'none', 'Escape'),
+      sep,
+      item('Keyboard shortcuts', 'keys', 'Shift+/')] },
     { label: 'View', submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
     { label: 'Window', submenu: [{ label: 'New window', accelerator: 'CmdOrCtrl+Shift+N', click: () => createWindow() }, { role: 'minimize' }] },
   ]));
@@ -134,7 +173,7 @@ async function smoke() {
     await new Promise<void>(r => win!.webContents.once('did-finish-load', () => r()));
     const E = (js: string) => win!.webContents.executeJavaScript(js);
     for (let i = 0; i < 60 && !(await E('!!window.__app')); i++) await new Promise(r => setTimeout(r, 500));
-    out.ui = await E('({ version: __app.version, desktop: !!window.desktop, modules: (__app.kernel ? __app.kernel.list().map(m => m.id + ":" + m.status) : []), webgl: !!document.querySelector("canvas") })');
+    out.ui = await E('({ version: __app.version, desktop: !!window.desktop, modules: (__app.kernel ? __app.kernel.list().map(m => m.id + ":" + m.status) : []), webgl: !!document.querySelector("canvas"), startScreen: !document.getElementById("start").hidden, pageMenusHidden: ["fileMenu", "editMenu"].every(id => getComputedStyle(document.getElementById(id)).display === "none") })');
     const p = await store.createProject({ name: 'Smoke test' });
     const scn = await E('JSON.parse(JSON.stringify(__app.scn))');
     const v = await store.saveVersion({ projectId: p.id, scenario: scn, label: 'from smoke test', appVersion: app.getVersion() });
@@ -142,7 +181,7 @@ async function smoke() {
     const t0 = Date.now(); const r = await runInBackground(scn); out.runSeconds = (Date.now() - t0) / 1000;
     const run = await store.saveRun({ projectId: p.id, versionId: v.id, seed: 7, where: 'desktop', status: 'done', results: r, summary: summarize(r), engineVersion: app.getVersion() });
     out.library = { projects: (await store.listProjects()).length, versions: (await store.listVersions(p.id)).length, run: run.summary };
-    if (env('SHOT')) { win!.setSize(1600, 950); await E('__app.setMode && __app.setMode("simulate"); __app.setView && __app.setView("orbit"); __app.sim.runUntil(__app.sim.t0 + 3 * 3600); true'); await new Promise(r => setTimeout(r, 3000)); writeFileSync(env('SHOT')!, (await win!.webContents.capturePage()).toPNG()); }
+    if (env('SHOT')) { win!.setSize(1600, 950); await E('__app.hideStart(); __app.setMode("sim"); __app.setView && __app.setView("orbit"); __app.sim.runUntil(__app.sim.t0 + 3 * 3600); true'); await new Promise(r => setTimeout(r, 3000)); writeFileSync(env('SHOT')!, (await win!.webContents.capturePage()).toPNG()); }
     out.ok = true;
   } catch (e) { out.ok = false; out.error = String((e as Error)?.stack ?? e); }
   console.log('SMOKE ' + JSON.stringify(out));

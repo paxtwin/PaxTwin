@@ -13,7 +13,8 @@ import { createKernel } from './kernel';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { APP_VERSION, APP_RELEASE, PRODUCT, versionLabel, shortVersion } from './version';
 import { store } from './state';
-import { initGuide, openGuide, closeGuide } from './guide';
+import { addRecent, hideStart, initStart, recentList, recentMode, rememberRecent, showStart, startShown } from './start';
+import { LOGO } from './logo';
 import { buildUnderlay, copySummary, drBuild, drName, drPreview, exportReport, htmlReport, importParams, importQueues, importUnderlay, keepBaseline, loadScenario, menu, offerFile, openDrawing, pickFile, saveFile, slug, toggleRecord } from './files';
 import { flowMapImage, fmGroup, renderFlowMap, saveFlowMapPng, setFlowMap } from './flowmap-view';
 import { TYPE_NAMES, addObject, alignSel, boxOf, convert, moveBy, onLayoutChange, onLayoutClick, palItem, renderLayout, renderOutline, renderPalette, renderSelCard, selectAllOnFloor, setPath, setTool, setToolUI } from './panels/design';
@@ -52,7 +53,7 @@ const tex = { floor: null, wall: null, tile: 1.2 };
 function loadLocal() { try { const t = localStorage.getItem(LS_KEY); return t ? S.normalize(JSON.parse(t)) : null; } catch (e) { return null; } }
 // model files are kept in IndexedDB (rehydrated on start); local storage only holds the scenario itself
 export function stripAssets(x) { return x.assets && x.assets.some(a => a.data) ? Object.assign({}, x, { assets: x.assets.map(a => Object.assign({}, a, { data: undefined })) }) : x; }
-export function saveLocal() { try { for (const a of store.scn.assets || []) if (a.data && !a.stored) { IDB.put(a.sha256, a.data); a.stored = true; } localStorage.setItem(LS_KEY, JSON.stringify(stripAssets(store.scn))); } catch (e) { } }
+export function saveLocal() { try { for (const a of store.scn.assets || []) if (a.data && !a.stored) { IDB.put(a.sha256, a.data); a.stored = true; } localStorage.setItem(LS_KEY, JSON.stringify(stripAssets(store.scn))); } catch (e) { } rememberRecent(); }
 export function toast(msg, ms?) { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout((toast as any)._t); (toast as any)._t = setTimeout(() => t.classList.remove('on'), ms || 2600); }
 export function pushUndo() { undoStack.push(JSON.stringify(store.scn)); if (undoStack.length > 60) undoStack.shift(); redoStack.length = 0; }
 function undo() { if (!undoStack.length) return toast('Nothing to undo'); redoStack.push(JSON.stringify(store.scn)); store.scn = S.normalize(JSON.parse(undoStack.pop())); pruneSel(); commit('layout', { noUndo: true }); renderSimPanels(); toast('Undone'); }
@@ -139,8 +140,8 @@ const M: any = {
   beltLine: new THREE.LineBasicMaterial({ color: 0x1f2a44 }),
   ent: new THREE.MeshBasicMaterial({ color: 0x101418 }),
   exit: new THREE.MeshBasicMaterial({ color: 0xffd84a }),
-  selFill: new THREE.MeshBasicMaterial({ color: 0xffd84a, transparent: true, opacity: 0.35, depthWrite: false }),
-  selLine: new THREE.LineBasicMaterial({ color: 0xb08900 }),
+  selFill: new THREE.MeshBasicMaterial({ color: 0x1d4ed8, transparent: true, opacity: 0.25, depthWrite: false }),
+  selLine: new THREE.LineBasicMaterial({ color: 0x1e3a8a }),
   warnFill: new THREE.MeshBasicMaterial({ color: 0xc62828, transparent: true, opacity: 0.18, depthWrite: false }),
   qTint: { manual: new THREE.MeshBasicMaterial({ color: 0x1d4ed8, transparent: true, opacity: 0.07, depthWrite: false }), sbd: new THREE.MeshBasicMaterial({ color: 0x0e7490, transparent: true, opacity: 0.09, depthWrite: false }), kiosk: new THREE.MeshBasicMaterial({ color: 0xa15c00, transparent: true, opacity: 0.08, depthWrite: false }) },
   under: new THREE.LineBasicMaterial({ color: 0x5b6672, transparent: true, opacity: 0.8 })
@@ -1295,6 +1296,7 @@ function liveLayout() { if (liveRaf) return; liveRaf = requestAnimationFrame(() 
 
 const typing = el => el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA');
 document.addEventListener('keydown', (ev: any) => {
+  if (startShown()) return; // the start screen has no shortcuts
   if (typing(document.activeElement)) { if (ev.key === 'Escape') (document.activeElement as HTMLElement).blur(); return; }
   if ($('modal').classList.contains('on')) { if (ev.key === 'Escape') $('modal').classList.remove('on'); return; }
   if ((follow || followPick) && ev.key === 'Escape') { stopFollow(); return; }
@@ -1374,9 +1376,12 @@ $('bReset').onclick = () => { resetSim(); toast('Day restarted at ' + S.fmtT(sto
 $('speed').onchange = e => { speed = +e.target.value; };
 let scrubPending = null;
 $('scrub').addEventListener('input', (e: any) => { scrubPending = +e.target.value; });
+// one clock for every workspace (docs/specs/ux-modules.md, rule 3): a time set in Design is where Simulate opens
+let designT = 0;
 function doScrub() {
   if (scrubPending == null || !store.sim) return; const v = scrubPending; scrubPending = null;
   const t = store.sim.t0 + v / 1000 * (store.sim.t1 - store.sim.t0);
+  if (store.mode === 'design') { designT = t; $('clock').textContent = S.fmtT(t); return; }
   if (t < store.sim.t) resetSim(t); else store.sim.runUntil(t, 400);
   updateHeat();
 }
@@ -1499,13 +1504,14 @@ export function hud() {
   { const dn = store.sim.servers.filter(s => s.down && s.res.openNow).length; $('hud').insertAdjacentHTML('beforeend', `<div><span>Out of order</span><b${dn ? ' style="color:#c62828"' : ''}>${dn}</b></div>`); }
   $('clock').textContent = S.fmtT(store.sim.t);
   unitLive();
+  if (store.mode === 'design' && designT) { $('clock').textContent = S.fmtT(designT); return; }
   if (scrubPending == null && document.activeElement !== $('scrub')) $('scrub').value = Math.round(Math.min(1, Math.max(0, (store.sim.t - store.sim.t0) / (store.sim.t1 - store.sim.t0))) * 1000);
 }
 
 // ---------------------------------------------------------------- commit changes
 export function commit(kind, opt) {
   opt = opt || {}; pruneSel();
-  store.ana = S.analyze(store.scn); saveLocal(); computeFlightColors();
+  store.ana = S.analyze(store.scn); saveLocal(); computeFlightColors(); showCtx();
   const t = store.sim ? store.sim.t : 0;
   buildStatic();
   resetSim(store.mode === 'sim' ? t : 0);
@@ -1627,8 +1633,9 @@ $('bFile').onclick = e => { e.stopPropagation(); $('editMenu').classList.remove(
 document.addEventListener('click', () => menu.classList.remove('open'));
 menu.querySelector('div').addEventListener('click', (e: any) => {
   const a = e.target.dataset.act; if (!a) return; menu.classList.remove('open');
-  if (a === 'new') { pushUndo(); store.scn = S.defaultScenario(); store.sel = null; store.multi = []; commit('layout', { noUndo: true }); fitPlan(); renderPax(); toast('Mock layout loaded · Ctrl+Z to undo'); }
-  if (a === 'openScn') pickFile('.json,application/json', txt => { const j = JSON.parse(txt); if (!j.counters && j.scenario) { loadScenario(j.scenario); } else loadScenario(j); }, 'text');
+  if (a === 'new') { pushUndo(); store.scn = S.normalize(S.defaultScenario()); store.sel = null; store.multi = []; commit('layout', { noUndo: true }); fitPlan(); renderPax(); if (!startShown()) addRecent({ sample: true }); toast('Mock layout loaded · Ctrl+Z to undo'); }
+  if (a === 'openScn') openAirport(() => addRecent());
+  if (a === 'newTest') { pushUndo(); store.scn = S.normalize(S.testTerminal()); store.sel = null; store.multi = []; store.activeLv = store.scn.levels[0].id; syncLvSel(); commit('layout', { noUndo: true }); fitPlan(); renderPax(); renderPalette(); addRecent(); toast('Test terminal loaded · Ctrl+Z to undo'); }
   if (a === 'saveScn') offerFile(slug(store.scn.name) + '.json', JSON.stringify(Object.assign({}, store.scn, { appVersion: APP_VERSION }), null, 2), 'Scenario');
   if (a === 'impQ') pickFile('.json,application/json', importQueues, 'text');
   if (a === 'expQ') offerFile('queue-definitions.json', JSON.stringify({ schema: 'checkin-sim-queues/1', hall: store.scn.hall, queues: store.scn.queues }, null, 2), 'Queue definitions');
@@ -1673,10 +1680,29 @@ export function setMode(m) {
     if (store.drawMode) cancelDraw(); store.measure = null; marquee = null; setTool('select');
     if (store.multi.length > 1) { store.multi = store.sel ? [store.sel] : []; buildSelection(); }
     if (heatSaved !== 'off') { store.heatMode = heatSaved; $('heat').value = store.heatMode; buildHeatPlane(); buildLiveHeat(); }
-    resetSim(); showTab('flights'); showTab(store.sel ? 'unit' : 'results', !!store.sel);
+    const keep = designT; designT = 0; resetSim(keep); showTab('flights'); showTab(store.sel ? 'unit' : 'results', !!store.sel);
   }
   renderSelCard(); buildLinks(); setTimeout(() => { resize(); if (store.view === 'plan') fitPlan(); }, 0);
   try { localStorage.setItem('checkin-sim-mode', m); } catch (e) { }
+  recentMode(m); showCtx();
+}
+// one main action per workspace, last in the top bar (docs/specs/ux-modules.md, rule 5)
+function checkLayout() {
+  store.ana = S.analyze(store.scn); renderLayout(); showTab('insp', true);
+  const w = store.ana.warnings, fix = w.filter(x => x.level === 'error').length, chk = w.length - fix;
+  toast(!w.length ? 'Layout checked: no problems found' : 'Layout checked: ' + [fix ? fix + ' to fix' : '', chk ? chk + ' to check' : ''].filter(Boolean).join(', ') + ' · see the list on the right', 4000);
+}
+$('bCheck').onclick = checkLayout;
+$('bRunDay').onclick = () => { showTab('results', true); runDayFast(); };
+// what is being looked at, in plain words
+function showCtx() {
+  const sc = store.scn, d = sc.flights.length, a = (sc.arrivals || []).length, days = sc.params.days | 0;
+  $('ctx').textContent = [sc.name || 'Untitled airport', days > 1 ? days + ' days' : 'one day', d + ' departures' + (a ? ', ' + a + ' arrivals' : '')].join(' · ');
+  $('ctx').title = $('ctx').textContent;
+}
+// open an airport file (.json): the start screen and File → Open use the same path
+function openAirport(done?: () => void) {
+  pickFile('.json,application/json', txt => { const j = JSON.parse(txt); loadScenario(!j.counters && j.scenario ? j.scenario : j); if (done) done(); }, 'text');
 }
 $('mDesign').onclick = () => setMode('design');
 $('mSim').onclick = () => setMode('sim');
@@ -1884,7 +1910,15 @@ function showModules() {
 }
 if (DESKTOP) {
   document.querySelectorAll<HTMLElement>('.desk-only').forEach(b => { b.hidden = false; });
-  DESKTOP.onMenu(a => { if (a === 'library') showLibrary(); if (a === 'saveVersion') saveVersionPrompt(); if (a === 'server') showServer(); });
+  // File and Edit live in the window's own menu: it sends the action names of the buttons in the page's menus
+  document.body.classList.add('desktop');
+  DESKTOP.onMenu(a => {
+    if (a === 'start') return showStart();
+    if (startShown() && !['library', 'server', 'openScn', 'new', 'newTest', 'modules'].includes(a)) return;
+    const b = document.querySelector<HTMLButtonElement>(`#fileMenu [data-act="${a}"], #editMenu [data-act="${a}"]`); if (!b) return;
+    if (startShown()) hideStart();
+    b.disabled = false; b.click();
+  });
 }
 function rotateSel(deg) { const L = selList(); if (!L.length || store.mode !== 'design') return; pushUndo(); for (const s of L) { const o = findObj(s.type, s.id); if (o) { const keep = store.sel; store.sel = s; rotateObj(o, deg); store.sel = keep; } } commit('layout', { noUndo: true }); }
 function showKeys() {
@@ -1897,6 +1931,7 @@ function showKeys() {
 let last = performance.now(), lastHud = 0, lastRes = 0, lastHeat = 0;
 function frame(now) {
   const dtR = Math.min(0.1, (now - last) / 1000); last = now;
+  if (startShown()) { requestAnimationFrame(frame); return; }
   doScrub();
   if (store.playing && store.sim && store.mode === 'sim') {
     store.sim.runUntil(store.sim.t + dtR * speed, 30);
@@ -1914,13 +1949,19 @@ function frame(now) {
 }
 
 // ---------------------------------------------------------------- init
-// getting started: three steps from the sample airport to the results (opens by itself the first time)
-initGuide({ setMode, setView, showTab, runDayFast, htmlReport, loadSample: () => (document.querySelector('#fileMenu [data-act="new"]') as HTMLElement).click() });
 new ResizeObserver(resize).observe($('stage'));
 resize(); fitPlan();
 buildStatic(); resetSim();
 applyQuality(); buildStatic(); computeFlightColors();
 renderLayout(); renderFlights(false); renderPax(); legend(); syncLvSel();
 { let m0 = 'design'; try { m0 = localStorage.getItem('checkin-sim-mode') || 'design'; } catch (e) { } store.mode = ''; setMode(m0 === 'sim' ? 'sim' : 'design'); setToolUI('select'); }
+// the start screen comes first (docs/specs/ux-modules.md, rule 4); the logo in the top bar goes back to it
+$('bHome').innerHTML = LOGO; $('bHome').onclick = () => showStart();
+initStart({
+  openFile: done => openAirport(done),
+  loadSample: () => (document.querySelector('#fileMenu [data-act="new"]') as HTMLElement).click(),
+  loadJson: j => loadScenario(j), setMode, toast,
+  pause: () => { if (store.playing) { store.playing = false; updatePlayBtn(); } },
+});
 requestAnimationFrame(frame);
-(window as any).__app = { screenOf: (x, y, z) => { const r = canvas.getBoundingClientRect(); _pv.set(x, y, z).project(store.view === 'plan' ? camPlan : camPersp); return [r.left + (_pv.x + 1) / 2 * r.width, r.top + (1 - _pv.y) / 2 * r.height]; }, get followState() { return follow && { id: follow.id, m: follow.m, inspect: !!follow.inspect }; }, get planPos() { return [plan.cx, plan.cz, plan.zoom]; }, lookAt: (x, z, zoom) => { plan.cx = x; plan.cz = z; if (zoom) plan.zoom = zoom; updatePlanCam(); }, get flowMap() { return store.flowMap; }, setFlowMap, flowMapImage, resetSim: () => resetSim(0), get kernel() { return store.kernel; }, showModules, showLibrary, showTemplates, showProblems, repeatRunsDialog, exportTablesCsv, get lastCsvZip() { return store.lastCsvZip; }, get lastReps() { return store.lastReps; }, modelState(id) { return (MODELS[id] || {}).state || 'none'; }, findObj, renderPalette, get frames() { return frames; }, htmlReport, keepBaseline, get lastReport() { return store.lastReportHtml; }, get recorded() { return store.recorded; }, toggleRecord, liveHeatCells() { if (!LIVE.mesh) return -1; let n = 0; const d = LIVE.tex.image.data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; }, get geo() { return store.ana.geo; }, get composer() { return composer; }, get follow() { return follow; }, startFollow, followRandom, stopFollow, findParty, setQuality, drawPath(points) { startDraw('path'); for (const p of points) drawClick(p, false); finishDraw(); return store.sel && store.sel.id; }, drawQueue(points) { startDraw('queue'); for (const p of points) drawClick(p, false); finishDraw(); return store.sel && store.sel.id; }, get flightCol() { return store.flightCol; }, get ana() { return store.ana; }, select(type, id) { setSel({ type, id }); }, drawWall(points, kind) { pushUndo(); const w = { id: newId('W', store.scn.walls), kind: kind || 'wall', level: store.activeLv, points, thickness: 0.2 }; store.scn.walls.push(w); commit('layout', { noUndo: true }); return w.id; }, version: APP_VERSION, openGuide, closeGuide, setLv(l) { store.activeLv = l; syncLvSel(); renderLayout(); }, get sim() { return store.sim; }, get scn() { return store.scn; }, updatePlanCam, sizeLabels, setSel, setView, togglePlay, fitPlan, plan, orbit, walk, runDayFast, renderResults, showTab, setMode, openDrawing, importParams, DRW, get mode() { return store.mode; }, addObject, get multi() { return store.multi; }, get selList() { return selList(); }, setTool, get tool() { return store.tool; }, alignSel, selectAllOnFloor, undo, redo, get measure() { return store.measure; }, renderOps, get units() { return units; } };
+(window as any).__app = { screenOf: (x, y, z) => { const r = canvas.getBoundingClientRect(); _pv.set(x, y, z).project(store.view === 'plan' ? camPlan : camPersp); return [r.left + (_pv.x + 1) / 2 * r.width, r.top + (1 - _pv.y) / 2 * r.height]; }, get followState() { return follow && { id: follow.id, m: follow.m, inspect: !!follow.inspect }; }, get planPos() { return [plan.cx, plan.cz, plan.zoom]; }, lookAt: (x, z, zoom) => { plan.cx = x; plan.cz = z; if (zoom) plan.zoom = zoom; updatePlanCam(); }, get flowMap() { return store.flowMap; }, setFlowMap, flowMapImage, resetSim: () => resetSim(0), get kernel() { return store.kernel; }, showModules, showLibrary, showTemplates, showProblems, repeatRunsDialog, exportTablesCsv, get lastCsvZip() { return store.lastCsvZip; }, get lastReps() { return store.lastReps; }, modelState(id) { return (MODELS[id] || {}).state || 'none'; }, findObj, renderPalette, get frames() { return frames; }, htmlReport, keepBaseline, get lastReport() { return store.lastReportHtml; }, get recorded() { return store.recorded; }, toggleRecord, liveHeatCells() { if (!LIVE.mesh) return -1; let n = 0; const d = LIVE.tex.image.data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n; }, get geo() { return store.ana.geo; }, get composer() { return composer; }, get follow() { return follow; }, startFollow, followRandom, stopFollow, findParty, setQuality, drawPath(points) { startDraw('path'); for (const p of points) drawClick(p, false); finishDraw(); return store.sel && store.sel.id; }, drawQueue(points) { startDraw('queue'); for (const p of points) drawClick(p, false); finishDraw(); return store.sel && store.sel.id; }, get flightCol() { return store.flightCol; }, get ana() { return store.ana; }, select(type, id) { setSel({ type, id }); }, drawWall(points, kind) { pushUndo(); const w = { id: newId('W', store.scn.walls), kind: kind || 'wall', level: store.activeLv, points, thickness: 0.2 }; store.scn.walls.push(w); commit('layout', { noUndo: true }); return w.id; }, version: APP_VERSION, showStart, hideStart, recentList, setLv(l) { store.activeLv = l; syncLvSel(); renderLayout(); }, get sim() { return store.sim; }, get scn() { return store.scn; }, updatePlanCam, sizeLabels, setSel, setView, togglePlay, fitPlan, plan, orbit, walk, runDayFast, renderResults, showTab, setMode, openDrawing, importParams, DRW, get mode() { return store.mode; }, addObject, get multi() { return store.multi; }, get selList() { return selList(); }, setTool, get tool() { return store.tool; }, alignSel, selectAllOnFloor, undo, redo, get measure() { return store.measure; }, renderOps, get units() { return units; } };

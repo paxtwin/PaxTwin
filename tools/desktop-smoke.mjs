@@ -16,6 +16,6 @@ const line = (r.stdout || '').split('\n').find(l => l.startsWith('SMOKE '));
 if (!line) { console.error(r.stdout, r.stderr); process.exit(1); }
 const rep = JSON.parse(line.slice(6));
 console.log(JSON.stringify(rep, null, 2));
-const ok = rep.ok && rep.ui && rep.ui.desktop && rep.ui.version && rep.ui.modules.includes('finance:preview') && rep.library.versions === 1 && rep.library.run.passengers > 50;
+const ok = rep.ok && rep.ui && rep.ui.desktop && rep.ui.version && rep.ui.startScreen && rep.ui.pageMenusHidden && rep.ui.modules.includes('finance:preview') && rep.library.versions === 1 && rep.library.run.passengers > 50;
 console.log(ok ? 'desktop smoke test passed' : 'desktop smoke test FAILED');
 process.exit(ok ? 0 : 1);

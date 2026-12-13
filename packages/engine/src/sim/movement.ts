@@ -13,6 +13,12 @@ Sim.prototype.stepWalk = function (p, dt) {
       tx = h.x; tz = h.z; tLv = h.lv; F = h.q ? h.q.field : this.fieldExit; near = 6; radius = -1;
       if (Math.hypot(tx - p.x, tz - p.z) < 1.6 && tLv === p.lv) { p.vx *= 0.8; p.vz *= 0.8; return; }
     } else {
+      // leaving: the route leads to the nearest entrance; once there, a well-wisher who had picked another entrance
+      // leaves by this one (with several entrances they used to stop at the facade, short of the one they picked)
+      if (goal === 'leave' && p.lv === this.entLv && this.scn.entrances.length > 1) {
+        let b = -1, bd = 7; for (let i = 0; i < this.entPts.length; i++) { const q = this.entPts[i], d = Math.hypot(q[0] - p.x, q[1] - p.z); if (d < bd) { bd = d; b = i; } }
+        if (b >= 0 && ((b / 3) | 0) !== ((this.entPts.indexOf(p.spot) / 3) | 0)) p.spot = this.entPts[b];
+      }
       tx = p.spot[0]; tz = p.spot[1]; tLv = goal === 'leave' ? this.entLv : p.lv;
       F = goal === 'wait' ? (p.wq ? p.wq.field : null) : this.fieldEnt; near = 7; radius = goal === 'leave' ? 1.5 : 0.6; onArrive = () => this.arriveEscort(p);
     }
@@ -115,6 +121,8 @@ Sim.prototype.chooseExit = function (p, doors, lv) {
   if (!doors.length) return null;
   if (doors.length === 1) return (p.exitDoor = doors[0]);
   const cur = p.exitDoor && doors.includes(p.exitDoor) ? p.exitDoor : null;
+  // someone standing at an open exit goes through it, whichever door they had in mind (pushed there by the crowd)
+  if (p.lv === lv) for (const d of doors) if (d !== cur && Math.hypot(d.pt[0] - p.x, d.pt[1] - p.z) < 1.3 && (!cur || Math.hypot(cur.pt[0] - p.x, cur.pt[1] - p.z) > 3)) return (p.exitDoor = d);
   if (cur && this.t < (p.exitAt || 0)) return cur;
   // only some people look for another door when theirs is jammed; the rest keep to the one they chose first
   const h = (mix32(hashStr('exit:' + p.id)) >>> 0) / 4294967296;
@@ -164,13 +172,17 @@ Sim.prototype.moveParty = function (p, dx, dz, dt, g) {
     }
   }
   // held up when its people are held up, and slower in a dense crowd: Weidmann's speed for the density ahead
-  const sp = p.speed * (p.bodyF || 1) * densitySpeedF(ahead / CONE_AREA);
+  const rho = ahead ? ahead / (CONE_AREA * Math.max(0.3, g.coneOpen(p.x, p.z, dx, dz))) : 0, sp = p.speed * (p.bodyF || 1) * densitySpeedF(rho);
   if (kr > 0) { const k = Math.min(1, kr) * 0.35; sx += -dz * k; sz += dx * k; }
   // someone standing right in the way: step round them, mostly on the right
   const sl = Math.hypot(sx, sz);
   if (sl > 0.05 && (sx * dx + sz * dz) < -0.3 * sl) { const sg = (p.id % 5) ? 1 : -1; sx += -dz * sg * sl * 0.9; sz += dx * sg * sl * 0.9; }
   if (p.sideUntil > this.t) { const a = p.sideAng, c = Math.cos(a), s2 = Math.sin(a); const rx = dx * c - dz * s2, rz = dx * s2 + dz * c; dx = rx; dz = rz; }
   let vx = dx * sp + sx * 1.6, vz = dz * sp + sz * 1.6;
+  // in a dense crowd (2 people/m² or more ahead) people get pushed aside but do not walk backwards: the part of the step
+  // away from where they are going is dropped, so they hold their place (before, a jam at a door slowly shoved those at
+  // the back away along the wall). In a looser crowd a step back is how people keep their personal space.
+  if (rho >= 2) { const back = vx * dx + vz * dz; if (back < 0) { vx -= back * dx; vz -= back * dz; } }
   const vl = Math.hypot(vx, vz); if (vl > sp * 1.1) { vx *= sp * 1.1 / vl; vz *= sp * 1.1 / vl; }
   p.vx += (vx - p.vx) * Math.min(1, dt * 5); p.vz += (vz - p.vz) * Math.min(1, dt * 5);
   let mx = p.vx * dt, mz = p.vz * dt;
@@ -269,7 +281,7 @@ Sim.prototype.stepConnWait = function (p, dt) {
   if (p.cslot >= 0) {
     let to = -1, bw = Q.wd[p.cslot]; for (const i of Q.nb[p.cslot]) if (!Q.occ[i] && Q.wd[i] < bw - 0.05) { bw = Q.wd[i]; to = i; }
     if (to >= 0) { Q.occ[p.cslot] = null; Q.occ[to] = p; p.cslot = to; }
-    if (dt) { const dx = Q.x[p.cslot] - p.x, dz = Q.z[p.cslot] - p.z, d = Math.hypot(dx, dz); if (d > 0.02) { const v = Math.min(d, (p.speed || 1.2) * 0.6 * dt); p.x += dx / d * v; p.z += dz / d * v; } }
+    if (dt) { const dx = Q.x[p.cslot] - p.x, dz = Q.z[p.cslot] - p.z, d = Math.hypot(dx, dz); if (d > 0.02) { const v = Math.min(d, (p.speed || 1.2) * 0.6 * dt), m = this.noOverlap(p, dx / d * v, dz / d * v); p.x += m[0]; p.z += m[1]; } } // on the way to their place they do not walk through others
   }
   if (o.kind === 'lift') {
     if (this.t < c.dep[cc.dir]) return;

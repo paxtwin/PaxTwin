@@ -18,7 +18,9 @@ const fill = (n, x0, z0, x1, z1, v0 = 0.8, v1 = 1.6) => { const out = [], cols =
 // people positions each second (every person of every party)
 const positions = sim => { const pts = []; for (const p of sim.active) { if (p.state === 'gone' || p.rimea == null) continue; sim.drawItems(p, (t, x, z) => { if (t === 0) pts.push([x, z, p.lv]); }); } return pts; };
 // highest people per m² in an area, over 1 × 1 m squares
-const maxDensity = (pts, area) => { const c = {}; let m = 0; for (const [x, z] of pts) { if (x < area[0] || x > area[2] || z < area[1] || z > area[3]) continue; const k = Math.floor(x) + ',' + Math.floor(z); c[k] = (c[k] || 0) + 1; if (c[k] > m) m = c[k]; } return m; };
+// most people per m² in any square of cs metres (1 m: at a glance; 2 m: a crowd's density, since one 1 m square can
+// hold up to 9 people standing 0.42 m apart without anyone overlapping)
+const maxDensity = (pts, area, cs = 1) => { const c = {}; let m = 0; for (const [x, z] of pts) { if (x < area[0] || x > area[2] || z < area[1] || z > area[3]) continue; const k = Math.floor(x / cs) + ',' + Math.floor(z / cs); c[k] = (c[k] || 0) + 1; if (c[k] > m) m = c[k]; } return m / (cs * cs); };
 
 // Test 1: keeping the walking speed in a corridor (2 m × 40 m, one person at 1.33 m/s: 26–34 s)
 if (want('T1')) { reseed('T1');
@@ -37,7 +39,9 @@ for (const [id, dir, lo, hi] of [['T2', 'up', 10.84, 14.17], ['T3', 'down', 7.22
   rec({ id, name: `Walking speed on stairs, ${dir}`, criterion: `10 m along the stairs at 1.33 m/s in ${lo}–${hi} s`, result: d == null ? 'never reached the stairs' : `${d.toFixed(1)} s`, pass: d != null && d >= lo && d <= hi });
 }
 // Test 4: the fundamental diagram: walking speed at 0.5–5 people per m² in a corridor that has no end (whoever
-// reaches the end comes back in at the start, so the density stays as set); speeds measured in the middle 10 m
+// reaches the end comes back in at the start); speed and density are both measured in the middle 10 m. The corridor
+// is not even (people coming back in bunch up at the start, and the last metres thin out because nobody is seen
+// ahead across the wrap), so the speed is compared with Weidmann's at the density measured there, not the one set.
 if (want('T4')) { reseed('T4');
   const W = 4, L = 40, X0 = 2, weid = r => 1.34 * (1 - Math.exp(-1.913 * (1 / r - 1 / 5.4)));
   const rows = [], dens = quick ? [0.5, 1, 2, 3] : [0.5, 1, 2, 3, 4, 5];
@@ -45,9 +49,10 @@ if (want('T4')) { reseed('T4');
     const n = Math.round(rho * W * L), ws = [], cols = Math.max(1, Math.round(Math.sqrt(n * L / W))), nr = Math.ceil(n / cols);
     for (let i = 0; i < n; i++) { const c = i % cols, r = Math.floor(i / cols); ws.push({ x: X0 + (c + 0.5) * L / cols, z: 0.25 + (r + 0.5) * (W - 0.5) / nr + (rng() - 0.5) * 0.05, v: uni(1.2, 1.45) }); }
     const sim = place(scenario({ w: X0 + L + 4, d: W, exits: [{ x: X0 + L + 3.8, z: W / 2, width: W, rot: 270 }] }), ws);
-    const t0 = sim.t, prev = new Map(); let dist = 0, time = 0;
+    const t0 = sim.t, prev = new Map(); let dist = 0, time = 0, dsum = 0, dn = 0;
     for (let s = 1; s <= 90; s++) {
       sim.runUntil(t0 + s, 1e9);
+      if (s > 30) { let c = 0; for (const p of sim.active) if (p.rimea != null && p.state !== 'gone' && p.x > 17 && p.x < 27) c += p.size; dsum += c / (10 * W); dn++; }
       for (const p of sim.active) {
         if (p.rimea == null || p.state === 'gone') continue;
         if (p.x > X0 + L) { p.x -= L; if (p.body) for (const b of p.body) if (b) b.x -= L; p.path = null; p.rescue = null; prev.delete(p); continue; }
@@ -55,10 +60,11 @@ if (want('T4')) { reseed('T4');
         prev.set(p, p.x);
       }
     }
-    rows.push({ rho, v: dist / time, w: weid(rho) });
+    const m = dsum / dn; rows.push({ rho, measured: +m.toFixed(2), v: dist / time, w: weid(m) });
   }
-  const falls = rows.every((r, i) => i === 0 || r.v <= rows[i - 1].v + 0.03), near = rows.filter(r => r.rho <= 4).every(r => Math.abs(r.v - r.w) <= 0.2);
-  rec({ id: 'T4', name: 'Fundamental diagram', criterion: 'speed falls as the crowd gets denser; and (our check) within 0.2 m/s of Weidmann\'s curve from 0.5 to 4 people/m²', result: rows.map(r => `${r.rho}/m²: ${r.v.toFixed(2)} m/s (Weidmann ${r.w.toFixed(2)})`).join('; '), pass: falls && near, data: rows });
+  const byM = rows.slice().sort((a, b) => a.measured - b.measured);
+  const falls = byM.every((r, i) => i === 0 || r.v <= byM[i - 1].v + 0.03), near = rows.filter(r => r.measured <= 4).every(r => Math.abs(r.v - r.w) <= 0.2);
+  rec({ id: 'T4', name: 'Fundamental diagram', criterion: 'speed falls as the crowd gets denser; and (our check) within 0.2 m/s of Weidmann\'s curve at the density measured, up to 4 people/m²', result: rows.map(r => `set ${r.rho}/m², measured ${r.measured.toFixed(1)}/m²: ${r.v.toFixed(2)} m/s (Weidmann ${r.w.toFixed(2)})`).join('; '), pass: falls && near, data: rows });
 }
 // Test 6: 20 people round a corner (2 m wide corridors, 10 m before and after): nobody passes through a wall
 if (want('T6')) { reseed('T6');
@@ -99,8 +105,8 @@ if (want('T12')) { reseed('T12');
   // packed at its far end (that put up to 7 on one square metre before anyone moved)
   const s = scenario({ w: 22, d: 10, walls: [[[10, 0], [10, 4.5], [12, 4.5], [12, 0]], [[10, 10], [10, 5.5], [12, 5.5], [12, 10]]], exits: [{ x: 21.8, z: 5, width: 1, rot: 270 }] });
   const sim = place(s, fill(150, 0.5, 0.5, 8, 9.5)); let d1 = 0, d2 = 0; // spread over room 1 (about 2 per m²)
-  run(sim, 1000, sm => { const pts = positions(sm); d1 = Math.max(d1, maxDensity(pts, [0, 0, 10, 10])); d2 = Math.max(d2, maxDensity(pts, [12.6, 0, 22, 10])); });
-  rec({ id: 'T12', name: 'Effect of a bottleneck', criterion: 'crowding before the bottleneck (room 1), not after it (room 2); and (our check) never more than 6.25 people/m², where real crowds stop', result: `highest density: room 1 ${d1} people/m², room 2 ${d2} people/m²`, pass: d1 > d2 && d2 <= 2 && d1 <= 6.25 });
+  let c1 = 0; run(sim, 1000, sm => { const pts = positions(sm); d1 = Math.max(d1, maxDensity(pts, [0, 0, 10, 10])); c1 = Math.max(c1, maxDensity(pts, [0, 0, 10, 10], 2)); d2 = Math.max(d2, maxDensity(pts, [12.6, 0, 22, 10])); });
+  rec({ id: 'T12', name: 'Effect of a bottleneck', criterion: 'crowding before the bottleneck (room 1), not after it (room 2); and (our check) a crowd never denser than 6.5 people/m² over 2 m × 2 m, the most people fit standing 0.42 m apart', result: `highest density: room 1 ${d1} people/m² in a 1 m square, ${c1.toFixed(1)} over 2 m; room 2 ${d2} people/m²`, pass: d1 > d2 && d2 <= 2 && c1 <= 6.5 });
 }
 // Test 13: a jam before stairs: 150 people walk from a room along a corridor to stairs going up: more than 3 people/m²
 if (want('T13')) { reseed('T13');
@@ -108,8 +114,8 @@ if (want('T13')) { reseed('T13');
   const s = scenario({ w: 40, d: 10, levels: [{ id: 'L0', name: 'Ground', elev: 0 }, { id: 'L1', name: 'Upper', elev: rise }], walls: [[[10, 0], [10, 4], [24, 4]], [[10, 10], [10, 6], [24, 6]]], exits: [{ x: 38, z: 5, width: 2, rot: 270, level: 'L1' }],
     connectors: [{ id: 'ST', kind: 'stairs', name: 'Stairs', from: 'L0', to: 'L1', x: 24 + len / 2 + 0.7, z: 5, rot: 270, w: 2, len, dir: 'both', speed: 0.45, headway: 0.5, capacity: 1, cycle: 0 }] });
   const sim = place(s, fill(150, 0.5, 0.5, 9, 9.5)); let dr = 0, ds = 0;
-  run(sim, 1500, sm => { const pts = positions(sm).filter(p => p[2] === 'L0'); dr = Math.max(dr, maxDensity(pts, [8, 3, 11, 7])); ds = Math.max(ds, maxDensity(pts, [20, 3.5, 25, 6.5])); });
-  rec({ id: 'T13', name: 'Jam in front of stairs', criterion: 'more than 3 people/m² at the room exit and in front of the stairs; and (our check) never more than 6.25', result: `highest density: room exit ${dr}, in front of the stairs ${ds} people/m²`, pass: dr > 3 && ds > 3 && dr <= 6.25 && ds <= 6.25 });
+  let cr = 0, cs2 = 0; run(sim, 1500, sm => { const pts = positions(sm).filter(p => p[2] === 'L0'); dr = Math.max(dr, maxDensity(pts, [8, 3, 11, 7])); ds = Math.max(ds, maxDensity(pts, [20, 3.5, 25, 6.5])); cr = Math.max(cr, maxDensity(pts, [8, 3, 11, 7], 2)); cs2 = Math.max(cs2, maxDensity(pts, [20, 3.5, 25, 6.5], 2)); });
+  rec({ id: 'T13', name: 'Jam in front of stairs', criterion: 'more than 3 people/m² at the room exit and in front of the stairs; and (our check) a crowd never denser than 6.5 people/m² over 2 m × 2 m', result: `highest density in a 1 m square: room exit ${dr}, in front of the stairs ${ds} people/m²; over 2 m: ${cr.toFixed(1)} and ${cs2.toFixed(1)}`, pass: dr > 3 && ds > 3 && cr <= 6.5 && cs2 <= 6.5 });
 }
 // Test 14: route choice over two floors. The person starts on the upper floor and its exit is on the same floor
 // behind a long wall; the way round the wall is long, the way down the stairs, across and up again is shorter but
