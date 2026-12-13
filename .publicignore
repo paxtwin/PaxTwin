@@ -1,0 +1,3 @@
+# Left out of the public copy (one glob per line), besides the internal notes tools/public-copy.mjs always leaves out.
+# Roster is a closed product (open core): its spec stays private. The module interface it plugs into stays public.
+docs/specs/staff.md

@@ -2,6 +2,35 @@
 
 Versions before the first public release are build numbers. From the first release, releases are named R1, R1.1, R2, … and each names the build it was made from (see README).
 
+## v5.10.0 — 2026-12-13
+The app now follows the design guidelines (colours, font, logo, reports and drawings).
+
+Licence and server
+- **PaxTwin is free software under the GNU AGPL-3.0** (`LICENSE`). The licence is named in every package, in the About box, and `LICENSE.txt` and the third-party notices ship with the app.
+- **The server moved to its own private repository** (PaxTwin Backend Service). The app works fully without it, as before; the desktop app's own project library and its sync client stay in the app. The server's install guide and API description moved with it; `docs/BACKEND.md` here now says what the app expects from a server.
+- Clean-up for the public copy: no pilot-airport names in code, tests or specs, and no pointers to the company's private files.
+
+New
+- **Real logo, mark, favicon and app icon.** The top bar shows the mark, the start screen the full logo; both switch for the dark theme. The desktop app and the Windows exe have the PaxTwin icon (`tools/make-icon.mjs` makes it from the mark).
+- **Reports in the agreed layout** (issue #5). Always in the same order: up to 8 key figures, findings, charts and tables, *Method and assumptions*, *Provenance* and the disclaimer. Each key figure shows the median and range of the last repeat runs of the same scenario, or says *single run*. Times are in whole minutes, numbers with thousands separators, words instead of abbreviations ("passengers", not "pax"). *Provenance* lists the PaxTwin and engine versions, the scenario file and its SHA-256, seeds and runs, the workbook, when it was made, and whether the model has been checked against a real day. Printing gives A4 pages with a 20 mm left margin for filing, the scenario name at the top of each page from the second, the disclaimer and "Page n of m" at the bottom. The font is part of the file, so the report looks the same on any computer.
+- **Drawings to ISO standards** (issue #6). A sheet frame with a 20 mm filing margin, centring marks and a grid reference (1, 2, 3… and A, B, C…); a title block with a revision table (drawing number, title, revision, sheet n of m, owner, document type, date, language, created and approved by, scale, units, status); ISO scales only (1:20 to 1:2000); two line widths, wide twice narrow, by paper size; dashed and chain lines for queue centre lines, zones and the structural grid; text in osifont (ISO 3098 lettering) at 2.5, 3.5, 5 and 7 mm; dimensions with oblique ticks; a legend that lists only what is on the sheet; plan north and a scale bar. Black on white; colour can be switched on. New fields in the drawing dialogue: owner, drawing number (made up as PTW-<airport code>-<floor>-001 if left empty), revision, approved by, airport code and language. The DXF uses metres, named layers in the style of ISO 13567 (walls, glazing, doors, desks, units, furniture, queues, posts, exits, zones, grid, underlay, dimensions, text) with their line types, and the zip has a `layers.txt` that explains them.
+- **North can be set** in Design → Building → Hall: the angle of north, clockwise from the top of the plan. The plan shows a north arrow at the top right. Drawings show plan north and, when it differs, true north with its angle; the DXF has a true-north line at the datum.
+
+Changed
+- **"Project" instead of "airport"** on the start screen and in the File menu: *Open project*, *Try the sample project*, *New sample project*, *New test project (three floors)*, *Open project (.json)*, *Save project (.json)*. The same in the desktop app's menu.
+- **Manrope is served from the app's own files**, never from Google (the font licence ships with it). The app loads no fonts from the internet.
+- **The clock shows hours and minutes** (HH:MM).
+- **"Passengers" in full** everywhere on screen, in charts and in exports ("passenger-minutes", "seconds per passenger", "people per m²"). Spreadsheets with the old column names still import.
+- **"Custom assets"** instead of "Your unit types" in Design → Add and in its dialogue (*Make a custom asset…*).
+- Queue labels on the plan and the Markdown summary say "passengers" in full too.
+- Colours from the design system for grades (over-design grey, optimum green, sub-optimum red), the selected library row and the time bar. Yellow stays only for the clock, the logo and the workspace switch.
+
+Fixed
+- **The Windows exe was not built on GitHub**: the Windows machine checks files out with Windows line endings, and the step that replaced the Google font link expected Unix ones. That step is gone (the font is in the app now), and `.gitattributes` keeps Unix line endings on every machine.
+
+Checks
+- Engine 68, core 12 (the server and sync test moved with the server), browser 121 (new: logo in the About box, nothing loaded from Google, the clock in HH:MM, drawings to ISO, true north on drawings and in the DXF, the report template), typecheck, desktop smoke test, app test on the built desktop app 21 of 21.
+
 ## v5.9.2 — 2026-12-12
 New
 - **Start screen** (as agreed in `docs/specs/ux-modules.md`, rule 4): the logo, *Open airport*, *Try the sample airport*, the recent files and the line "Decision support only, not for safety-critical decisions." Nothing else, and no top bar. Each recent file shows its name, the workspace it was last open in and when; it reopens in that workspace, as it was left (a copy is kept in the browser, or on the computer in the desktop app). The logo in the top bar goes back to it. It replaces *Getting started*.

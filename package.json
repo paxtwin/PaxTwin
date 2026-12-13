@@ -1,9 +1,10 @@
 {
   "name": "paxtwin",
-  "version": "5.9.2",
+  "version": "5.10.0",
   "release": "",
   "private": true,
-  "description": "PaxTwin: passenger flow simulator for small and regional airports (web, desktop and server)",
+  "description": "PaxTwin: passenger flow simulator for small and regional airports (web and desktop)",
+  "license": "AGPL-3.0-only",
   "workspaces": [
     "packages/core",
     "packages/store",
@@ -18,7 +19,6 @@
     "build": "node tools/build.mjs all",
     "build:web": "node tools/build.mjs web",
     "build:desktop": "node tools/build.mjs desktop",
-    "build:server": "node tools/build.mjs server",
     "rimea": "node tools/build.mjs engine && node tools/rimea.js",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p packages/engine/tsconfig.json && tsc -p apps/web/tsconfig.json",
     "test": "npm run test:engine && npm run test:core",
@@ -28,7 +28,6 @@
     "test:desktop": "npm run build:desktop && node tools/desktop-smoke.mjs",
     "start:web": "npm run build:web && python3 -m http.server 8765 -d dist/web",
     "start:desktop": "npm run build:desktop && electron dist/desktop",
-    "start:server": "npm run build:server && node dist/server/server.js",
     "dist:win": "npm run build:desktop && electron-builder --projectDir dist/desktop --win nsis",
     "dist:win:portable": "npm run build:desktop && electron-builder --projectDir dist/desktop --win portable",
     "dist:mac": "npm run build:desktop && electron-builder --projectDir dist/desktop --mac dmg",
@@ -36,7 +35,6 @@
     "public-copy": "node tools/public-copy.mjs"
   },
   "devDependencies": {
-    "@fontsource/manrope": "^5.3.2",
     "@types/node": "^24.0.0",
     "electron": "45.7.0",
     "electron-builder": "^26.18.0",

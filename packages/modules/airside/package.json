@@ -5,5 +5,6 @@
   "type": "module",
   "main": "src/index.ts",
   "types": "src/index.ts",
-  "description": "Apron, taxiways and runway (planned)"
+  "description": "Apron, taxiways and runway (planned)",
+  "license": "AGPL-3.0-only"
 }

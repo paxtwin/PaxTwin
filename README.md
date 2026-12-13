@@ -5,7 +5,8 @@ layout, simulate a day person by person, compare layouts, print technical drawin
 
 - **Web:** `npm run start:web` (also runs as a Claude artifact).
 - **Desktop (Windows, macOS, Linux):** `npm run start:desktop`; installer: `npm run dist:win`.
-- **Server (optional):** `npm run start:server`; see `docs/BACKEND.md`.
+- **Server (optional):** a separate product, PaxTwin Backend Service, for shared projects and server runs. The app works
+  fully without it; `docs/BACKEND.md` says what the app expects from it.
 
 ```
 npm install
@@ -24,6 +25,14 @@ release, releases are named R1, R1.1, R2, …; the build number stays in use und
 the CHANGELOG and the git tags), so every release also names the build it was made from, e.g. *R1 (build 5.9.0)*.
 Both live in `package.json` (`version`, and `release` once there is one); the build puts them into the app, the
 installer names and the workbook.
+
+## Licence
+
+PaxTwin is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public
+License, version 3, as published by the Free Software Foundation (`LICENSE`). It is distributed in the hope that it will
+be useful, but without any warranty. Copyright © 2026 PaxTwin. Third-party parts and their licences:
+`THIRD_PARTY_NOTICES.md`. Contributions are welcome under a contributor agreement, so the project keeps one copyright
+holder.
 
 ## How it is built
 

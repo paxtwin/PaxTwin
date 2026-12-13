@@ -5,5 +5,6 @@
   "type": "module",
   "main": "src/index.ts",
   "types": "src/index.ts",
-  "description": "Cost and income"
+  "description": "Cost and income",
+  "license": "AGPL-3.0-only"
 }

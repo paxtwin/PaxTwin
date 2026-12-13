@@ -1,4 +1,5 @@
-// Kernel, module contract, project library (memory and SQLite), server API and offline-first sync.
+// Kernel, module contract, project library (memory and SQLite) and the sync client offline.
+// The server itself and syncing against it are tested in PaxTwin-BackendService.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -7,7 +8,6 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Kernel, MemoryStore, SyncClient, EventBus, apiCompatible, type Scenario, type Results, type SimModule, type SyncState } from '@paxtwin/core';
 import { SqliteStore } from '@paxtwin/store';
-import { startServer } from '../apps/server/src/server.ts';
 import { computeFinance, FINANCE_DEFAULTS, financeModule } from '@paxtwin/module-finance';
 import sortationModule from '@paxtwin/module-sortation';
 
@@ -75,7 +75,7 @@ test('cost and income: from what the run used; per passenger; placeholders flagg
 });
 
 async function libraryRules(store: MemoryStore | SqliteStore) {
-  const p = await store.createProject({ name: 'LJU T1 check-in' });
+  const p = await store.createProject({ name: 'T1 check-in' });
   const v1 = await store.saveVersion({ projectId: p.id, label: '12 desks', appVersion: '5.0.0', scenario: scenario() });
   const s2 = scenario(); s2.counters = s2.counters.slice(0, 8);
   const v2 = await store.saveVersion({ projectId: p.id, label: '8 desks', appVersion: '5.0.0', scenario: s2, parentId: v1.id });
@@ -88,7 +88,7 @@ async function libraryRules(store: MemoryStore | SqliteStore) {
   const run = await store.saveRun({ projectId: p.id, versionId: v2.id, seed: 7, where: 'desktop', status: 'running', engineVersion: '5' });
   await store.updateRun(run.id, { status: 'done', summary: { passengers: 100, boarded: 99, missedFlight: 1 } });
   assert.equal((await store.listRuns(p.id, { versionId: v2.id }))[0].status, 'done');
-  const up = await store.updateProject(p.id, { name: 'LJU T1 check-in (winter)' });
+  const up = await store.updateProject(p.id, { name: 'T1 check-in (winter)' });
   assert.equal(up.rev, 2);
   await assert.rejects(store.saveVersion({ projectId: 'nope', label: 'x', appVersion: '5', scenario: scenario() }), /no such project/);
   const ch = await store.changesSince(0);
@@ -101,58 +101,8 @@ test('project library rules: SQLite store, and it reopens with everything kept',
   try {
     const a = new SqliteStore(f); await libraryRules(a); a.close();
     const b = new SqliteStore(f); const ps = await b.listProjects();
-    assert.equal(ps.length, 1); assert.equal(ps[0].name, 'LJU T1 check-in (winter)'); assert.equal((await b.listVersions(ps[0].id)).length, 3); b.close();
+    assert.equal(ps.length, 1); assert.equal(ps[0].name, 'T1 check-in (winter)'); assert.equal((await b.listVersions(ps[0].id)).length, 3); b.close();
   } finally { rmSync(d, { recursive: true, force: true }); }
-});
-
-test('server + sync: two desktops offline, then sync; nothing lost, names resolved by revision, nothing sent back twice', async () => {
-  const d = tmp(), port = 18000 + Math.floor(Math.random() * 2000);
-  const srv = startServer({ db: join(d, 'server.db'), tokens: { 'tok-alice-0123456789abcdef0123456789': 'alice', 'tok-bob-0123456789abcdef0123456789ab': 'bob' }, port, enginePath: join(ROOT, 'packages/engine/dist/engine.js') });
-  const url = `http://127.0.0.1:${port}`;
-  try {
-    // no token, wrong token
-    assert.equal((await fetch(url + '/api/v1/projects')).status, 401);
-    assert.equal((await fetch(url + '/api/v1/projects', { headers: { authorization: 'Bearer nope' } })).status, 401);
-    assert.equal((await fetch(url + '/api/v1/health')).status, 200);
-
-    const A = new SqliteStore(join(d, 'alice.db')), B = new SqliteStore(join(d, 'bob.db'));
-    const st = (): SyncState => ({ pushed: 0, pulled: 0 });
-    const sa = new SyncClient(A, { url, token: 'tok-alice-0123456789abcdef0123456789', every: 0 }, st(), () => {}, fetch as never);
-    const sb = new SyncClient(B, { url, token: 'tok-bob-0123456789abcdef0123456789ab', every: 0 }, st(), () => {}, fetch as never);
-
-    // Alice works offline: a project with two versions
-    const p = await A.createProject({ name: 'Check-in hall' });
-    await A.saveVersion({ projectId: p.id, label: 'today', appVersion: '5', scenario: scenario() });
-    const r1 = await sa.syncNow(); assert.ok(r1.ok); assert.equal(r1.pushed, 2);
-    // Bob pulls it, adds his own version, renames the project
-    const r2 = await sb.syncNow(); assert.ok(r2.ok); assert.equal(r2.pulled, 2);
-    await B.saveVersion({ projectId: p.id, label: 'Bob: 10 desks', appVersion: '5', scenario: scenario() });
-    await B.updateProject(p.id, { name: 'Check-in hall (Bob)' });
-    // meanwhile Alice adds a version too
-    await A.saveVersion({ projectId: p.id, label: 'Alice: kiosks moved', appVersion: '5', scenario: scenario() });
-    await sb.syncNow(); await sa.syncNow(); await sb.syncNow();
-    for (const s of [A, B]) {
-      const vs = (await s.listVersions(p.id)).map(v => v.label).sort();
-      assert.deepEqual(vs, ['Alice: kiosks moved', 'Bob: 10 desks', 'today']);
-      assert.equal((await s.getProject(p.id))!.name, 'Check-in hall (Bob)');
-    }
-    // a device does not offer back what it pulled
-    const again = await sa.syncNow(); assert.equal(again.pushed, 0); assert.equal(again.pulled, 0);
-
-    // run on the server
-    const H = { authorization: 'Bearer tok-alice-0123456789abcdef0123456789', 'content-type': 'application/json' };
-    const sc = scenario(); sc.params.detail = 'groups'; sc.flights = sc.flights.slice(0, 2); sc.arrivals = [];
-    const v = await (await fetch(`${url}/api/v1/projects/${p.id}/versions`, { method: 'POST', headers: H, body: JSON.stringify({ label: 'two flights', scenario: sc }) })).json() as { id: string; author: string };
-    assert.equal(v.author, 'alice');
-    const run = await (await fetch(`${url}/api/v1/projects/${p.id}/runs`, { method: 'POST', headers: H, body: JSON.stringify({ versionId: v.id }) })).json() as { id: string; status: string };
-    assert.equal(run.status, 'running');
-    let done: { status: string; summary?: { passengers: number } } = run;
-    for (let i = 0; i < 240 && done.status === 'running'; i++) { await new Promise(r => setTimeout(r, 500)); done = await (await fetch(`${url}/api/v1/runs/${run.id}`, { headers: H })).json() as typeof done; }
-    assert.equal(done.status, 'done'); assert.ok(done.summary!.passengers > 100);
-    // bad input
-    assert.equal((await fetch(`${url}/api/v1/projects/${p.id}/versions`, { method: 'POST', headers: H, body: JSON.stringify({ label: 'x', scenario: { nope: 1 } }) })).status, 400);
-    A.close(); B.close();
-  } finally { await srv.close(); rmSync(d, { recursive: true, force: true }); }
 });
 
 test('sync when the server is down: the app carries on and reports offline', async () => {

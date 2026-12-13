@@ -4,5 +4,6 @@
   "private": true,
   "main": "dist/engine.js",
   "types": "index.d.ts",
-  "description": "Terminal passenger-flow engine. Source: src/*.ts; built to dist/engine.js (browser global CheckinSim, Web Worker, or require())"
+  "description": "Terminal passenger-flow engine. Source: src/*.ts; built to dist/engine.js (browser global CheckinSim, Web Worker, or require())",
+  "license": "AGPL-3.0-only"
 }

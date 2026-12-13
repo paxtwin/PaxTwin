@@ -1,4 +1,7 @@
-# Backend: central library, sync and server-side runs
+# Working with a server: shared library, sync and server-side runs
+
+The server is a separate product (PaxTwin Backend Service), kept in its own repository with its install guide,
+security notes and the full API description (`openapi.yaml`). This page says what the app expects from it.
 
 ## What it is for
 
@@ -28,7 +31,7 @@ at the server later through the same API.
 
 ## API
 
-`apps/server/openapi.yaml` (OpenAPI 3.1). Summary:
+The app's sync client (`packages/core/src/sync.ts`) uses these endpoints (OpenAPI 3.1 with the server). Summary:
 
 | | |
 |---|---|
@@ -39,29 +42,10 @@ at the server later through the same API.
 | `GET /sync/pull`, `POST /sync/push` | sync |
 | `GET /health` | no token needed |
 
-## Running it
+## Who keeps what
 
-```
-npm run build:server
-PAXTWIN_DB=/var/lib/paxtwin/library.db \
-PAXTWIN_TOKENS="ana:<32+ random chars>,marko:<…>" \
-PAXTWIN_ENGINE=$PWD/dist/server/engine.cjs \
-HOST=127.0.0.1 PORT=8787 node dist/server/server.js
-```
-
-Put it behind the airport's reverse proxy for HTTPS (nginx, IIS ARR or Azure Application Gateway). Back up the
-database file (SQLite online backup, or copy while stopped). Node 22.5 or later; no native modules.
-
-## Security (foundation and next steps)
-
-- Now: one bearer token per user, compared in constant time; HTTPS at the proxy; the server listens on
-  localhost by default; request bodies capped (50 MB).
-- Next: single sign-on with Microsoft Entra ID (OIDC) and roles (viewer / planner / admin); per-project access;
-  audit log of who saved and ran what (the `author` field is already recorded); token rotation.
-
-## Scaling up (when needed)
-
-SQLite handles a team of planners comfortably. For more users or for the airport's data platform, the
-`ProjectStore` interface gets a Postgres implementation (same tables: `projects`, `versions`, `paramsets`,
-`runs` with JSONB documents, `changes` with a sequence). Server-side runs move from worker threads to a job
-queue with several run workers. Neither changes the API or the desktop app.
+- **This repository (AGPL-3.0):** the app, the local project library (`packages/store`, SQLite) and the sync client
+  (`packages/core`). Every desktop app has its own complete library and needs no server.
+- **The server (separate, not open source):** the shared library for a team, users and sign-in, server-side runs, and
+  later the airport integrations (flight data, staff systems, single sign-on). It uses `packages/core` and
+  `packages/store` from this repository as they are, so both sides read and write the same records.

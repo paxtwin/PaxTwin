@@ -1,7 +1,16 @@
-// The PaxTwin logo, inline so it follows the theme: a corridor (the line) with a queue of passengers (the dots) on a
-// sign plate. Light grounds: dark plate, yellow route. Dark grounds: yellow plate, dark route (see the design system).
-// Stand-in drawn from the design system's description until the logo files are added to the app (R1 prep).
-export const LOGO_MARK = `<svg class="logo-mark" viewBox="0 0 32 32" aria-hidden="true"><rect class="lp" x="1" y="1" width="30" height="30" rx="5"/>`
-  + `<path class="lr" d="M6 23h9a7 7 0 0 0 7-7V6" fill="none" stroke-width="2.6" stroke-linecap="round"/>`
-  + `<circle class="ld" cx="9" cy="17.5" r="1.7"/><circle class="ld" cx="13.5" cy="17.5" r="1.7"/><circle class="ld" cx="16.5" cy="12" r="1.7"/></svg>`;
-export const LOGO = `${LOGO_MARK}<span class="brand">PaxTwin</span>`;
+// The PaxTwin logo from the design system's files (apps/web/assets/brand, copied from the PaxTwin design system):
+// a corridor (the line) with a queue of passengers (the dots) on a sign plate. On light grounds the dark plate with the
+// yellow route; on dark grounds the yellow plate (the CSS shows the one that fits the theme). Do not redraw or recolour it.
+import MARK_LIGHT from '../assets/brand/paxtwin-mark.svg';
+import MARK_DARK from '../assets/brand/paxtwin-mark-yellow.svg';
+import LOGO_LIGHT from '../assets/brand/paxtwin-logo.svg';
+import LOGO_DARK from '../assets/brand/paxtwin-logo-on-dark.svg';
+
+const tag = (svg: string, cls: string) => svg.replace('<svg ', `<svg class="${cls}" aria-hidden="true" focusable="false" `).replace(/<title>[^<]*<\/title>/, '');
+/** The mark alone, for the top bar (the product name is in the window title and the tooltip). */
+export const LOGO_MARK = tag(MARK_LIGHT, 'logo-mark on-light') + tag(MARK_DARK, 'logo-mark on-dark');
+/** Mark and name, for the start screen. */
+export const LOGO = tag(LOGO_LIGHT, 'logo-full on-light') + tag(LOGO_DARK, 'logo-full on-dark') + '<span class="sr">PaxTwin</span>';
+/** The light-ground logo as a file, for reports (always printed on white). */
+export const LOGO_FILE = LOGO_LIGHT;
+export const MARK_FILE = MARK_LIGHT;

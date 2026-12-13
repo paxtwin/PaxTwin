@@ -4,7 +4,7 @@ labels: [bug]
 body:
   - type: markdown
     attributes:
-      value: "Don't attach real airport layouts or passenger data here; put them in paxtwin/internal and link them."
+      value: "Don't attach real airport layouts or passenger data here. Describe the problem with the sample or test project instead."
   - type: textarea
     id: what
     attributes:

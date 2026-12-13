@@ -23,7 +23,7 @@ export function renderOpt() {
   <div class="grid2">
     <label class="fld">Cost per staffed counter-hour<input type="number" data-w="staff" value="${W.staff}"></label>
     <label class="fld">Penalty per min the 95% wait is over target<input type="number" data-w="wait" value="${W.wait}"></label>
-    <label class="fld">Penalty per spill-over pax·min<input type="number" step="0.1" data-w="spill" value="${W.spill}"></label>
+    <label class="fld">Penalty per spill-over passenger-minute<input type="number" step="0.1" data-w="spill" value="${W.spill}"></label>
     <label class="fld">Penalty per % inside bubble<input type="number" data-w="comfort" value="${W.comfort}"></label>
     <label class="fld">Penalty per passenger late or missing the flight<input type="number" data-w="late" value="${W.late}"></label>
   </div>
@@ -89,7 +89,7 @@ function runOpt() {
 export function renderOptResults() {
   const el = $('optRes'); if (!el) return; if (!opt.results.length) { el.innerHTML = ''; return; }
   const P = store.scn.params; const rs = opt.results.slice().sort((a, b) => a.score - b.score).slice(0, 20);
-  el.innerHTML = `<h3>Best variants (${opt.results.length} run)</h3><div class="scroll"><table><thead><tr><th>#</th><th>Changes</th><th class="n">Staff h</th><th class="n">Worst 95% wait</th><th class="n">Spill pax·min</th><th class="n">Bubble %</th><th class="n">Late</th><th class="n">Score</th><th></th></tr></thead><tbody>
+  el.innerHTML = `<h3>Best variants (${opt.results.length} run)</h3><div class="scroll"><table><thead><tr><th>#</th><th>Changes</th><th class="n">Staff h</th><th class="n">Worst 95% wait</th><th class="n">Spill-over passenger-minutes</th><th class="n">Bubble %</th><th class="n">Late</th><th class="n">Score</th><th></th></tr></thead><tbody>
   ${rs.map((r, n) => { const R = r.res; let worst = 0, wk = ''; for (const k in R.stages) { const o = R.stages[k].p95 - (P.targets[k] || 15); if (k && (wk === '' || o > worst)) { worst = o; wk = k; } } const w = R.stages[wk];
     return `<tr><td class="n">${n + 1}</td><td style="min-width:150px;font-size:12px">${r.desc.map(esc).join('<br>') || 'Current layout'}</td><td class="n">${R.staffedCounterHours}</td><td class="n" style="${worst > 0 ? 'color:var(--bad)' : ''}">${w ? w.p95.toFixed(1) + ' min' : '–'}<br><span class="note">${esc(KIND_NAME[wk] || '')}</span></td><td class="n">${Math.round(R.queues.filter(q => q.kind !== 'board').reduce((s, q) => s + q.overflowPaxMinutes, 0))}</td><td class="n">${R.comfort.queueShareBelowBubble}</td><td class="n">${R.lateAfterCutoff}</td><td class="n"><b>${Math.round(r.score)}</b></td><td><button class="btn sm" data-apply="${r.i}">Apply</button></td></tr>`; }).join('')}
   </tbody></table></div>`;

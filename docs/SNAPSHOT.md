@@ -6,15 +6,24 @@ That means the state line, the decisions, the priorities and anything else that 
 
 This file is internal: it stays in the private repository and is left out of the public copy (see *Going public*).
 
-## State (last updated 2026-12-13, build 5.9.2; GitHub tests the compiled Windows app; bugs and roadmap are GitHub issues)
+## State (last updated 2026-12-13, build 5.10.0; AGPL-3.0; server in its own repository; GitHub tests the compiled Windows app; bugs and roadmap are GitHub issues)
 - **Product:** PaxTwin, a passenger-flow simulator for small and regional airports (under about 2 million passengers a year).
   Its users are an airport's operations team, CEO and board. It runs in a browser, as an Electron desktop app with a local
   project library, and against an optional central server. The app, installer, workbook and docs now carry the name.
-- **Build 5.9.2** is the latest. The app now follows `docs/specs/ux-modules.md` rules 4, 5 and 10: a bare start
+- **Build 5.10.0** is the latest. The app follows the design system in paxtwin/internal `design/`: the real logo, mark,
+  favicon and app icon; Manrope served from the app's own files (no Google); the clock in HH:MM; "passengers" in full;
+  "project" instead of "airport" on the start screen and in the File menu. Reports follow `reports.md` (fixed order, 8 key
+  figures with median and range or "single run", method, provenance with the scenario SHA-256, the exact disclaimer, A4
+  print with a 20 mm margin). Drawings follow `drawings.md` (ISO 5457 frame and grid reference, ISO 7200 title block with
+  revisions, ISO scales, ISO 128 line widths, osifont lettering, ISO 129 dimensions, black on white, DXF in metres with
+  ISO 13567-style layers). North is set in Design → Building → Hall (degrees clockwise from the top of the plan) and
+  shows on the plan and on drawings. It is licensed AGPL-3.0, the server lives in its own repository, and "Custom assets" replaces "Your unit types".
+  Every suite passes: engine 68, core 12, browser 121, typecheck, desktop smoke test, app test on the built desktop app 21 of 21.
+- **Build 5.9.2** The app now follows `docs/specs/ux-modules.md` rules 4, 5 and 10: a bare start
   screen with recent files that reopen in their last workspace (it replaces Getting started), the top bar in the agreed
   order with one main ink button per workspace (*Check layout*, *Run the day*), and yellow only for the clock, the logo
   and the workspace switch. In the desktop app File and Edit are in the window's own menu. New: a test terminal
-  (File → *New test terminal*): a fictional airport on three floors with every kind of unit, template and the cost
+  (File → *New test project*): a fictional airport on three floors with every kind of unit, template and the cost
   module, for trying changes. Engine: well-wishers no longer get stuck at the facade when there are several entrances
   (the sample, with one, runs byte-identically). Every suite passes: engine 68, core 13, browser 115, typecheck,
   desktop smoke test; RiMEA 12 of 12, unchanged.
@@ -33,8 +42,9 @@ This file is internal: it stays in the private repository and is left out of the
 | What | Where |
 | --- | --- |
 | Code (private, working copy) | github.com/paxtwin/PaxTwin, branch `main` |
+| Server | github.com/paxtwin/PaxTwin-BackendService (private, all rights reserved), branch `main`. The app is its submodule `paxtwin/`; build and test with `npm test` there. Server decisions go in this file too. |
 | CI and the Windows exe to test | `.github/workflows/ci.yml`: every push to main and every pull request runs every suite (other branches: open a pull request or start it by hand under Actions; docs-only changes don't run); on main, if they pass, the portable exe is built (run artifact, 30 days; from main also the *Latest build* pre-release on GitHub). If a suite fails, Claude opens a fix pull request on `claude/ci-fix-<run>` (needs the `ANTHROPIC_API_KEY` repository secret; skipped without it). After the build, `tools/exe-test.mjs` tests the real exe on Windows (screenshots kept with the run); the release waits for it. Pull requests and pushes to main get a code review from OpenAI (`tools/ai-review.mjs`, secret `OPENAI_API_KEY`, optional variable `OPENAI_MODEL`; never blocks). |
-| Test terminal (fictional, three floors, every kind of unit; for trying changes) | `packages/engine/src/testterminal.ts`, `CheckinSim.testTerminal()`, File → *New test terminal*. Keep it free of layout errors and running a full day; its figures are invented. |
+| Test terminal (fictional, three floors, every kind of unit; for trying changes) | `packages/engine/src/testterminal.ts`, `CheckinSim.testTerminal()`, File → *New test project*. Keep it free of layout errors and running a full day; its figures are invented. |
 | Company material: customer layouts, real airport data, business plan, sales | github.com/paxtwin/internal (private). Never put these in PaxTwin. |
 | Competitors, maturity and business model (Dec 2026) | paxtwin/internal `market/competitors-and-maturity.md`. Read it before product or priority decisions. |
 | UX rules for several modules in one app | `docs/specs/ux-modules.md`. Read it before adding a workspace, a module panel or a module's results. |
@@ -45,10 +55,35 @@ This file is internal: it stays in the private repository and is left out of the
 | Experts' parameter workbook | `tools/workbook/build.py` writes `PaxTwin parameters v5.9.xlsx` (version read from package.json). Its rows are the keys `importParams` in `apps/web/src/files.ts` accepts. Add a row for each new setting, then recalculate the file (xlsx skill's recalc). |
 | Engine comparison | `node tools/compare_engines.js old/engine.js new/engine.js` (byte-identical check); `node tools/compare_seeds.js old.js new.js --seeds 20` (missed flights and waits per seed, for behaviour changes) |
 | Public copy | `npm run public-copy -- --check` lists what would be left out and flags lines to review; `npm run public-copy -- <dir>` writes the one-commit copy. Leaves out this file, CLAUDE.md, `.claude/` and paths in `.publicignore`; stops on session links, keys and private email addresses. |
+| Brand and fonts the app ships | `apps/web/assets` (copied from paxtwin/internal `design/`; never link to internal): `brand/` logo files, `fonts/` Manrope and osifont with their licences. Built into the page as data URLs and copied to `assets/`. The app icon `apps/desktop/icons/icon.png` is made from the mark by `node tools/make-icon.mjs`. |
 | Version and release name | `package.json` `version` and `release` (empty until R1). The build injects both into the app (About box, report, installer name). Only the engine's `VERSION` in `packages/engine/src/util.ts` is still set by hand. |
 | Domains | paxtwin.com, .eu, .net (registered). Not yet pointed anywhere. |
 
 ## Decisions
+- **2026-12-13: the server is a separate private repository, paxtwin/PaxTwin-BackendService** (user's decision). It holds
+  this repository as the git submodule `paxtwin/` and uses `packages/core`, `packages/store` and the engine from it as
+  they are. **Shared storage:** the local SQLite library (`packages/store`) stays here under AGPL: every desktop app
+  needs it, so moving it out would break the public app. The server reuses it; that is allowed because the copyright
+  holder licenses its own code to itself (keep the contributor agreement, or outside code in `packages/store` or
+  `packages/core` would bind the server to the AGPL). The team database that replaces SQLite on the server later
+  (Postgres, users, permissions, audit) is written in the server repository. A change to the records or the library is
+  made here first, then the server's submodule is moved and its tests run. The server has no CI yet (its checkout needs
+  a token for this private repository).
+- **2026-12-13: the Roster spec (`docs/specs/staff.md`) stays out of the public copy** (`.publicignore`); Roster is
+  closed (open core). The `module-staff` interface stays public because the app loads it.
+- **2026-12-13: "project", not "airport", for files** (user's choice): *Open project*, *Try the sample project*, *New test
+  project*. The words stay neutral for the other PaxTwin modules. "Airport" stays where it means the place (airport code,
+  report text).
+- **2026-12-13: the design system lives in paxtwin/internal `design/`; the app ships copies** of the logo files and fonts
+  in `apps/web/assets`. Report and drawing rules come from `design/system/reports.md` and `drawings.md`. The mockups' figures
+  are sample data, never results.
+- **2026-12-13: north is a project setting** (`hall.north`, degrees clockwise from the top of the plan; user's request).
+  The plan is never turned: plan north stays up the sheet and true north is drawn beside it when set, as `drawings.md` asks.
+  The engine ignores it, so results do not change.
+- **2026-12-13: Unix line endings everywhere** (`.gitattributes`). The Windows build on GitHub failed because a build
+  step expected `\n`; keep build patterns tolerant of `\r\n` anyway.
+- **2026-12-13: drawings use osifont (LGPL-3 with the font exception),** the only non-permissive component; the font
+  exception keeps drawings and the app free of its terms. Its licence ships next to it.
 - **2026-12-13: GitHub issues track bugs and the roadmap.** Labels: bug, enhancement, roadmap, engine, interface,
   release, reports, ci, documentation. Milestones: *R1 — first public release*, *After R1*. Issue forms in
   `.github/ISSUE_TEMPLATE`. No airport data in issues (it belongs in paxtwin/internal). This file keeps the order and the reasons.
@@ -93,9 +128,11 @@ This file is internal: it stays in the private repository and is left out of the
 - **Going public.** Never make paxtwin/PaxTwin public. At a release, publish a reviewed copy to a new public repository as
   one clean commit, leaving out this file and other internal notes and any session links. Each later release is copied the
   same way. The README's "Developed with AI assistance" line stays. `tools/public-copy.mjs` does this; it never pushes.
-- **Licence (decided 2026-12-12):** AGPL-3.0 for the client only (browser and desktop app). The backend (`apps/server` and
-  the enterprise parts: AODB, time-and-attendance and Entra/AD integration, central calibration, shared storage) stays
-  private and out of the public copy. Ask outside contributors to sign a contributor agreement before merging, so the
+- **Licence (decided 2026-12-12, applied 2026-12-13):** AGPL-3.0-only for the client (browser and desktop app):
+  `LICENSE`, `license` in every package.json, a line in the About box and `LICENSE.txt` shipped with the app. The backend
+  (the server and the enterprise parts: AODB, time-and-attendance and Entra/AD integration, central calibration, the
+  shared team database) lives in **github.com/paxtwin/PaxTwin-BackendService** (private, all rights reserved) and never
+  in this repository. Ask outside contributors to sign a contributor agreement before merging, so the
   copyright stays with one owner. Every dependency is permissive (THIRD_PARTY_NOTICES.md).
 - **Renamed in 5.9.** Packages are `@paxtwin/*`; the app id is `com.paxtwin.app`. Environment variables are `PAXTWIN_*`
   (the old `TFS_*` still work). The desktop app copies the project library from the old "Terminal flow simulator" folder
@@ -125,20 +162,22 @@ RiMEA (tests 9, 11, 12, 13; new tests 4, 14, 15)~~. Missed flights over 20 seeds
 the spread (±8). Lesson: the crowd slow-down must count only people on the move; counting people seated at venues
 nearly doubled missed flights. Always run `tools/compare_seeds.js` with 20 seeds after a walking change, not 3.
 
-1. **Release R1.** (#1; steps #2–#6) Set `release` to "R1" in package.json, review the five Ljubljana mentions that `public-copy --check`
-   flags (docs/specs/airside.md, packages/core/src/store.ts, tests/core.test.ts), then make the public copy. File the
-   trademark first if it is to be named in the README. Before that:
-   - **Licence and boundary:** (#2) add the AGPL-3.0 LICENSE; add `.publicignore` so `apps/server` and the other backend
-     parts stay out (decide where the shared storage package belongs: the desktop project library uses it too).
-   - **Brand:** (#3, #4) use the design system's logo files in the top bar, About box, favicon and the installer and exe icon.
+1. **Release R1.** (#1; steps #2–#6) Set `release` to "R1" in package.json and make the public copy. ~~Review the
+   pilot-airport mentions that `public-copy --check` flags~~ cleaned in 5.10.0 (the check now flags none). File the
+   trademark first if it is to be named in the README. When the public repository exists, add a *Source code* link to
+   the About box (AGPL section 13: people using the web version over a network must be offered the source). Before that:
+   - ~~**Licence and boundary:** (#2)~~ done in 5.10.0: `LICENSE` (AGPL-3.0), the server moved to
+     paxtwin/PaxTwin-BackendService, the Roster spec left out of the public copy.
+   - ~~**Brand:** (#3, #4)~~ done in 5.10.0. Was: use the design system's logo files in the top bar, About box, favicon and the installer and exe icon.
      Serve Manrope from the app's own files, never from fonts.googleapis.com (GDPR: a Munich court ruled against
      Google-hosted fonts in 2022), with its OFL file; update THIRD_PARTY_NOTICES.md.
-   - **Report template** (#5) (design system, Reports): fixed order (header, key figures, what to look at, detail, method and
+   - ~~**Report template** (#5)~~ done in 5.10.0. Was: (design system, Reports): fixed order (header, key figures, what to look at, detail, method and
      assumptions), a provenance block (release and build, engine version, scenario SHA-256, seeds, number of runs,
      workbook version, calibration status), the exact disclaimer on the last page and in every page footer, median and
      range over seeds or a "single run" label, Manrope embedded, A4 print CSS with a 20 mm left margin, readable in
      greyscale.
-   - **Drawing export to ISO** (#6) (design system, Technical drawings; `apps/web/src/drawing.ts`): left border 20 mm (now
+   - ~~**Drawing export to ISO** (#6)~~ done in 5.10.0. Still to check by hand: open a DXF in a CAD program (layers,
+     line types, text height) and print a drawing at 100 % to check the scale bar. Was: (design system, Technical drawings; `apps/web/src/drawing.ts`): left border 20 mm (now
      10); centring marks and a 50 mm grid reference (letters and numbers 3.5 mm); title block fields for legal owner,
      revision index with a revision table, sheet n/m, approved by, document type, language and the fixed status line
      "Planning drawing from a simulation model. Not for construction. Check dimensions on site."; line widths from the
@@ -147,10 +186,7 @@ nearly doubled missed flights. Always run `tools/compare_seeds.js` with 20 seeds
      default with colour as an option (now blue dimensions, red belts, green paths); scales 1:20, 1:50, 1:100, 1:200,
      1:500, 1:1000, 1:2000 only (drop 1:25 and 1:250); DXF with `$INSUNITS` and the layer names in the design system.
 2. **Interface, next steps.** (#7, #8, #9) ~~Align the app with `docs/specs/ux-modules.md` (start screen, top bar order, one main
-   button per workspace, yellow rule)~~ done in 5.9.2. Still open from the spec: the logo is an inline stand-in drawn from
-   the design system's description; put the real logo files (`paxtwin-logo.svg` and the others) into the app when they
-   are added to the repo (R1 prep), and load Manrope from the app's own files, not Google's (the design system forbids
-   Google-hosted fonts). In Design the clock and time bar show the time Simulate will open at; they do not change the
+   button per workspace, yellow rule)~~ done in 5.9.2. ~~Real logo files and Manrope from the app's own files~~ done in 5.10.0. In Design the clock and time bar show the time Simulate will open at; they do not change the
    plan. The Staff screens wait for Roster (priority 9). Then a wording pass over every panel with an operations user; the store fields in
    `apps/web/src/state.ts` are typed loosely (`any`) and should get real types; `app.ts` (~1,900 lines) still holds the
    3D view, selection and run controls and could be split further. Layouts under 1,000 px wide work but are cramped.
@@ -211,12 +247,12 @@ nearly doubled missed flights. Always run `tools/compare_seeds.js` with 20 seeds
 | `packages/engine/src` | The simulation: 17 modules (util, catalogue, geometry, scenario, testterminal, grid, analyze, sim/*). Built to one `dist/engine.js` (global `CheckinSim`). Loose TypeScript. | ~9,000 |
 | `apps/web/src` | The interface: `app.ts` (3D view, selection, run controls, wiring), `state.ts` (the one store), `panels/*` (design, schedule, passengers, operations, results, templates, problems, optimizer, library), `files.ts` (open, save, import), `start.ts` (start screen, recent files), `logo.ts`, `version.ts`, gfx, drawing, flowmap, report, worker, kernel. Bundled by esbuild; three.js comes from the import map. Loose TypeScript. | ~13,500 |
 | `packages/core`, `store`, `modules/*` | Kernel, event bus, scenario types, sync client; SQLite library; modules (finance works; sortation, airside and staff are specified in `docs/specs`). Strict TypeScript. | ~2,000 |
-| `apps/desktop`, `apps/server` | Electron main, preload and runner; node:http server with `openapi.yaml`. Strict. | ~700 |
-| tests | Engine 68 (node:test), core 13 (with the public-copy tests), browser 115 checks (Playwright, Python), desktop smoke test, RiMEA 12 (`npm run rimea`; `--only 9,11` runs some without writing docs). | ~2,700 |
+| `apps/desktop` | Electron main, preload and runner. Strict. The server is in paxtwin/PaxTwin-BackendService. | ~600 |
+| tests | Engine 68 (node:test), core 12 (with the public-copy tests; the server and sync test moved to the server's repository), browser 121 checks (Playwright, Python), desktop smoke test, RiMEA 12 (`npm run rimea`; `--only 9,11` runs some without writing docs). | ~2,700 |
 
 ## Commands
     npm install
-    npm run build              # engine, web, desktop, server, tests
+    npm run build              # engine, web, desktop, tests
     npm run typecheck          # strict core + loose engine and web
     npm test                   # engine (≈18 min) + core
     npm run test:ui            # browser (≈25 min; needs Playwright + Pillow)

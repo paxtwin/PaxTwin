@@ -2,5 +2,6 @@
   "name": "@paxtwin/web",
   "version": "5.0.0",
   "private": true,
-  "description": "The user interface (browser and Claude artifact; also the desktop app's window)"
+  "description": "The user interface (browser and Claude artifact; also the desktop app's window)",
+  "license": "AGPL-3.0-only"
 }

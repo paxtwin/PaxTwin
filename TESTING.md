@@ -4,7 +4,7 @@ Four suites. Run all before every release; a version is only tagged when all are
 
     npm install
     npm run test:engine     # engine (packages/engine/test)
-    npm run test:core       # kernel, modules, library, server, sync (tests/*.test.ts)
+    npm run test:core       # kernel, modules, library, offline sync (tests/*.test.ts)
     npm run test:ui         # browser smoke test of the built web app (needs Playwright)
     npm run test:desktop    # starts the built desktop app headless and checks it
 
@@ -47,10 +47,10 @@ The engine is TypeScript (packages/engine/src) and the tests run against the bui
 
 ## Type check
     npm run typecheck
-Core packages, modules, store, server and desktop in strict mode; engine and interface in loose mode (their own tsconfig). No errors allowed.
+Core packages, modules, store and desktop in strict mode; engine and interface in loose mode (their own tsconfig). No errors allowed.
 
 ## Core tests (tests/core.test.ts, tools/*.test.mjs)
-Event bus (order, a failing handler doesn't stop others); kernel (registration rules, dependencies first, planned modules not started, failures contained, module data in `scenario.modules`, data migrations, results sections in order, a failing section reported); cost and income (amounts equal hours × rates, income follows boarded passengers, placeholders flagged); the project library rules on the in-memory store and on SQLite (versions immutable, same scenario = same hash, lists without whole scenarios, reopen keeps everything); a real server with two desktops working offline and then syncing (nothing lost, names resolved by revision, nothing sent back twice, wrong or missing token refused, a version run on the server); sync with the server down (app carries on, state "offline"). The public-copy script (tools/public-copy.test.mjs, on throwaway repositories): globs, what stops a copy (session and artifact links, keys, private email addresses) and what does not; a clean repository copied as one commit without the internal files, a second release as one more commit with a deleted file gone; a session link stops the copy and nothing is written; .publicignore and --check.
+Event bus (order, a failing handler doesn't stop others); kernel (registration rules, dependencies first, planned modules not started, failures contained, module data in `scenario.modules`, data migrations, results sections in order, a failing section reported); cost and income (amounts equal hours × rates, income follows boarded passengers, placeholders flagged); the project library rules on the in-memory store and on SQLite (versions immutable, same scenario = same hash, lists without whole scenarios, reopen keeps everything); sync with the server down (app carries on, state "offline"). The public-copy script (tools/public-copy.test.mjs, on throwaway repositories): globs, what stops a copy (session and artifact links, keys, private email addresses) and what does not; a clean repository copied as one commit without the internal files, a second release as one more commit with a deleted file gone; a session link stops the copy and nothing is written; .publicignore and --check.
 
 ## Desktop smoke test
 `npm run test:desktop` builds the desktop app, starts Electron headless (Xvfb on Linux, software 3D) and checks: the interface loads from inside the app with no console errors, the desktop bridge and modules are present, 3D draws, a project and a version are saved to the library, a day runs in the separate process and its run is kept.
@@ -83,6 +83,8 @@ v5.8 adds layers (only building and equipment; a hidden queue can't be clicked),
 v5.9 adds the name (page title and top bar), the About box (product, release, build), Getting started (opens by itself the first time with three steps, the results buttons wait for a run, 3D and back, closes and stays closed, opens again from the top bar) and the right-hand panel on a small screen (stays shut when switching workspace, opens for a selection, Esc closes it). 107 checks.
 
 v5.9.2 replaces the Getting started checks with the start screen (shown first without the top bar; only the logo, Open airport, Try the sample airport, the recent files and the disclaimer; the sample opens in Design and is listed; the logo goes back to it; a recent file reopens in the workspace it was left in), the top bar order (logo, workspace switch, clock, time bar, what is shown, main action last), one ink button per workspace (Check layout, Run the day), yellow only on the clock, the logo and the workspace switch, and the test terminal (three floors, every kind of unit and template, the cost module, no layout errors). 115 checks. The desktop smoke test also checks that the start screen shows and that File and Edit are not in the page (they are in the window's menu).
+
+v5.10.0 follows the design system: the wording checks use *Open project*, *Try the sample project*, *New sample project* and *New test project*. New checks: the About box shows the logo; no font or file comes from Google; the clock shows HH:MM; a drawing uses osifont, the fixed status line, a drawing number such as PTW-XXX-L0-001 and *Sheet n / m*, and its DXF is in metres with named layers (A-QUEU-BELT, A-ANNO-DIMS, A-CIRC-EXIT); the report has *Method and assumptions*, *Provenance* with the SHA-256, the exact disclaimer, A4 print and *single run* or a median, and never says "pax". True north set in Design shows on the drawing and in the DXF, and not when unset. 121 checks.
 
 The test terminal itself: `node -e "const S=require('./packages/engine/dist/engine.js'); const s=S.normalize(S.testTerminal()); console.log(S.analyze(s).warnings)"` must print `[]`; a full day must finish with nobody left in the building.
 

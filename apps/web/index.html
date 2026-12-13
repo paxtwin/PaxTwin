@@ -5,15 +5,18 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>PaxTwin</title>
 <meta name="claude:search" content="PaxTwin, a passenger-flow simulator for a whole airport departures terminal over several floors, from the entrance to the aircraft door. You lay out check-in, self bag drop, bag tag kiosks, APV gates, security lanes, passport booths and e-gates, escalators, stairs and lifts, shops, cafés, toilets, a business lounge, seating, gates, queues and props such as FIDS screens and floor guidance lines, import a flight schedule, and play the day with animated passengers and well-wishers in plan, 3D and first-person walk views. It reports waits, boarding and missed flights, seat use, venue visits and spend, lift waits, spill-over and personal-space comfort, and sweeps layout and staffing variants.">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="icon" type="image/svg+xml" href="assets/brand/paxtwin-favicon.svg">
 <style>
+/* Manrope, SIL Open Font Licence 1.1 (assets/fonts/Manrope-OFL.txt), served from the app's own files: never from
+   Google's font servers (GDPR). Files and ranges from the design system (PaxTwin design system tokens). */
+@font-face{font-family:"Manrope";src:url("assets/fonts/manrope-latin-wght-normal.woff2") format("woff2");font-weight:200 800;font-style:normal;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Manrope";src:url("assets/fonts/manrope-latin-ext-wght-normal.woff2") format("woff2");font-weight:200 800;font-style:normal;font-display:swap;unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
 /* VOICE: a working operations tool — calm, exact, nothing decorative.
    IDEA: an airport layout drawing on a light table; the hall itself is the picture.
    PICTURE: the live WebGL hall fills the stage; the side panel is the drawing's legend and spec sheet.
-   COLOUR and TYPE: white and ink #101418, slate greys, one warm signage yellow #ffd84a for the clock, the logo and the workspace switch only; Manrope.
-   LAYOUT: a bare start screen first (logo, Open airport, sample, recent files); then a top bar in a fixed order (logo, workspace, clock, time bar, what is shown, buttons, main action last), 380px spec panel left, stage right; panel drops below the stage under 900px. */
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#101418);--panel:light-dark(#f6f7f8,#161b21);--ink:light-dark(#101418,#e9edf1);--mute:light-dark(#5b6672,#9aa6b2);--line:light-dark(#dde1e5,#2a323b);--field:light-dark(#ffffff,#0f1317);--yel:#ffd84a;--acc:light-dark(#1d4ed8,#7aa2ff);--bad:light-dark(#c62828,#ff6b6b);--warn:light-dark(#a15c00,#f2b544);--ok:light-dark(#18794e,#4cc38a)}
+   COLOUR and TYPE: the design system's tokens (PaxTwin design system): white and ink #101418, slate greys, one warm signage yellow #ffd84a for the clock, the logo and the workspace switch only; Manrope, self-hosted.
+   LAYOUT: a bare start screen first (logo, Open project, sample, recent files); then a top bar in a fixed order (logo, workspace, clock, time bar, what is shown, buttons, main action last), 380px spec panel left, stage right; panel drops below the stage under 900px. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#101418);--panel:light-dark(#f6f7f8,#161b21);--ink:light-dark(#101418,#e9edf1);--mute:light-dark(#5b6672,#9aa6b2);--line:light-dark(#dde1e5,#2a323b);--field:light-dark(#ffffff,#0f1317);--yel:#ffd84a;--on-yel:#101418;--acc:light-dark(#1d4ed8,#7aa2ff);--bad:light-dark(#c62828,#ff6b6b);--warn:light-dark(#a15c00,#f2b544);--ok:light-dark(#18794e,#4cc38a)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
@@ -30,7 +33,12 @@ button,input,select,textarea{font:inherit;color:inherit}
 .brand{font-weight:800;font-size:15px;letter-spacing:-.01em;white-space:nowrap}
 .logo{display:inline-flex;align-items:center;gap:7px;border:0;background:none;padding:2px 4px;border-radius:8px;cursor:pointer;color:var(--ink);height:36px}
 .logo:hover{background:var(--panel)}.logo:focus-visible,.start a:focus-visible,.strecent button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
-.logo-mark{width:26px;height:26px;flex:none}.logo-mark .lp{fill:light-dark(#101418,#ffd84a)}.logo-mark .lr{stroke:light-dark(#ffd84a,#101418)}.logo-mark .ld{fill:light-dark(#ffd84a,#101418)}
+.logo-mark{width:32px;height:32px;flex:none;display:block}.logo-full{height:28px;width:auto;flex:none;display:block}
+/* the logo file that fits the ground: dark plate on light, yellow plate on dark (design system, Logo) */
+.on-dark{display:none!important}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .on-light{display:none!important}:root:not([data-theme=light]) .on-dark{display:block!important}}
+:root[data-theme=dark] .on-light{display:none!important}:root[data-theme=dark] .on-dark{display:block!important}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .ctx{font-size:13px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 240px}
 #lvSel{max-width:150px}
 .top{gap:8px}
@@ -40,7 +48,8 @@ body.desktop #fileMenu,body.desktop #editMenu{display:none}
 .start{position:fixed;inset:0;z-index:100;background:var(--bg);display:flex;justify-content:center;align-items:center;overflow:auto;padding:32px 16px}
 .start[hidden]{display:none}
 .stcol{width:min(480px,100%);display:flex;flex-direction:column;gap:28px}
-.stlogo{display:flex;align-items:center;gap:12px}.stlogo .logo-mark{width:48px;height:48px}.stlogo .brand{font-size:28px}
+.aboutlogo{margin:0 0 10px}.aboutlogo .logo-full{height:32px}
+  .stlogo{display:flex;align-items:center}.stlogo .logo-full{height:28px}
 .stacts{display:flex;align-items:center;gap:18px;flex-wrap:wrap}.stacts a{color:var(--acc);font-weight:600}
 .strecent h2{margin:0 0 6px;color:var(--mute);font-size:11px;font-weight:600}
 .strecent ul{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
@@ -55,9 +64,9 @@ body.desktop #fileMenu,body.desktop #editMenu{display:none}
 .btn.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .btn.sm{height:30px;padding:0 9px;font-size:13px;border-radius:8px}
 .btn svg{width:16px;height:16px}
-.clock{font-weight:800;font-size:20px;line-height:28px;font-variant-numeric:tabular-nums;background:var(--yel);color:#101418;border-radius:8px;padding:2px 10px;letter-spacing:.01em}
+.clock{font-weight:800;font-size:20px;line-height:28px;font-variant-numeric:tabular-nums;background:var(--yel);color:var(--on-yel);border-radius:8px;padding:2px 10px;letter-spacing:.01em}
 .scrub{flex:1 1 160px;min-width:190px;display:flex;align-items:center;gap:8px;color:var(--mute);font-size:12px;font-variant-numeric:tabular-nums}
-.scrub input{flex:1;accent-color:#101418}
+.scrub input{flex:1;accent-color:var(--ink)}
 select.sel{height:36px;border:1px solid var(--line);border-radius:10px;background:var(--field);padding:0 8px;font-weight:600}
 .menu{position:relative}
 .menu>div{position:absolute;right:0;top:42px;z-index:30;background:var(--bg);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.18);padding:6px;min-width:260px;display:none}
@@ -67,7 +76,7 @@ select.sel{height:36px;border:1px solid var(--line);border-radius:10px;backgroun
 .menu>div button{display:flex;justify-content:space-between;gap:16px}.menu kbd{font:600 11px Manrope,system-ui;color:var(--mute)}
 .menu>div button:disabled{opacity:.45;cursor:default}
 .transport{display:contents}.spacer{flex:1}
-.seg.mode button[aria-pressed=true]{background:var(--yel);color:#101418}
+.seg.mode button[aria-pressed=true]{background:var(--yel);color:var(--on-yel)}
 body.m-design .transport,body.m-design #bRunDay,body.m-sim #bCheck,body.m-design .lay,body.m-design .hud,body.m-design #heatLeg{display:none!important}
 body.m-sim .tools,body.m-sim .ruler-note{display:none!important}
 #bRight{display:none}
@@ -77,7 +86,7 @@ body.m-sim .tools,body.m-sim .ruler-note{display:none!important}
   <div class="seg mode" role="group" aria-label="Workspace">
     <button id="mDesign" aria-pressed="true" title="Design the terminal: walls, units, queues, shops (D)">Design</button><button id="mSim" aria-pressed="false" title="Set operations and run the day (S)">Simulate</button>
   </div>
-  <span class="clock" id="clock">00:00:00</span>
+  <span class="clock" id="clock">00:00</span>
   <label class="scrub"><span id="tStart">--:--</span><input type="range" id="scrub" min="0" max="1000" value="0" aria-label="Time of day"><span id="tEnd">--:--</span></label>
   <span class="ctx" id="ctx" aria-live="polite"></span>
   <div class="menu" id="fileMenu"><button class="btn" id="bFile" aria-haspopup="true">File ▾</button>
@@ -85,10 +94,10 @@ body.m-sim .tools,body.m-sim .ruler-note{display:none!important}
       <button data-act="library" class="desk-only" hidden>Project library… <kbd>Ctrl L</kbd></button>
       <button data-act="saveVersion" class="desk-only" hidden>Save version to library <kbd>Ctrl S</kbd></button>
       <button data-act="server" class="desk-only" hidden>Server connection…</button>
-      <button data-act="new">New sample terminal</button>
-      <button data-act="newTest" title="A larger, fictional airport on three floors that uses every kind of unit: for trying changes">New test terminal (three floors)</button>
-      <button data-act="openScn">Open scenario (.json)…</button>
-      <button data-act="saveScn">Save scenario (.json)</button>
+      <button data-act="new">New sample project</button>
+      <button data-act="newTest" title="A larger, fictional terminal on three floors that uses every kind of unit: for trying changes">New test project (three floors)</button>
+      <button data-act="openScn">Open project (.json)…</button>
+      <button data-act="saveScn">Save project (.json)</button>
       <hr>
       <button data-act="impUnd">Import floor plan underlay (.json)…</button>
       <button data-act="impPar">Import parameters from experts (.xlsx)…</button>
@@ -137,7 +146,7 @@ body.m-sim .tools,body.m-sim .ruler-note{display:none!important}
 <div class="start" id="start" role="dialog" aria-label="PaxTwin">
   <div class="stcol">
     <div class="stlogo" id="startLogo"></div>
-    <div class="stacts"><button class="btn pri" id="stOpen" title="Open an airport saved as a PaxTwin file (.json)">Open airport</button><a href="#" id="stSample">Try the sample airport</a></div>
+    <div class="stacts"><button class="btn pri" id="stOpen" title="Open a project saved as a PaxTwin file (.json)">Open project</button><a href="#" id="stSample">Try the sample project</a></div>
     <div class="strecent" id="startRecent"></div>
     <p class="stnote">Decision support only, not for safety-critical decisions.</p>
   </div>
@@ -248,7 +257,7 @@ td input,td select{height:28px;border:1px solid var(--line);border-radius:6px;ba
 .pcard{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:6px 0;font-size:12.5px}.pcard .ptxt .note{margin:3px 0}.pcard .btn{margin-top:4px}
 #hBody table{width:100%;border-collapse:collapse;font-size:12.5px}#hBody td,#hBody th{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}#hBody .st{font-size:11px;font-weight:800;border-radius:6px;padding:1px 6px;white-space:nowrap}
 #hBody .st.ready{background:#d7f0e1;color:#14532d}#hBody .st.preview{background:#fdf1c7;color:#6b4e00}#hBody .st.planned{background:#e6e8ec;color:#3b4350}
-#hBody .lib{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:14px}#hBody .lib ul{list-style:none;margin:0;padding:0;max-height:52vh;overflow:auto}#hBody .lib li{padding:6px 8px;border-radius:8px;cursor:pointer}#hBody .lib li.on{background:color-mix(in srgb,var(--yel) 35%,transparent)}#hBody .lib li small{display:block;color:var(--mute)}
+#hBody .lib{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:14px}#hBody .lib ul{list-style:none;margin:0;padding:0;max-height:52vh;overflow:auto}#hBody .lib li{padding:6px 8px;border-radius:8px;cursor:pointer}#hBody .lib li.on{background:color-mix(in srgb,var(--ink) 9%,transparent);box-shadow:inset 3px 0 0 var(--ink)}#hBody .lib li small{display:block;color:var(--mute)}
 .modal>div{background:var(--bg);border-radius:14px;padding:16px;width:min(760px,100%);max-height:90vh;display:flex;flex-direction:column;gap:10px}
 .modal textarea{width:100%;flex:1;min-height:320px;border:1px solid var(--line);border-radius:10px;padding:10px;font:12px/1.4 ui-monospace,Menlo,monospace;background:var(--field);resize:vertical}
 @media (max-width:900px){body{overflow:auto}.app,body.m-sim .app{grid-template-columns:1fr;height:auto}.stage{height:70vh;order:-1}.side{border-right:0}.pane{max-height:none}.side.right{position:static;display:flex;width:auto;box-shadow:none}#bRight{display:none}}
@@ -375,14 +384,18 @@ body.m-sim #p-insp>h3,body.m-sim #warnList{display:none}
     <div class="drform">
       <label class="fld">Area<select id="drArea"><option value="sel">Selected items</option><option value="view">What is in view</option><option value="floor">Whole floor</option></select></label>
       <div class="grid2"><label class="fld">Paper<select id="drPaper"><option>A4</option><option selected>A3</option><option>A2</option><option>A1</option></select></label>
-      <label class="fld">Scale<select id="drScale"><option value="0">Fit to paper</option><option value="50">1:50</option><option value="100">1:100</option><option value="200">1:200</option><option value="250">1:250</option><option value="500">1:500</option><option value="1000">1:1000</option></select></label></div>
+      <label class="fld">Scale<select id="drScale"><option value="0">Fit to paper</option><option value="20">1:20</option><option value="50">1:50</option><option value="100">1:100</option><option value="200">1:200</option><option value="500">1:500</option><option value="1000">1:1000</option><option value="2000">1:2000</option></select></label></div>
       <label class="fld">Title<input id="drTitle" value="Queue layout"></label>
-      <div class="grid2"><label class="fld">Drawing no.<input id="drNo" value=""></label><label class="fld">Drawn by<input id="drBy" value=""></label></div>
+      <label class="fld">For (legal owner)<input id="drOwner" value="" placeholder="The airport or company the drawing is for"></label>
+      <div class="grid2"><label class="fld">Identification no.<input id="drNo" value="" maxlength="16" placeholder="PTW-XXX-L0-001"></label><label class="fld">Revision<input id="drRev" value="A" maxlength="2"></label></div>
+      <div class="grid2"><label class="fld">Created by<input id="drBy" value=""></label><label class="fld">Approved by<input id="drAppr" value="" placeholder="Empty until checked on site"></label></div>
+      <div class="grid2"><label class="fld">Airport code (IATA)<input id="drCode" value="" maxlength="3" placeholder="XXX"></label><label class="fld">Language<select id="drLang"><option value="en">English (en)</option><option value="sl">Slovenian (sl)</option></select></label></div>
       <div class="grid2"><label class="fld">Datum x (m)<input type="number" step="0.01" id="drDx" value="0"></label><label class="fld">Datum y (m)<input type="number" step="0.01" id="drDy" value="0"></label></div>
       <div class="row"><button class="btn sm" id="drDatumArea">Datum at area corner</button><button class="btn sm" id="drDatumSel">Datum at selected item</button></div>
       <label class="row" style="gap:6px;font-size:13px"><input type="checkbox" id="drDims" checked>Dimensions</label>
       <label class="row" style="gap:6px;font-size:13px"><input type="checkbox" id="drUnitDims" checked>Sizes of desks and units</label>
       <label class="row" style="gap:6px;font-size:13px"><input type="checkbox" id="drPostNo" checked>Number the belt posts</label>
+      <label class="row" style="gap:6px;font-size:13px"><input type="checkbox" id="drColour">Colour for belts, paths and zones (black on white without)</label>
       <p class="note" id="drNote"></p>
       <div class="row"><button class="btn pri sm" id="drHtml">Printable drawing (PDF)</button><button class="btn sm" id="drSvg">SVG</button></div>
       <div class="row"><button class="btn sm" id="drDxf">CAD: DXF + coordinates (.zip)</button><button class="btn sm" id="drCsv">Post coordinates (.csv)</button></div>

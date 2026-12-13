@@ -1,6 +1,6 @@
-// The start screen (docs/specs/ux-modules.md, rule 4 and Screens): the logo, Open airport, Try the sample airport, the
+// The start screen (docs/specs/ux-modules.md, rule 4 and Screens): the logo, Open project, Try the sample project, the
 // recent files and one line of disclaimer. No top bar, no questions, no tour. A recent file opens in the workspace it
-// was left in. Help for first-time users lives in the workspaces (empty states, the sample airport).
+// was left in. Help for first-time users lives in the workspaces (empty states, the sample project).
 // The recent files are kept in this browser (desktop: this computer): the list in local storage, a copy of each
 // airport in IndexedDB, so a recent file reopens without asking for the file again.
 import { store } from './state';
@@ -26,7 +26,7 @@ export function addRecent(opts: { sample?: boolean } = {}) {
   let l = recentList(); const old = opts.sample ? l.find(r => r.sample) : null;
   const id = old ? old.id : 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   l = l.filter(r => r.id !== id);
-  l.unshift({ id, name: store.scn.name || 'Untitled airport', mode: store.mode === 'sim' ? 'sim' : 'design', at: Date.now(), sample: !!opts.sample || undefined });
+  l.unshift({ id, name: store.scn.name || 'Untitled project', mode: store.mode === 'sim' ? 'sim' : 'design', at: Date.now(), sample: !!opts.sample || undefined });
   cur = id; saveList(l); IDB.put('recent:' + id, scnJson());
 }
 // called whenever the airport is saved locally: keep the open file's copy, name and time up to date
@@ -72,7 +72,7 @@ export const startShown = () => document.body.classList.contains('start');
 async function openRecent(id: string) {
   const r = recentList().find(x => x.id === id); if (!r) return;
   const txt = await IDB.get('recent:' + id) as string;
-  if (!txt) { saveList(recentList().filter(x => x.id !== id)); render(); return A.toast('This airport is no longer kept here. Open it again with Open airport.', 5000); }
+  if (!txt) { saveList(recentList().filter(x => x.id !== id)); render(); return A.toast('This project is no longer kept here. Open it again with Open project.', 5000); }
   A.loadJson(JSON.parse(txt)); cur = id; hideStart(); A.setMode(r.mode); flushRecent();
 }
 

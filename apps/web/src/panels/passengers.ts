@@ -45,7 +45,7 @@ export function renderPax() {
   ${f('Gap kept to party ahead (m)', 'gap', P.gap, 'num', '0.05')}${f('Gap before stepping forward (m)', 'startGap', P.startGap, 'num', '0.05')}</div>
   <p class="note">Snake effect: each party waits until the gap ahead opens past the step-forward gap, then reacts after a random delay, so movement ripples back through the lanes in waves.</p>
   <h3>Comfort and space</h3>
-  <div class="grid2">${f('Personal bubble (m, centre to centre)', 'bubble', P.bubble, 'num', '0.05')}${f('Crowding limit (pax/m²)', 'densityLimit', P.densityLimit, 'num', '0.1')}${f('Minimum aisle between queues (m)', 'minAisle', P.minAisle, 'num', '0.1')}</div>
+  <div class="grid2">${f('Personal bubble (m, centre to centre)', 'bubble', P.bubble, 'num', '0.05')}${f('Crowding limit (people per m²)', 'densityLimit', P.densityLimit, 'num', '0.1')}${f('Minimum aisle between queues (m)', 'minAisle', P.minAisle, 'num', '0.1')}</div>
   <h3>Airside</h3>
   <div class="grid2">${f('EU passengers using e-gates (%)', 'egateShare', Math.round(P.egateShare * 100), 'pct')}${f('Prefer to sit while waiting (%)', 'seatShare', Math.round(P.seatShare * 100), 'pct')}
   ${f('Reaction to boarding call, up to (min)', 'callReactMax', P.callReactMax, 'num', '0.5')}${f('Early queuers arrive up to (min before boarding)', 'earlyMax', P.earlyMax, 'num')}

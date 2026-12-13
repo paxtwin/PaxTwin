@@ -1,7 +1,6 @@
 // Builds everything from source. No bundler config files: this script is the build.
 //   node tools/build.mjs web       → dist/web      (browser / Claude artifact)
 //   node tools/build.mjs desktop   → dist/desktop  (Electron app, works offline)
-//   node tools/build.mjs server    → dist/server   (central server)
 //   node tools/build.mjs tests     → build/tests   (TypeScript tests, compiled)
 //   node tools/build.mjs all
 import { build } from 'esbuild';
@@ -35,7 +34,11 @@ async function web(out = r('dist/web')) {
   rmSync(out, { recursive: true, force: true }); mkdirSync(out, { recursive: true });
   cpSync(r('apps/web/index.html'), join(out, 'index.html'));
   cpSync(ENGINE, join(out, 'engine.js'));
-  await build({ entryPoints: [r('apps/web/src/app.ts')], outfile: join(out, 'app.js'), bundle: true, format: 'esm', platform: 'browser', target: 'es2022', alias, define, external: WEB_EXTERNAL, legalComments: 'none', banner: { js: `// PaxTwin ${label}: user interface (built from apps/web/src, packages/core and packages/modules)` } });
+  // the design system's files: Manrope (with its OFL licence), the logo files and the favicon
+  cpSync(r('apps/web/assets'), join(out, 'assets'), { recursive: true });
+  // the app's licence (GNU AGPL-3.0) and the third-party notices travel with every copy of the app
+  cpSync(r('LICENSE'), join(out, 'LICENSE.txt')); cpSync(r('THIRD_PARTY_NOTICES.md'), join(out, 'THIRD_PARTY_NOTICES.md'));
+  await build({ entryPoints: [r('apps/web/src/app.ts')], outfile: join(out, 'app.js'), bundle: true, format: 'esm', platform: 'browser', target: 'es2022', alias, define, external: WEB_EXTERNAL, legalComments: 'none', loader: { '.svg': 'text', '.woff2': 'dataurl', '.woff': 'dataurl' }, banner: { js: `// PaxTwin ${label}: user interface (built from apps/web/src, packages/core and packages/modules)` } });
   await build({ entryPoints: [r('apps/web/src/worker.ts')], outfile: join(out, 'worker.js'), bundle: true, format: 'iife', platform: 'browser', target: 'es2022', legalComments: 'none' });
   return out;
 }
@@ -49,13 +52,8 @@ async function desktop() {
   if (existsSync(r('node_modules/three/build/three.core.js'))) cpSync(r('node_modules/three/build/three.core.js'), join(vend, 'three/build/three.core.js'));
   cpSync(r('node_modules/three/examples/jsm'), join(vend, 'three/examples/jsm'), { recursive: true });
   cpSync(r('node_modules/xlsx/xlsx.mjs'), join(vend, 'xlsx.mjs'));
-  // the interface font (Manrope, SIL OFL) with Latin Extended for č, š, ž
-  const fnt = r('node_modules/@fontsource/manrope'), W = [400, 500, 600, 700, 800];
-  for (const w of W) cpSync(join(fnt, `${w}.css`), join(vend, 'manrope', `${w}.css`));
-  for (const f of readdirSync(join(fnt, 'files'))) if (W.some(w => f.includes(`-${w}-normal`))) cpSync(join(fnt, 'files', f), join(vend, 'manrope/files', f));
   let html = readFileSync(join(ren, 'index.html'), 'utf8');
-  html = html.replace(/<link rel="preconnect" href="https:\/\/fonts\.googleapis\.com">.*\n/, '').replace(/<link href="https:\/\/fonts\.googleapis\.com\/css2[^>]*>/, W.map(w => `<link rel="stylesheet" href="./vendor/manrope/${w}.css">`).join(''));
-  if (html.includes('fonts.googleapis.com')) throw new Error('font links not rewritten');
+  if (html.includes('fonts.googleapis.com')) throw new Error('the page must not load fonts from Google');
   html = html.replace(/"three":"https:\/\/cdn\.jsdelivr\.net\/npm\/three@[\d.]+\/build\/three\.module\.js"/, '"three":"./vendor/three/build/three.module.js"')
     .replace(/"three\/addons\/":"https:\/\/cdn\.jsdelivr\.net\/npm\/three@[\d.]+\/examples\/jsm\/"/, '"three/addons/":"./vendor/three/examples/jsm/"');
   if (html.includes('cdn.jsdelivr.net/npm/three')) throw new Error('importmap not rewritten');
@@ -64,19 +62,12 @@ async function desktop() {
   await build({ ...common, entryPoints: [r('apps/desktop/src/main.ts')], outfile: join(out, 'main.js') });
   await build({ ...common, entryPoints: [r('apps/desktop/src/preload.ts')], outfile: join(out, 'preload.js') });
   await build({ ...common, entryPoints: [r('apps/desktop/src/runner.ts')], outfile: join(out, 'runner.js') });
+  // the app icon (tools/make-icon.mjs draws it from the design system's mark): window, exe and installer
+  cpSync(r('apps/desktop/icons/icon.png'), join(out, 'icon.png')); cpSync(r('apps/desktop/icons/icon.png'), join(out, 'build/icon.png'));
   writeFileSync(join(out, 'package.json'), JSON.stringify({
-    name: 'paxtwin', productName: 'PaxTwin', version: pkg.version, release: RELEASE, main: 'main.js', description: pkg.description, author: 'PaxTwin', homepage: 'https://paxtwin.com',
-    build: { appId: 'com.paxtwin.app', productName: 'PaxTwin', directories: { output: '../installers' }, files: ['**/*'], artifactName: '${productName} ' + (RELEASE ? RELEASE + ' ' : '') + 'Setup ${version}.${ext}', win: { target: [{ target: 'nsis', arch: ['x64'] }], signAndEditExecutable: false }, portable: { artifactName: '${productName} ' + (RELEASE ? RELEASE + ' ' : '') + '${version} portable.${ext}' }, nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true, createDesktopShortcut: true, createStartMenuShortcut: true, shortcutName: 'PaxTwin' }, mac: { category: 'public.app-category.business' }, linux: { target: 'AppImage' }, electronVersion: pkg.devDependencies.electron },
+    name: 'paxtwin', productName: 'PaxTwin', version: pkg.version, release: RELEASE, main: 'main.js', description: pkg.description, author: 'PaxTwin', license: pkg.license, homepage: 'https://paxtwin.com',
+    build: { appId: 'com.paxtwin.app', productName: 'PaxTwin', directories: { output: '../installers' }, files: ['**/*', '!build/**'], artifactName: '${productName} ' + (RELEASE ? RELEASE + ' ' : '') + 'Setup ${version}.${ext}', win: { target: [{ target: 'nsis', arch: ['x64'] }], icon: 'build/icon.png', signAndEditExecutable: process.platform === 'win32' }, portable: { artifactName: '${productName} ' + (RELEASE ? RELEASE + ' ' : '') + '${version} portable.${ext}' }, nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true, createDesktopShortcut: true, createStartMenuShortcut: true, shortcutName: 'PaxTwin' }, mac: { category: 'public.app-category.business' }, linux: { target: 'AppImage' }, electronVersion: pkg.devDependencies.electron },
   }, null, 2));
-  return out;
-}
-
-async function server() {
-  const out = r('dist/server'); rmSync(out, { recursive: true, force: true }); mkdirSync(out, { recursive: true });
-  await build({ entryPoints: [r('apps/server/src/server.ts')], outfile: join(out, 'server.js'), bundle: true, platform: 'node', target: 'node22', format: 'esm', alias, legalComments: 'none', banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" } });
-  if (!existsSync(ENGINE)) await engine();
-  cpSync(ENGINE, join(out, 'engine.cjs'));
-  cpSync(r('apps/server/openapi.yaml'), join(out, 'openapi.yaml'));
   return out;
 }
 
@@ -89,6 +80,6 @@ async function tests() {
 }
 
 const what = process.argv[2] ?? 'all';
-const jobs = { engine, web, desktop, server, tests };
-const list = what === 'all' ? ['engine', 'web', 'desktop', 'server', 'tests'] : [what];
+const jobs = { engine, web, desktop, tests };
+const list = what === 'all' ? ['engine', 'web', 'desktop', 'tests'] : [what];
 for (const j of list) { if (!jobs[j]) throw new Error('unknown target ' + j); const t = Date.now(); const o = await jobs[j](); console.log(`${j.padEnd(8)} → ${o.replace(ROOT + '/', '')}  (${Date.now() - t} ms)`); }

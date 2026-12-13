@@ -45,15 +45,15 @@ async function drive() {
 
     const m = await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.map(i => ({ label: i.label, items: i.submenu ? i.submenu.items.map(x => x.label) : [] })));
     const sub = n => (m.find(x => x.label === n) || { items: [] }).items;
-    check('File and Edit are in the window menu', sub('File').includes('New test terminal (three floors)') && sub('File').includes('Open scenario (.json)…') && sub('Edit').includes('Undo') && sub('Edit').includes('Duplicate'), JSON.stringify(m).slice(0, 300));
+    check('File and Edit are in the window menu', sub('File').includes('New test project (three floors)') && sub('File').includes('Open project (.json)…') && sub('Edit').includes('Undo') && sub('Edit').includes('Duplicate'), JSON.stringify(m).slice(0, 300));
     check('and not in the page', await E(`['fileMenu','editMenu'].every(id => getComputedStyle(document.getElementById(id)).display === 'none')`));
 
     await page.click('#stSample');
-    check('Try the sample airport opens it in Design', await until(() => E(`document.getElementById('start').hidden && __app.mode === 'design'`), 5000));
+    check('Try the sample project opens it in Design', await until(() => E(`document.getElementById('start').hidden && __app.mode === 'design'`), 5000));
     const sample = await E('__app.scn.name');
 
-    await menu('File', 'New test terminal (three floors)');
-    check('File > New test terminal loads the three-floor airport', await until(() => E('__app.scn.levels.length === 3'), 10000), await E('__app.scn.name'));
+    await menu('File', 'New test project (three floors)');
+    check('File > New test project loads the three-floor airport', await until(() => E('__app.scn.levels.length === 3'), 10000), await E('__app.scn.name'));
     check('the test terminal has no layout errors', await E(`__app.ana.warnings.filter(w => w.level === 'error').length === 0`));
     await menu('Edit', 'Undo');
     check('Edit > Undo goes back to the sample', await until(() => E('__app.scn.name').then(n => n === sample), 5000));
@@ -74,7 +74,7 @@ async function drive() {
       if (name === '3D') await page.screenshot({ path: join(shots, '2-test-terminal-3d.png') });
     }
 
-    await menu('File', 'New sample terminal'); await until(() => E('__app.scn.levels.length === 2'), 5000); await sleep(500);
+    await menu('File', 'New sample project'); await until(() => E('__app.scn.levels.length === 2'), 5000); await sleep(500);
     await page.click('#bRunDay');
     check('Run the day simulates the whole sample day', await until(() => E('__app.sim && __app.sim.finished()'), 8 * 60000, 2000));
     await sleep(1500);

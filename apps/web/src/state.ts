@@ -7,6 +7,8 @@ export interface AppState {
   drawMode: any;
   /** the scenario being edited: floors, walls, units, queues, flights and settings */
   scn: any;
+  /** the name of the file the project was last opened from or saved to (for the report's provenance), or '' */
+  fileName?: string;
   /** the module kernel (cost and income, planned modules), once loaded */
   kernel: any;
   /** layout check of the scenario: warnings, queue capacities, walkable geometry */

@@ -8,7 +8,8 @@ import { exportTablesCsv } from './results';
 import { $, S, esc } from '../util';
 
 // ---------------------------------------------------------------- problems found in a run, with a picture of each
-export const GRADE_COL = { 'over-design': '#2f6fb2', optimum: '#18794e', 'sub-optimum': '#d32f2f' };
+// level of service: ok for optimum, bad for sub-optimum, mute for over-design, always with the word (design system, Reports)
+export const GRADE_COL = { 'over-design': 'var(--mute)', optimum: 'var(--ok)', 'sub-optimum': 'var(--bad)' };
 const PROB_ICON = { wait: '⏱', spill: '⇶', toilet: 'WC', crowd: '▦', missed: '✈', unreach: '⊘' };
 export function problemPicture(pr, width) {
   if (!pr.snap) return '';

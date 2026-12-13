@@ -14,7 +14,7 @@ export interface Project {
   id: Id;
   name: string;
   notes?: string;
-  airport?: string;          // IATA/ICAO, e.g. LJU
+  airport?: string;          // IATA/ICAO, e.g. ZRH
   archived?: boolean;
   createdAt: string;         // ISO time
   updatedAt: string;

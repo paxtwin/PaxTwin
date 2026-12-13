@@ -45,7 +45,7 @@ const writeSettings = (s: Settings) => writeFileSync(settingsFile(), JSON.string
 function createWindow() {
   const s = readSettings();
   win = new BrowserWindow({
-    width: s.window?.w ?? 1600, height: s.window?.h ?? 950, show: !SMOKE, backgroundColor: '#101418', title: 'PaxTwin',
+    width: s.window?.w ?? 1600, height: s.window?.h ?? 950, show: !SMOKE, backgroundColor: '#101418', title: 'PaxTwin', icon: join(__dirname, 'icon.png'),
     webPreferences: { preload: join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false },
   });
   win.on('close', () => { if (!win) return; const [w, h] = win.getSize(); writeSettings({ ...readSettings(), window: { w, h } }); });
@@ -71,10 +71,10 @@ function menu() {
       item('Save version to library', 'saveVersion', 'CmdOrCtrl+S', true),
       item('Server connection…', 'server'),
       sep,
-      item('New sample terminal', 'new'),
-      item('New test terminal (three floors)', 'newTest'),
-      item('Open scenario (.json)…', 'openScn'),
-      item('Save scenario (.json)', 'saveScn'),
+      item('New sample project', 'new'),
+      item('New test project (three floors)', 'newTest'),
+      item('Open project (.json)…', 'openScn'),
+      item('Save project (.json)', 'saveScn'),
       sep,
       item('Import floor plan underlay (.json)…', 'impUnd'),
       item('Import parameters from experts (.xlsx)…', 'impPar'),

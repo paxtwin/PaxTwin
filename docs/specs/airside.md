@@ -11,7 +11,7 @@ Status: planned · id `airside` · interfaces in `packages/modules/airside/src/i
 
 ## Scope for a small airport
 
-One runway (12/30 at LJU) with its exits and holding points, a taxiway network, contact and remote stands
+One runway (for example 12/30) with its exits and holding points, a taxiway network, contact and remote stands
 (some walk-out), turnaround templates by aircraft type, passenger buses, de-icing as an optional process.
 Air traffic control rules are represented by separation times, not by a full ATC model.
 

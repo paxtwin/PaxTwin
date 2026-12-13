@@ -11,11 +11,12 @@ PaxTwin: one simulator, three ways to run it, built from modules that share one 
                                                        preload: window.desktop (fixed, small API)
                                                                    │ optional HTTPS sync
                                                                    ▼
-                                                       apps/server (Node, SQLite → Postgres)
+                                                       PaxTwin Backend Service (separate repository,
+                                                       not open source; Node, SQLite → Postgres)
                                                        projects · versions · parameter sets · runs
  packages/engine   terminal flow engine (JS, runs everywhere: page, Web Worker, utility process, server worker)
  packages/core     kernel · event bus · module contract · scenario types · library interface · sync client
- packages/store    SQLite library (node:sqlite) used by desktop and server
+ packages/store    SQLite library (node:sqlite) used by the desktop app, and by the server as it is
  packages/modules  finance (preview) · sortation · airside · staff (planned: interfaces and specs)
 ```
 
@@ -45,12 +46,11 @@ PaxTwin: one simulator, three ways to run it, built from modules that share one 
 | `packages/modules/*` | One folder per module. `finance` works; the others fix interfaces for the specs in `docs/specs`. |
 | `apps/web` | The interface: `index.html` and `src/*.ts`, bundled to `app.js` and `worker.js`. `app.ts` holds the 3D scene, views, input, the run controls and start-up; `state.ts` the shared state (`store`); `util.ts` small helpers; `version.ts` the name, build and release; `start.ts` the start screen and its recent files; `logo.ts` the logo; `panels/*` one file per panel (design, schedule, passengers, operations, results, templates, problems, optimizer, library); `files.ts` saving, opening, reports, drawings, recording and the workbook import; `flowmap-view.ts` the flow map; and gfx, report, drawing, flowmap, worker, kernel. |
 | `apps/desktop/src` | `main.ts` (window, `app://` scheme, menus, IPC, library, sync), `preload.ts`, `runner.ts`. |
-| `apps/server` | `src/server.ts`, `openapi.yaml`. |
-| `tools/build.mjs` | Builds `dist/web`, `dist/desktop`, `dist/server`, `build/tests` with esbuild. |
+| `tools/build.mjs` | Builds `dist/web`, `dist/desktop`, `build/tests` with esbuild. The server is built in its own repository. |
 | `tools/public-copy.mjs` | Makes the public copy of a release (see *Going public* in docs/SNAPSHOT.md). |
 | `tools/compare_seeds.js`, `tools/compare_engines.js` | Compare two engine builds: over many seeds of the sample day, or byte for byte. |
 | `tools/rimea.js` | The RiMEA verification tests; writes docs/RIMEA.md. |
-| `tests/*.test.ts` | Kernel, library, server and sync tests. |
+| `tests/*.test.ts` | Kernel, module, library and offline sync tests (syncing against the server is tested with the server). |
 
 ## Commands
 

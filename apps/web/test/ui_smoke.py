@@ -3,7 +3,7 @@
 Run:  python3 tests/ui_smoke.py [path/to/three.module.js]
 Needs: pip install playwright (and a Chrome/Chromium), three.module.js 0.170.0 locally (npm i three@0.170.0).
 Exit code 0 = all checks passed."""
-import asyncio, json, os, sys, threading, http.server, functools, tempfile
+import asyncio, json, os, re, sys, threading, http.server, functools, tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 ROOT = os.path.join(REPO, 'dist', 'web')  # built by: node tools/build.mjs web
@@ -45,16 +45,16 @@ async def main():
         E = pg.evaluate
 
         check('page loads without errors', not errors, '; '.join(errors[:3]))
-        # the start screen (docs/specs/ux-modules.md, rule 4): logo, Open airport, the sample, recent files, the disclaimer; no top bar
+        # the start screen (docs/specs/ux-modules.md, rule 4): logo, Open project, the sample, recent files, the disclaimer; no top bar
         check('start screen first, without the top bar', await E("!document.getElementById('start').hidden && getComputedStyle(document.getElementById('top')).display === 'none'"))
         st = await E("document.getElementById('start').innerText")
-        check('start screen: logo, Open airport, the sample airport and the disclaimer, nothing else',
-              'PaxTwin' in st and 'Open airport' in st and 'Try the sample airport' in st and 'Decision support only, not for safety-critical decisions.' in st
+        check('start screen: logo, Open project, the sample project and the disclaimer, nothing else',
+              'PaxTwin' in st and 'Open project' in st and 'Try the sample project' in st and 'Decision support only, not for safety-critical decisions.' in st
               and await E("document.querySelectorAll('#start button, #start a').length") == 2, st[:200])
         check('no Getting started card any more', await E("!document.getElementById('guide') && !document.getElementById('bGuide')"))
         await pg.click('#stSample'); await pg.wait_for_timeout(600)
         rec = await E("__app.recentList()")
-        check('Try the sample airport opens it in Design and lists it as a recent file',
+        check('Try the sample project opens it in Design and lists it as a recent file',
               await E("document.getElementById('start').hidden && __app.mode") == 'design' and len(rec) == 1 and rec[0]['mode'] == 'design', str(rec))
         order = await E("[...document.getElementById('top').children].filter(e => getComputedStyle(e).display !== 'none').map(e => e.id || e.className)")
         check('top bar order: logo, workspace switch, clock, time bar, what is shown, ..., main action last',
@@ -78,13 +78,16 @@ async def main():
         # the test terminal: three floors, every kind of unit, no layout errors
         await E("document.querySelector('#fileMenu [data-act=newTest]').click()"); await pg.wait_for_timeout(1500)
         tt = await E("(()=>{const s=__app.scn; const k=new Set([...s.stations.map(o=>o.kind), ...s.venues.map(o=>o.kind), ...s.connectors.map(o=>o.kind), ...s.objects.map(o=>o.type)]); return [s.levels.length, k.size, __app.ana.warnings.filter(w=>w.level==='error').length, s.templates.length, !!(s.modules&&s.modules.finance)]})()")
-        check('File → New test terminal: three floors, every kind of unit and template, no layout errors', tt[0] == 3 and tt[1] >= 30 and tt[2] == 0 and tt[3] == 7 and tt[4], str(tt))
+        check('File → New test project: three floors, every kind of unit and template, no layout errors', tt[0] == 3 and tt[1] >= 30 and tt[2] == 0 and tt[3] == 7 and tt[4], str(tt))
         await E("document.querySelector('#fileMenu [data-act=new]').click()"); await pg.wait_for_timeout(800)
         check('version shown', bool(await E("(document.getElementById('ver')||{}).textContent")))
-        check('named PaxTwin: page title and top bar', await E("document.title") == 'PaxTwin' and await E("document.querySelector('#top .brand').textContent.startsWith('PaxTwin')"))
+        check('named PaxTwin: page title and top bar', await E("document.title") == 'PaxTwin' and await E("document.querySelector('#bHome .logo-mark') && document.querySelector('#bHome .sr').textContent == 'PaxTwin'"))
         await pg.click('#ver'); await pg.wait_for_timeout(300)
         about = await E("document.getElementById('hModal').classList.contains('on') ? document.getElementById('hModal').innerText : ''")
         check('About box names the product, the release and the build', 'About PaxTwin' in about and 'Build' in about and await E("__app.version") in about, about[:120])
+        check('About box shows the logo', await E("!!document.querySelector('#hModal.on .aboutlogo svg')"))
+        check('no font or file loaded from Google', await E("![...document.querySelectorAll('link[href]')].some(l=>/googleapis|gstatic/.test(l.href)) && performance.getEntriesByType('resource').every(r=>!/googleapis|gstatic/.test(r.name))"))
+        check('clock shows hours and minutes only', bool(re.fullmatch(r'\d{2}:\d{2}', (await E("document.getElementById('clock').textContent")).strip())), await E("document.getElementById('clock').textContent"))
         await E("document.getElementById('hModal').classList.remove('on')")
         # small screens: the right-hand panel lies over the plan only when asked for, and Esc closes it
         await pg.set_viewport_size({'width': 1100, 'height': 780}); await pg.wait_for_timeout(400)
@@ -235,7 +238,10 @@ async def main():
         card = await E("document.getElementById('follow').classList.contains('on') && document.querySelectorAll('#follow li').length")
         check('follow: plan camera centres on the passenger, card shows their steps', bool(fid) and pos and abs(pos[0]-pos[2]) < 3 and abs(pos[1]-pos[3]) < 3 and card and card >= 3, str(pos) + ' ' + str(card))
         await pg.click('#follow button[data-fl=walk]'); await E('__app.togglePlay()'); await pg.wait_for_timeout(2500); await E('__app.togglePlay()')
-        d = await E(f"(()=>{{const p=__app.findParty({fid or 0});return p?Math.hypot(p.x-__app.walk.x,p.z-__app.walk.z):99}})()")
+        for _ in range(30):  # the walk camera glides in behind them; slower on a machine without a graphics card
+            d = await E(f"(()=>{{const p=__app.findParty({fid or 0});return p?Math.hypot(p.x-__app.walk.x,p.z-__app.walk.z):99}})()")
+            if d < 10: break
+            await pg.wait_for_timeout(500)
         check('follow: walk view rides behind the passenger', d < 10, f'{d:.1f} m')
         await pg.keyboard.press('Escape'); await pg.wait_for_timeout(300)
         check('Esc stops following', await E('__app.follow') is None and not await E("document.getElementById('follow').classList.contains('on')"))
@@ -245,8 +251,11 @@ async def main():
         good = os.path.join(tmp, 'u.underlay.json'); bad = os.path.join(tmp, 'bad.json')
         json.dump({'schema': 'checkin-sim-underlay/1', 'units': 'm', 'layers': [{'name': 'W', 'role': 'wall', 'level': 'L0', 'polylines': [[[60, 40], [70, 40]]]}]}, open(good, 'w'))
         json.dump({'schema': 'checkin-sim-underlay/1', 'units': 'mm', 'layers': []}, open(bad, 'w'))
-        await pg.click('#bFile'); await pg.click('button[data-act=impUnd]'); await pg.set_input_files('#fileIn', bad); await pg.wait_for_timeout(500)
-        check('bad underlay is refused with a reason', 'units' in await E("document.getElementById('toast').textContent"))
+        await pg.click('#bFile'); await pg.click('button[data-act=impUnd]'); await pg.set_input_files('#fileIn', bad)
+        for _ in range(20):
+            await pg.wait_for_timeout(500)
+            if 'units' in (await E("document.getElementById('toast').textContent") or ''): break
+        check('bad underlay is refused with a reason', 'units' in await E("document.getElementById('toast').textContent"), await E("document.getElementById('toast').textContent"))
         await pg.click('#bFile'); await pg.click('button[data-act=impUnd]'); await pg.set_input_files('#fileIn', good); await pg.wait_for_timeout(800)
         check('good underlay imports', await E('__app.scn.underlay && __app.scn.underlay.layers.length') == 1)
         await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(500)
@@ -290,6 +299,10 @@ async def main():
         await pg.select_option('#drScale', '100'); await pg.wait_for_timeout(400)
         note = await E("document.getElementById('drNote').textContent")
         html = await E("""(()=>{const D=__app.DRW,S=__app.S||window.CheckinSim,G=D.collect(__app.scn,S,'L0'),a=D.areaOf(G,[{type:'queue',id:'Q4'}],2),o={paper:'A3',scale:100,datum:[0,0],title:'T'};return [D.drawingHTML(G,a,o).length, D.drawingHTML(G,a,o).includes('Bill of materials'), D.drawingDXF(G,a,o).startsWith('0\\r\\nSECTION'), D.postsCSV(G,a,[0,0]).split('\\n').length]})()""")
+        iso = await E("""(()=>{const D=__app.DRW,S=window.CheckinSim,G=D.collect(__app.scn,S,'L0'),a=D.areaOf(G,[{type:'queue',id:'Q4'}],2),o={paper:'A3',scale:100,datum:[0,0],title:'T',number:D.drawingId('XXX','L0')};const h=D.drawingHTML(G,a,o),x=D.drawingDXF(G,a,o);return [h.includes('osifont'), h.includes('Planning drawing from a simulation model. Not for construction. Check dimensions on site.'), h.includes('PTW-XXX-L0-001'), h.includes('Sheet 2 / '), x.includes('$INSUNITS'), x.includes('A-QUEU-BELT')]})()""")
+        tn = await E("""(()=>{const D=__app.DRW,S=window.CheckinSim,sc=JSON.parse(JSON.stringify(__app.scn));sc.hall.north=30;const G=D.collect(sc,S,'L0'),a=D.areaOf(G,[{type:'queue',id:'Q4'}],2),o={paper:'A3',scale:100,datum:[0,0],title:'T'};const G0=D.collect(__app.scn,S,'L0');return [D.drawingSVG(G,a,o,D.layoutSheet(a,o)).svg.includes('True north 30°'), D.drawingDXF(G,a,o).includes('True north 30°'), !D.drawingSVG(G0,a,o,D.layoutSheet(a,o)).svg.includes('True north')]})()""")
+        check('north set in Design shows as true north on the drawing and in the DXF, and not when unset', all(tn), str(tn))
+        check('drawing to ISO: osifont, status line, drawing number, sheet n/m, DXF in metres with named layers', all(iso), str(iso))
         check('technical drawing: scaled plan with posts, 1:100, printable page with bill of materials, DXF and post coordinates', prev >= 20 and '1:100' in note and html[1] and html[2] and html[3] > 20, f'{prev} posts drawn, {note}, {html}')
         await pg.click('#drClose')
 
@@ -306,7 +319,7 @@ async def main():
         check('exit path: drawn behind the desks, picks up the nearby desks, card lets you set where it leads', bool(pid) and pu and len(pu) >= 2 and await E("!!document.querySelector('#selCard select[data-p=next]')"), f'{pid} {pu}')
         await pg.fill('#selCard input[data-p=follow]', '60'); await pg.dispatch_event('#selCard input[data-p=follow]', 'change'); await pg.wait_for_timeout(200)
         check('exit path: share who follow it is set per path', abs((await E("__app.scn.paths.find(p=>p.id===%r).follow" % pid) or 0) - 0.6) < 1e-9)
-        dd = await E("""(()=>{const D=__app.DRW,S=window.CheckinSim,G=D.collect(__app.scn,S,'L0'),a=D.areaOf(G,[{type:'queue',id:'Q1'}],12),o={paper:'A3',scale:200,datum:[0,0],title:'T'};const svg=D.drawingSVG(G,a,o,D.layoutSheet(a,o)).svg,dxf=D.drawingDXF(G,a,o);return [svg.includes('12.00')||svg.includes('12 000')||svg.includes('12000'), dxf.includes('DIMS'), dxf.includes('EXIT_PATHS')]})()""")
+        dd = await E("""(()=>{const D=__app.DRW,S=window.CheckinSim,G=D.collect(__app.scn,S,'L0'),a=D.areaOf(G,[{type:'queue',id:'Q1'}],12),o={paper:'A3',scale:200,datum:[0,0],title:'T'};const svg=D.drawingSVG(G,a,o,D.layoutSheet(a,o)).svg,dxf=D.drawingDXF(G,a,o);return [svg.includes('12.00')||svg.includes('12 000')||svg.includes('12000'), dxf.includes('A-ANNO-DIMS'), dxf.includes('A-CIRC-EXIT')]})()""")
         check('custom dimension and exit path printed on the drawing and in the DXF layers', all(dd), str(dd))
 
         # toilets: ladies' and gents' places on the card; colour by women and men
@@ -361,11 +374,12 @@ async def main():
         rep = await E('__app.lastReport')
         if not rep: print('    report toast:', await E("document.getElementById('toast').textContent"))
         check('HTML report with KPIs, charts, findings, plans and the baseline comparison', 'Key figures' in rep and '<svg' in rep and 'What to look at' in rep and 'data:image/jpeg' in rep and 'vs baseline' not in rep and 'compared with' in rep and '▲' in rep or '▼' in rep, f'{len(rep)} chars')
+        check('report follows the template: provenance with SHA-256, method, exact disclaimer, A4 print, single run or median', all(k in rep for k in ['Provenance', 'SHA-256', 'Method and assumptions', 'Decision support only. Results come from a simulation model with stated assumptions and are not a guarantee of real-world performance.', 'size:A4']) and ('single run' in rep or 'median' in rep.lower()) and ' pax' not in rep, f'{len(rep)} chars')
         open(os.path.join(tmp, 'report.html'), 'w').write(rep)
         await E("__app.scn.counters.find(c=>c.id==='C4').mode='manual'")
 
         # record a few seconds of the 3D view
-        await E("__app.setView('orbit')"); await E('__app.toggleRecord()'); await E('__app.togglePlay()'); await pg.wait_for_timeout(2500); await E('__app.togglePlay()'); await E('__app.toggleRecord()'); await pg.wait_for_timeout(1500)
+        await E("__app.setView('orbit')"); await E('__app.toggleRecord()'); await E('__app.togglePlay()'); await pg.wait_for_timeout(5000); await E('__app.togglePlay()'); await E('__app.toggleRecord()'); await pg.wait_for_timeout(1500)
         for _ in range(30):  # the file is finished after the recorder stops; slower on a machine without a graphics card
             if (await E('__app.recorded && __app.recorded.size') or 0) > 2000: break
             await pg.wait_for_timeout(500)
@@ -397,15 +411,15 @@ async def main():
         await pg.select_option('#hBody select[data-tk=who]', 'bags'); await pg.dispatch_event('#hBody select[data-tk=who]', 'change')
         await pg.fill('#hBody input[data-tk=share]', '20'); await pg.dispatch_event('#hBody input[data-tk=share]', 'change'); await pg.wait_for_timeout(200)
         T = await E("JSON.parse(JSON.stringify(__app.scn.templates.find(t=>t.id===%r)))" % tid)
-        check('unit type: a service step with name, place in the journey, who and share', T['name'] == 'Bag wrapping' and T['after'] == 'start' and T['who'] == 'bags' and abs(T['share'] - 0.2) < 1e-9, str({k: T[k] for k in ('name', 'after', 'who', 'share')}))
+        check('custom asset: a service step with name, place in the journey, who and share', T['name'] == 'Bag wrapping' and T['after'] == 'start' and T['who'] == 'bags' and abs(T['share'] - 0.2) < 1e-9, str({k: T[k] for k in ('name', 'after', 'who', 'share')}))
         glb = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures', 'box-1x0.6x1.2.glb')
         await pg.click('#tplModel'); await pg.set_input_files('#fileIn', glb); await pg.wait_for_timeout(1500)
         T = await E("JSON.parse(JSON.stringify(__app.scn.templates.find(t=>t.id===%r)))" % tid)
         nas = await E("(__app.scn.assets||[]).length")
-        check('3D model import: stored with the scenario, unit type takes its size (1 × 0.6 × 1.2 m)', nas == 1 and abs(T['w'] - 1.0) < 0.01 and abs(T['d'] - 0.6) < 0.01 and abs(T['h'] - 1.2) < 0.01 and T['model'], f"{nas} {T['w']} {T['d']} {T['h']}")
+        check('3D model import: stored with the scenario, custom asset takes its size (1 × 0.6 × 1.2 m)', nas == 1 and abs(T['w'] - 1.0) < 0.01 and abs(T['d'] - 0.6) < 0.01 and abs(T['h'] - 1.2) < 0.01 and T['model'], f"{nas} {T['w']} {T['d']} {T['h']}")
         await E("document.getElementById('hModal').classList.remove('on')"); await E("__app.renderPalette()"); await pg.wait_for_timeout(200)
         tile = await pg.query_selector('.tile:has-text("Bag wrapping")')
-        check('unit type appears in the palette', tile is not None)
+        check('custom asset appears in the palette', tile is not None)
         if tile:
             await tile.click(); await pg.wait_for_timeout(600)
         placed = await E("(()=>{const s=__app.scn.stations.find(o=>o.kind==='tpl:'+%r);const q=s&&__app.scn.queues.find(q=>q.targets.includes(s.id));return [!!s, !!q, q&&q.kind]})()" % tid)

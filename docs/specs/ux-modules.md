@@ -23,10 +23,10 @@ clock. A user never exports from one module to import into another.
    buttons, no upsell. Modules that exist but are not active are listed only under File → Modules…
 3. **One clock for everything.** The time scrubber and the yellow clock are global. Scrub to 06:30 and every
    workspace shows 06:30: the queue on the plan, who is on shift, which lanes are open.
-4. **A bare start screen.** No questions, no feature tour, no module cards. Only: the logo, *Open airport*
-   (primary), *Try the sample airport* (a link), the recent files (name, the workspace it was last open in, when),
+4. **A bare start screen.** No questions, no feature tour, no module cards. Only: the logo, *Open project*
+   (primary), *Try the sample project* (a link), the recent files (name, the workspace it was last open in, when),
    and one line "Decision support only, not for safety-critical decisions." A recent file opens in the workspace
-   it was left in. Help for first-time users lives inside the workspaces (empty states, the sample airport), not
+   it was left in. Help for first-time users lives inside the workspaces (empty states, the sample project), not
    on the start screen. (Decided 2026-12-12 after a mockup with questions felt bloated.)
 5. **One main action per workspace**, always in the same place, as the primary (ink) button:
    Design → *Check layout*, Simulate → *Run the day*, Staff → *Build shifts*, then *Test roster*.
@@ -39,7 +39,7 @@ clock. A user never exports from one module to import into another.
 8. **The closed loop is one button.** *Test roster* runs the day with the roster's staff as limits (no more lanes
    open than screeners on shift) and compares it with the plan, using the existing baseline comparison: same
    key figures, arrows and words.
-9. **Works in a minute.** The sample airport ships with a sample schedule, staff and roster, so every module
+9. **Works in a minute.** The sample project ships with a sample schedule, staff and roster, so every module
    gives a first answer without setup. Every input has a sensible default; experts change it, others don't
    have to. Long runs show progress and partial results.
 10. **Same parts, same words, everywhere.** Every module uses the design system's components and wording
@@ -48,7 +48,7 @@ clock. A user never exports from one module to import into another.
 
 ## Screens (mockup 2026-12-12)
 
-A clickable mockup of these three screens is in paxtwin/internal, `design/mockups/` (`start.html`, `staff.html`,
+A clickable mockup of these three screens is kept with the design system (`start.html`, `staff.html`,
 `simulate.html`, each with a screenshot); the figures in it are sample data. Where the mockup and this page
 disagree, this page wins. What it settles:
 
@@ -99,5 +99,5 @@ Same app, fewer tabs per role; nothing is a separate product.
 ## How to check a new module against this
 
 Before a module ships, a first-time user (an operations person who has not seen it) must answer its main
-question on the sample airport within five minutes, unaided, while thinking aloud. Write down where they hesitate;
+question on the sample project within five minutes, unaided, while thinking aloud. Write down where they hesitate;
 fix those places before release. The browser tests cover the same path.

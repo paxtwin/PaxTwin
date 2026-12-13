@@ -44,6 +44,8 @@ function flowMapSection() {
   }
   return parts.length ? { title: 'Flow map', html: '<p class="note">Where people walked and stood over the run: brighter means more footfall. Walls in white, units outlined, entrances and exits in teal.</p>' + parts.join('') } : null;
 }
+/** The first 12 hex characters of the scenario's SHA-256, for the report's provenance ('' where the browser has no crypto). */
+async function sha12(text: string) { try { const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)); return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 12); } catch (e) { return ''; } }
 export async function htmlReport(base) {
   try {
     toast(base ? 'Simulating both days for the comparison…' : 'Simulating the whole day for the report…', 15000);
@@ -52,7 +54,12 @@ export async function htmlReport(base) {
     const images = planImages(R);
     const extra = [{ top: true, title: 'Problems found', html: (R.problems || []).length ? (R.problems.map((p, i) => `<div style="margin:0 0 18px;break-inside:avoid"><p><b>${i + 1}.</b> ${esc(p.text)}<br><span class="note">What to try: ${esc(p.fix)}</span></p>${problemPicture(p, 720)}</div>`).join('')) : '<p>None: no queue over its target for 3 minutes or more, no spill-over, no crowding, nobody missed a flight.</p>' },
       { top: true, title: 'Level of service, walking, throughput', html: proKpisHtml(R) + (store.lastReps ? repsTable(store.lastReps) : '') }, R.priority && R.priority.pax ? { title: 'Priority passengers', html: priorityHtml(R).replace('<h3>Priority passengers</h3>', '') } : null, flowMapSection()].filter(Boolean).concat(store.kernel ? store.kernel.resultsSections(R, store.scn) : []);
-    const html = buildHtmlReport({ scn: store.scn, R, base: B, images, version: versionLabel(), generated: new Date().toLocaleString(), extra });
+    const json = JSON.stringify(store.scn), now = new Date(), p2 = n => String(n).padStart(2, '0');
+    const generated = `${now.getFullYear()}-${p2(now.getMonth() + 1)}-${p2(now.getDate())} ${p2(now.getHours())}:${p2(now.getMinutes())}`;
+    const prov = { version: PRODUCT + ' ' + versionLabel(), engine: S.VERSION, file: store.fileName || '', sha: await sha12(json), generated };
+    // repeat runs count only if they were made from this exact scenario
+    const reps = store.lastReps && store.lastReps.scnKey === json ? store.lastReps : null;
+    const html = buildHtmlReport({ scn: store.scn, R, base: B, images, version: versionLabel(), generated, extra, prov, reps });
     store.lastReportHtml = html;
     await saveFile('report-' + slug(store.scn.name) + (B ? '-vs-baseline' : '') + '.html', html, 'text/html'); toast('Report ready', 3000);
   } catch (e) { toast('Report failed: ' + e.message, 6000); }
@@ -179,7 +186,7 @@ export function fitHallToUnderlay() {
   commit('layout', { noUndo: true }); fitPlan(); toast(`Hall set to ${store.scn.hall.w} × ${store.scn.hall.d} m`);
 }
 // ---------------------------------------------------------------- technical drawing of the layout
-const drV = () => ({ area: $('drArea').value, paper: $('drPaper').value, scale: +$('drScale').value, title: $('drTitle').value, number: $('drNo').value, author: $('drBy').value, datum: [+$('drDx').value || 0, +$('drDy').value || 0], dims: $('drDims').checked, unitDims: $('drUnitDims').checked, postNumbers: $('drPostNo').checked });
+const drV = () => ({ area: $('drArea').value, paper: $('drPaper').value, scale: +$('drScale').value, title: $('drTitle').value, number: $('drNo').value.trim(), author: $('drBy').value, owner: $('drOwner').value, revision: $('drRev').value.trim() || 'A', approved: $('drAppr').value, code: $('drCode').value.trim(), lang: $('drLang').value, colour: $('drColour').checked, datum: [+$('drDx').value || 0, +$('drDy').value || 0], dims: $('drDims').checked, unitDims: $('drUnitDims').checked, postNumbers: $('drPostNo').checked });
 let drCache = null;
 export function drBuild() {
   const v = drV(), G = DRW.collect(store.scn, S, store.activeLv);
@@ -187,7 +194,9 @@ export function drBuild() {
   if (v.area === 'sel' && selList().length) area = DRW.areaOf(G, selList(), 2.5);
   else if (v.area === 'view' && store.view === 'plan') { const r = canvas.getBoundingClientRect(); area = { x0: plan.cx - r.width / 2 / plan.zoom, x1: plan.cx + r.width / 2 / plan.zoom, z0: plan.cz - r.height / 2 / plan.zoom, z1: plan.cz + r.height / 2 / plan.zoom }; }
   else area = DRW.areaOf(G, null);
-  const opts = Object.assign({}, v, { project: store.scn.name || 'Terminal', date: new Date().toLocaleDateString('en-GB'), generator: PRODUCT + ' ' + versionLabel() });
+  const d = new Date(), iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const opts = Object.assign({}, v, { project: store.scn.name || 'Terminal', date: iso, docType: 'Layout plan', supplementary: G.levelName + (v.area === 'sel' && selList().length ? ', ' + (v.title || '').split(' · ')[0] : ''),
+    number: v.number || DRW.drawingId(v.code, store.activeLv), generator: `${PRODUCT} ${versionLabel()}, scenario ${store.scn.name || 'untitled'}` });
   const Lw = DRW.layoutSheet(area, opts);
   drCache = { G, area, opts, Lw };
   return drCache;
@@ -238,6 +247,7 @@ export async function importParams(buf, name) {
     });
   }
   if (!out.length) { undoStack.pop(); toast('No values filled in in ' + name + ' (the yellow "Our value" cells are empty)', 6000); return; }
+  P.workbook = name; // shown in the report's provenance
   commit('data', { noUndo: true }); renderPax(); renderSimPanels();
   $('mTitle').textContent = `Imported ${out.length} value${out.length > 1 ? 's' : ''} from ${name}`; $('mNote').textContent = 'Ctrl+Z undoes the whole import.' + (skip.length ? ' Not used: ' + skip.join(', ') + '.' : '');
   $('mText').value = out.join('\n'); $('mSave').hidden = true; $('modal').classList.add('on');

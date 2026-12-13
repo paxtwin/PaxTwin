@@ -1,0 +1,7 @@
+# Unix line endings everywhere, also on Windows (the build reads index.html with patterns that expect \n)
+* text=auto eol=lf
+*.png binary
+*.woff binary
+*.woff2 binary
+*.ico binary
+*.xlsx binary

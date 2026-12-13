@@ -6,3 +6,4 @@ build/
 *.db
 *.db-wal
 *.db-shm
+exe-test-shots/

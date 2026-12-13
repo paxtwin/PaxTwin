@@ -14,7 +14,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { APP_VERSION, APP_RELEASE, PRODUCT, versionLabel, shortVersion } from './version';
 import { store } from './state';
 import { addRecent, hideStart, initStart, recentList, recentMode, rememberRecent, showStart, startShown } from './start';
-import { LOGO } from './logo';
+import { LOGO, LOGO_MARK } from './logo';
 import { buildUnderlay, copySummary, drBuild, drName, drPreview, exportReport, htmlReport, importParams, importQueues, importUnderlay, keepBaseline, loadScenario, menu, offerFile, openDrawing, pickFile, saveFile, slug, toggleRecord } from './files';
 import { flowMapImage, fmGroup, renderFlowMap, saveFlowMapPng, setFlowMap } from './flowmap-view';
 import { TYPE_NAMES, addObject, alignSel, boxOf, convert, moveBy, onLayoutChange, onLayoutClick, palItem, renderLayout, renderOutline, renderPalette, renderSelCard, selectAllOnFloor, setPath, setTool, setToolUI } from './panels/design';
@@ -384,7 +384,7 @@ export function buildStatic() {
       lp.set([b[0], 0.95, b[1], b[2], 0.95, b[3]], bi * 6); bi++;
     }
     const cap = q.capOverride || (store.ana.caps[q.id] && store.ana.caps[q.id].pax) || 0;
-    const l = makeLabel(`${PRI(q)}${q.name || q.id} · ${cap} pax`, { lt: 'queue', size: 0.65, bg: q.priority ? '#b45309' : q.kind === 'sbd' ? '#0e7490' : q.kind === 'kiosk' ? '#a15c00' : '#1d4ed8', fg: '#fff' });
+    const l = makeLabel(`${PRI(q)}${q.name || q.id} · ${cap} passengers`, { lt: 'queue', size: 0.65, bg: q.priority ? '#b45309' : q.kind === 'sbd' ? '#0e7490' : q.kind === 'kiosk' ? '#a15c00' : '#1d4ed8', fg: '#fff' });
     const lpnt = S.tf(q, 0, 0); l.position.set(lpnt[0], 2.4, lpnt[1]); TG.add(l);
     // entry / exit arrows
     const ar = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.7, 3).rotateX(Math.PI / 2), M.ent); ar.userData.ownGeo = true;
@@ -1381,7 +1381,7 @@ let designT = 0;
 function doScrub() {
   if (scrubPending == null || !store.sim) return; const v = scrubPending; scrubPending = null;
   const t = store.sim.t0 + v / 1000 * (store.sim.t1 - store.sim.t0);
-  if (store.mode === 'design') { designT = t; $('clock').textContent = S.fmtT(t); return; }
+  if (store.mode === 'design') { designT = t; $('clock').textContent = clockText(t); return; }
   if (t < store.sim.t) resetSim(t); else store.sim.runUntil(t, 400);
   updateHeat();
 }
@@ -1502,9 +1502,9 @@ export function hud() {
   let boarded = 0, missed = 0; for (const p of store.sim.done) { if (p.boarded) boarded += p.size; if (p.missed) missed += p.size; }
   $('hud').innerHTML = `<div><span>Landside</span><b>${land}</b></div><div><span>At checks</span><b>${chk}</b></div><div><span>Airside</span><b>${air}</b></div><div><span>In shops / lounge</span><b>${ven}</b></div><div><span>Well-wishers</span><b>${escN}</b></div><div><span>Arriving</span><b>${arrN}</b></div><div><span>At the belts</span><b>${beltN}</b></div><div><span>Welcomers</span><b>${gwN}</b></div><div><span>Spill-over</span><b style="color:${spill ? 'var(--bad)' : 'inherit'}">${spill}</b></div><div><span>Longest wait now</span><b>${Math.round(maxW / 60)} min</b></div><div><span>Boarded</span><b>${boarded}</b></div><div><span>Missed flight</span><b style="color:${missed ? 'var(--bad)' : 'inherit'}">${missed}</b></div>`;
   { const dn = store.sim.servers.filter(s => s.down && s.res.openNow).length; $('hud').insertAdjacentHTML('beforeend', `<div><span>Out of order</span><b${dn ? ' style="color:#c62828"' : ''}>${dn}</b></div>`); }
-  $('clock').textContent = S.fmtT(store.sim.t);
+  $('clock').textContent = clockText(store.sim.t);
   unitLive();
-  if (store.mode === 'design' && designT) { $('clock').textContent = S.fmtT(designT); return; }
+  if (store.mode === 'design' && designT) { $('clock').textContent = clockText(designT); return; }
   if (scrubPending == null && document.activeElement !== $('scrub')) $('scrub').value = Math.round(Math.min(1, Math.max(0, (store.sim.t - store.sim.t0) / (store.sim.t1 - store.sim.t0))) * 1000);
 }
 
@@ -1633,9 +1633,10 @@ $('bFile').onclick = e => { e.stopPropagation(); $('editMenu').classList.remove(
 document.addEventListener('click', () => menu.classList.remove('open'));
 menu.querySelector('div').addEventListener('click', (e: any) => {
   const a = e.target.dataset.act; if (!a) return; menu.classList.remove('open');
-  if (a === 'new') { pushUndo(); store.scn = S.normalize(S.defaultScenario()); store.sel = null; store.multi = []; commit('layout', { noUndo: true }); fitPlan(); renderPax(); if (!startShown()) addRecent({ sample: true }); toast('Mock layout loaded · Ctrl+Z to undo'); }
-  if (a === 'openScn') openAirport(() => addRecent());
-  if (a === 'newTest') { pushUndo(); store.scn = S.normalize(S.testTerminal()); store.sel = null; store.multi = []; store.activeLv = store.scn.levels[0].id; syncLvSel(); commit('layout', { noUndo: true }); fitPlan(); renderPax(); renderPalette(); addRecent(); toast('Test terminal loaded · Ctrl+Z to undo'); }
+  if (a === 'new') { pushUndo(); store.fileName = ''; store.scn = S.normalize(S.defaultScenario()); store.sel = null; store.multi = []; commit('layout', { noUndo: true }); fitPlan(); renderPax(); if (!startShown()) addRecent({ sample: true }); toast('Mock layout loaded · Ctrl+Z to undo'); }
+  if (a === 'openScn') openProject(() => addRecent());
+  if (a === 'newTest') { pushUndo(); store.fileName = ''; store.scn = S.normalize(S.testTerminal()); store.sel = null; store.multi = []; store.activeLv = store.scn.levels[0].id; syncLvSel(); commit('layout', { noUndo: true }); fitPlan(); renderPax(); renderPalette(); addRecent(); toast('Test terminal loaded · Ctrl+Z to undo'); }
+  if (a === 'saveScn') store.fileName = slug(store.scn.name) + '.json';
   if (a === 'saveScn') offerFile(slug(store.scn.name) + '.json', JSON.stringify(Object.assign({}, store.scn, { appVersion: APP_VERSION }), null, 2), 'Scenario');
   if (a === 'impQ') pickFile('.json,application/json', importQueues, 'text');
   if (a === 'expQ') offerFile('queue-definitions.json', JSON.stringify({ schema: 'checkin-sim-queues/1', hall: store.scn.hall, queues: store.scn.queues }, null, 2), 'Queue definitions');
@@ -1659,7 +1660,7 @@ $('drDatumArea').onclick = () => { const a = drBuild().area; $('drDx').value = a
 $('drDatumSel').onclick = () => { if (!store.sel) return toast('Select something on the plan first'); const o = findObj(store.sel.type, store.sel.id); const p = o.points ? o.points[0] : [o.x, o.z]; $('drDx').value = (+p[0]).toFixed(2); $('drDy').value = (+p[1]).toFixed(2); drPreview(); };
 $('drHtml').onclick = () => { const c = drBuild(); saveFile(drName('html'), DRW.drawingHTML(c.G, c.area, c.opts), 'text/html'); toast('Open the file and print it at 100 % (actual size), or save it as PDF', 5000); };
 $('drSvg').onclick = () => { const c = drBuild(); saveFile(drName('svg'), DRW.drawingSVG(c.G, c.area, c.opts, c.Lw).svg, 'image/svg+xml'); };
-$('drDxf').onclick = () => { const c = drBuild(); saveFile(drName('zip'), DRW.zipFiles([{ name: drName('dxf'), data: DRW.drawingDXF(c.G, c.area, c.opts) }, { name: drName('csv').replace(/\.csv$/, '-posts.csv'), data: DRW.postsCSV(c.G, c.area, c.opts.datum) }]), 'application/zip'); };
+$('drDxf').onclick = () => { const c = drBuild(); saveFile(drName('zip'), DRW.zipFiles([{ name: drName('dxf'), data: DRW.drawingDXF(c.G, c.area, c.opts) }, { name: 'layers.txt', data: DRW.dxfLayerNotes(c.Lw.scale) }, { name: drName('csv').replace(/\.csv$/, '-posts.csv'), data: DRW.postsCSV(c.G, c.area, c.opts.datum) }]), 'application/zip'); };
 $('drCsv').onclick = () => { const c = drBuild(); saveFile(drName('csv'), DRW.postsCSV(c.G, c.area, c.opts.datum), 'text/csv'); };
 
 // ---------------------------------------------------------------- parameters back from the experts' spreadsheet
@@ -1697,12 +1698,14 @@ $('bRunDay').onclick = () => { showTab('results', true); runDayFast(); };
 // what is being looked at, in plain words
 function showCtx() {
   const sc = store.scn, d = sc.flights.length, a = (sc.arrivals || []).length, days = sc.params.days | 0;
-  $('ctx').textContent = [sc.name || 'Untitled airport', days > 1 ? days + ' days' : 'one day', d + ' departures' + (a ? ', ' + a + ' arrivals' : '')].join(' · ');
+  $('ctx').textContent = [sc.name || 'Untitled project', days > 1 ? days + ' days' : 'one day', d + ' departures' + (a ? ', ' + a + ' arrivals' : '')].join(' · ');
   $('ctx').title = $('ctx').textContent;
 }
 // open an airport file (.json): the start screen and File → Open use the same path
-function openAirport(done?: () => void) {
-  pickFile('.json,application/json', txt => { const j = JSON.parse(txt); loadScenario(!j.counters && j.scenario ? j.scenario : j); if (done) done(); }, 'text');
+/** The clock shows HH:MM, like a departures board (design system, Clock); a multi-day run keeps its day prefix. */
+function clockText(t) { return S.fmtT(t).replace(/:\d\d$/, ''); }
+function openProject(done?: () => void) {
+  pickFile('.json,application/json', (txt, name) => { const j = JSON.parse(txt); loadScenario(!j.counters && j.scenario ? j.scenario : j); store.fileName = name || ''; if (done) done(); }, 'text');
 }
 $('mDesign').onclick = () => setMode('design');
 $('mSim').onclick = () => setMode('sim');
@@ -1710,8 +1713,9 @@ $('mSim').onclick = () => setMode('sim');
 $('ver').textContent = shortVersion(); $('ver').title = 'About ' + PRODUCT + ' · ' + versionLabel();
 $('ver').onclick = () => showAbout();
 function showAbout() {
-  showHtml('About ' + PRODUCT, `<p style="margin-top:0"><b>${PRODUCT}</b>: passenger flow simulator for small and regional airports.</p>
+  showHtml('About ' + PRODUCT, `<div class="aboutlogo">${LOGO}</div><p><b>${PRODUCT}</b>: passenger flow simulator for small and regional airports.</p>
     <table><tbody><tr><th>Release</th><td>${esc(APP_RELEASE || 'not released yet')}</td></tr><tr><th>Build</th><td>${esc(APP_VERSION)}</td></tr><tr><th>Engine</th><td>${esc(S.VERSION)}</td></tr><tr><th>Runs as</th><td>${DESKTOP ? 'desktop app' : 'web page'}</td></tr></tbody></table>
+    <p class="note">Free software under the GNU Affero General Public License, version 3 (AGPL-3.0): you may use, study, change and share it; a changed version you offer to others, also over a network, must come with its source code. No warranty. The licence text is in LICENSE.txt and the parts by others are listed in THIRD_PARTY_NOTICES.md, both next to the app.</p>
     <p class="note">Developed by the PaxTwin team with AI assistance (Claude, by Anthropic). Results are plausible, not yet checked against a measured day.</p>`);
 }
 $('bRight').onclick = () => document.body.classList.toggle('right-on');
@@ -1803,6 +1807,11 @@ function drawOverlay() {
   const nice = [0.5, 1, 2, 5, 10, 20, 25, 50, 100, 200, 500]; let L = nice[nice.length - 1]; for (const n of nice) if (n * uf * z >= 60) { L = n; break; }
   const sb = $('sbar'); sb.firstChild.style.width = Math.round(L * uf * z) + 'px'; sb.lastChild.textContent = L + ' ' + units;
   $('cxz').textContent = cursorW ? `x ${fmtLen(cursorW[0])} · z ${fmtLen(cursorW[1])}` : '';
+  // north arrow, top right of the plan, turned by the angle set in Design (Hall)
+  { const nd = +(store.scn.hall.north || 0) || 0, cx = W - 30, cy = 34; og.save(); og.translate(cx, cy);
+    og.fillStyle = 'rgba(255,255,255,.85)'; og.strokeStyle = '#101418'; og.lineWidth = 1; og.beginPath(); og.arc(0, 0, 15, 0, Math.PI * 2); og.fill(); og.stroke();
+    og.rotate(nd * Math.PI / 180); og.fillStyle = '#101418'; og.beginPath(); og.moveTo(0, -12); og.lineTo(5, 7); og.lineTo(0, 3); og.lineTo(-5, 7); og.closePath(); og.fill(); og.restore();
+    og.font = '600 11px Manrope, system-ui, sans-serif'; og.fillStyle = '#101418'; og.textAlign = 'center'; og.textBaseline = 'top'; og.fillText(nd ? `N ${Math.round(nd)}°` : 'N', cx, cy + 18); }
   if (store.mode !== 'design') return;
   const lv = store.scn.levels.find(l => l.id === store.activeLv), B = (lv && lv.bounds) || { x0: 0, z0: 0, x1: store.scn.hall.w, z1: store.scn.hall.d };
   const ladder = [[0.1, 1], [0.5, 2.5], [1, 5], [5, 25], [10, 50], [50, 250]]; let st = ladder[ladder.length - 1]; for (const s of ladder) if (s[0] * uf * z >= 7) { st = s; break; }
@@ -1956,9 +1965,9 @@ applyQuality(); buildStatic(); computeFlightColors();
 renderLayout(); renderFlights(false); renderPax(); legend(); syncLvSel();
 { let m0 = 'design'; try { m0 = localStorage.getItem('checkin-sim-mode') || 'design'; } catch (e) { } store.mode = ''; setMode(m0 === 'sim' ? 'sim' : 'design'); setToolUI('select'); }
 // the start screen comes first (docs/specs/ux-modules.md, rule 4); the logo in the top bar goes back to it
-$('bHome').innerHTML = LOGO; $('bHome').onclick = () => showStart();
+$('bHome').innerHTML = LOGO_MARK + '<span class="sr">PaxTwin</span>'; $('bHome').onclick = () => showStart();
 initStart({
-  openFile: done => openAirport(done),
+  openFile: done => openProject(done),
   loadSample: () => (document.querySelector('#fileMenu [data-act="new"]') as HTMLElement).click(),
   loadJson: j => loadScenario(j), setMode, toast,
   pause: () => { if (store.playing) { store.playing = false; updatePlayBtn(); } },

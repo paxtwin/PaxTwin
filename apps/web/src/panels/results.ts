@@ -7,6 +7,7 @@ import { AREA_COL, hud, showHtml, toast, updateHeat, updatePlayBtn } from '../ap
 import { copySummary, exportReport, htmlReport, keepBaseline, pickFile, saveFile, showBaseNote, slug } from '../files';
 import { keepRun } from './library';
 import { GRADE_COL, problemsSummaryHtml, showProblems } from './problems';
+import { kpiValues } from '../report';
 import { arrivalsHtml, runFullDay } from './schedule';
 import { liveKinds } from './templates';
 import { $, PAL, S, esc } from '../util';
@@ -79,7 +80,7 @@ export function repeatRunsDialog() {
     try {
       const pool = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1)), out = [], seeds = Array.from({ length: n }, (_, i) => base + i * 101);
       for (let i = 0; i < seeds.length; i += pool) out.push(...await Promise.all(seeds.slice(i, i + pool).map(one)));
-      store.lastReps = repsSummary(out); $('repOut').innerHTML = repsTable(store.lastReps);
+      store.lastReps = Object.assign(repsSummary(out), { seeds, detail: det, scnKey: JSON.stringify(store.scn), tiles: out.map(r => kpiValues(r, store.scn)) }); $('repOut').innerHTML = repsTable(store.lastReps);
     } catch (e) { toast('Repeat runs failed: ' + e.message, 6000); }
     $('repGo').disabled = false; $('repProg').hidden = true;
   };
@@ -119,7 +120,7 @@ export function renderResults(force?) {
     ${kp('Missed their flight', R.missedFlight, `${R.rejectedAtGate} sent back at the gate for boarding early`, R.missedFlight > 0 ? 'bad' : 'good')}
     ${kp('Kerb to aircraft', R.journeyMin.mean + ' min', `95% within ${R.journeyMin.p95} min · ${R.airsideDwellMin.mean} min waiting airside`)}
     ${worst ? kp('Worst 95% wait', st[worst.k].p95.toFixed(1) + ' min', `${KIND_NAME[worst.k] || worst.k} · target ${st[worst.k].targetMin} min`, worst.o > 0 ? 'bad' : 'good') : ''}
-    ${kp('Queue spill-over', Math.round(spill) + ' pax·min', 'outside full lanes, gates excluded', spill > 30 ? 'bad' : '')}
+    ${kp('Queue spill-over', Math.round(spill) + ' passenger-minutes', 'outside full lanes, gates excluded', spill > 30 ? 'bad' : '')}
     ${z.length ? kp('Airside seats', z.map(x => x.peakPax + '/' + x.seats).join(' · '), 'peak people waiting / seats, per area', z.some(x => x.peakPax > x.seats) ? 'bad' : '') : ''}
     ${kp('Inside personal bubble', R.comfort.queueShareBelowBubble + '%', `of queue time, bubble ${P.bubble} m`, R.comfort.queueShareBelowBubble > 10 ? 'bad' : '')}
     ${R.operations ? kp('Breakdowns', R.operations.breakdowns.whileOpen + ' in use', `${R.operations.breakdowns.downMin} machine-min down · ${R.operations.breakdowns.passengersHelped} helped by staff${R.operations.breakdowns.sentToDesk ? ' · ' + R.operations.breakdowns.sentToDesk + ' sent to a desk' : ''}`, R.operations.breakdowns.whileOpen ? 'bad' : '') : ''}
@@ -133,17 +134,17 @@ export function renderResults(force?) {
   <h3>Waiting per queue <select id="qGrp" style="height:28px;border:1px solid var(--line);border-radius:6px;margin-left:6px;font-size:12.5px"><option value="landside">Check-in</option><option value="checks">APV, security, passport</option><option value="gates">Boarding gates</option></select></h3>
   <div class="fig" id="qFig"><svg></svg><div class="tip"></div></div><div class="legend" id="qLeg"></div>
   <h3>Waits by process (minutes)</h3>
-  <div class="scroll"><table><thead><tr><th>Process</th><th class="n">Pax</th><th class="n">Mean</th><th class="n">95%</th><th class="n">Max</th><th class="n">Target</th><th class="n">Within</th></tr></thead><tbody>
+  <div class="scroll"><table><thead><tr><th>Process</th><th class="n">Passengers</th><th class="n">Mean</th><th class="n">95%</th><th class="n">Max</th><th class="n">Target</th><th class="n">Within</th></tr></thead><tbody>
   ${liveKinds().concat('bp').filter(k => st[k]).map(k => `<tr><td>${esc(KIND_NAME[k] || S.KIND_NAMES[k] || k)}</td><td class="n">${st[k].pax}</td><td class="n">${st[k].meanWait.toFixed(1)}</td><td class="n" style="${st[k].p95 > st[k].targetMin ? 'color:var(--bad);font-weight:700' : ''}">${st[k].p95.toFixed(1)}</td><td class="n">${st[k].maxWait.toFixed(1)}</td><td class="n">${st[k].targetMin}</td><td class="n">${st[k].withinTarget}%</td></tr>`).join('') || '<tr><td colspan="7" class="note">No one served yet.</td></tr>'}
   </tbody></table></div><p class="note">From joining a queue to walking up to a free unit. At gates this includes early queuers waiting for boarding to start.</p>
   ${proKpisHtml(R)}
   ${priorityHtml(R)}
   <h3>Boarding by flight</h3>
-  <div class="scroll"><table><thead><tr><th>Flight</th><th>Dep.</th><th>Gate</th><th>Model</th><th class="n">Pax</th><th class="n">Boarded</th><th class="n">Missed</th><th class="n">Sent back</th><th class="n">Boarding</th><th class="n">Done before dep.</th></tr></thead><tbody>
+  <div class="scroll"><table><thead><tr><th>Flight</th><th>Dep.</th><th>Gate</th><th>Model</th><th class="n">Passengers</th><th class="n">Boarded</th><th class="n">Missed</th><th class="n">Sent back</th><th class="n">Boarding</th><th class="n">Done before dep.</th></tr></thead><tbody>
   ${R.flights.map(f => `<tr><td>${esc(f.id)}${f.schengen ? '' : ' <span class="note">non-Sch.</span>'}</td><td>${esc(f.std)}</td><td>${esc(f.gate)}</td><td>${esc(f.model === 'free' ? 'free' : f.model === 'zones' ? 'back-front' : 'groups')}</td><td class="n">${f.pax}</td><td class="n">${f.boarded}</td><td class="n" style="${f.missed ? 'color:var(--bad);font-weight:700' : ''}">${f.missed}</td><td class="n">${f.rejectedAtGate}</td><td class="n">${f.firstScan ? f.firstScan + '–' + f.lastScan : '–'}</td><td class="n">${f.lastScanBeforeStdMin != null ? f.lastScanBeforeStdMin + ' min' : '–'}</td></tr>`).join('')}
   </tbody></table></div>
   ${arrivalsHtml(R, kp)}
-  ${(R.personas || []).length ? `<h3>Passengers by kind</h3><div class="scroll"><table><thead><tr><th>Kind</th><th class="n">Pax</th><th class="n">Shop visits</th><th class="n">Food</th><th class="n">Toilets</th><th class="n">Lounge</th><th class="n">Spend / pax €</th></tr></thead><tbody>${R.personas.slice().sort((a, b) => b.pax - a.pax).map(x => `<tr><td>${esc(x.name)}</td><td class="n">${x.pax}</td><td class="n">${x.shop}</td><td class="n">${x.food}</td><td class="n">${x.toilet}</td><td class="n">${x.lounge}</td><td class="n">${x.spendPerPax.toFixed(2)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+  ${(R.personas || []).length ? `<h3>Passengers by kind</h3><div class="scroll"><table><thead><tr><th>Kind</th><th class="n">Passengers</th><th class="n">Shop visits</th><th class="n">Food</th><th class="n">Toilets</th><th class="n">Lounge</th><th class="n">Spend per passenger €</th></tr></thead><tbody>${R.personas.slice().sort((a, b) => b.pax - a.pax).map(x => `<tr><td>${esc(x.name)}</td><td class="n">${x.pax}</td><td class="n">${x.shop}</td><td class="n">${x.food}</td><td class="n">${x.toilet}</td><td class="n">${x.lounge}</td><td class="n">${x.spendPerPax.toFixed(2)}</td></tr>`).join('')}</tbody></table></div>` : ''}
   ${(R.venues || []).length ? `<h3>Shops, food, toilets, lounges</h3><div class="scroll"><table><thead><tr><th>Venue</th><th class="n">Visitors</th><th class="n">Peak inside</th><th class="n">Capacity</th><th class="n">Turned away</th><th class="n">Queue max</th><th class="n">Spend €</th></tr></thead><tbody>${R.venues.map(v => `<tr><td>${esc(v.name)}</td><td class="n">${v.visitors}</td><td class="n" style="${v.peakInside >= v.capacity ? 'color:var(--bad);font-weight:700' : ''}">${v.peakInside}</td><td class="n">${v.capacity}</td><td class="n">${v.turnedAway}</td><td class="n">${v.kind === 'toilet' ? (v.ladies ? `L ${v.ladies.queueMaxMin} / G ${v.gents.queueMaxMin} min` : v.queueMaxMin + ' min') : '–'}</td><td class="n">${v.spend ? v.spend.toLocaleString() : '–'}</td></tr>`).join('')}</tbody></table></div>` : ''}
   ${(R.exitPaths || []).some(x => x.offered) ? `<h3>Exit paths</h3><div class="scroll"><table><thead><tr><th>Path</th><th class="n">Followed</th><th class="n">Left part-way</th><th class="n">Own way</th><th class="n">Kept to it</th></tr></thead><tbody>${R.exitPaths.filter(x => x.offered).map(x => `<tr><td>${esc(x.name)}</td><td class="n">${x.followed}</td><td class="n">${x.leftEarly}</td><td class="n">${x.shortcut}</td><td class="n">${x.followedPct}%</td></tr>`).join('')}</tbody></table></div>` : ''}
   ${(R.connectors || []).length ? `<h3>Stairs, escalators, lifts</h3><div class="scroll"><table><thead><tr><th>Link</th><th class="n">Up</th><th class="n">Down</th><th class="n">Mean wait</th><th class="n">Max wait</th></tr></thead><tbody>${R.connectors.map(c => `<tr><td>${esc(c.name)}</td><td class="n">${c.ridersUp}</td><td class="n">${c.ridersDown}</td><td class="n">${c.meanWaitS} s</td><td class="n">${c.maxWaitS} s</td></tr>`).join('')}</tbody></table></div>` : ''}
@@ -153,7 +154,7 @@ export function renderResults(force?) {
   ${R.queues.map(q => `<tr><td>${esc(q.name || q.id)}</td><td class="n">${q.capacityPax}</td><td class="n" style="${q.maxPax >= q.capacityPax ? 'color:var(--bad);font-weight:700' : ''}">${q.maxPax}</td><td class="n">${q.maxOverflowPax}</td><td class="n">${q.minutesOverflowing}</td></tr>`).join('')}
   </tbody></table></div>
   <h3>By airline</h3>
-  <div class="scroll"><table><thead><tr><th>Airline</th><th class="n">Pax</th><th class="n">Mean queuing</th><th class="n">95% queuing</th><th class="n">Mean kerb to aircraft</th></tr></thead><tbody>
+  <div class="scroll"><table><thead><tr><th>Airline</th><th class="n">Passengers</th><th class="n">Mean queuing</th><th class="n">95% queuing</th><th class="n">Mean kerb to aircraft</th></tr></thead><tbody>
   ${Object.keys(R.airlines).map(k => `<tr><td>${esc((store.sim.airline[k] || {}).name || k)}</td><td class="n">${R.airlines[k].pax}</td><td class="n">${R.airlines[k].meanQueueWait}</td><td class="n">${R.airlines[k].p95QueueWait}</td><td class="n">${R.airlines[k].meanTimeInHall}</td></tr>`).join('')}
   </tbody></table></div>
   <div class="opsres">${opsSection(R, store.scn, { h: 'h3', W: 440, t0: store.sim.t0, t1: store.sim.t1 })}</div>

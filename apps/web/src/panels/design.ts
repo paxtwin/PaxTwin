@@ -14,9 +14,9 @@ function paletteDef() {
   const depSt = Object.keys(S.STATION_TYPES).filter(k => S.flowOf({ kind: k }) !== 'arr' && k !== 'gate' && !k.startsWith('tpl:'));
   const KIND_ADD = { service: 'station', venue: 'venue', seat: 'object', prop: 'object' };
   const mine = (store.scn.templates || []).map(T => ({ add: KIND_ADD[T.kind], tpl: 'tpl:' + T.id, flow: T.kind === 'service' && T.flow === 'arr' ? 'arr' : undefined, name: T.name, size: `${T.w} × ${T.d} m${T.model ? ' · 3D' : ''}` }))
-    .concat([{ act: 'templates', name: (store.scn.templates || []).length ? 'New or edit unit types…' : 'Make your own unit type…', size: 'service, venue, seating, prop' }]);
+    .concat([{ act: 'templates', name: (store.scn.templates || []).length ? 'New or edit custom assets…' : 'Make a custom asset…', size: 'service, venue, seating, prop' }]);
   return [
-    { id: 'mine', name: 'Your unit types', items: mine },
+    { id: 'mine', name: 'Custom assets', items: mine },
     { id: 'checkin', name: 'Check-in', items: [{ add: 'counter', name: 'Check-in counter', size: '2.4 × 1 m' }, { add: 'sbd', name: 'Self bag drop', size: '2.4 × 1 m' }, { add: 'kiosk', name: 'Bag tag kiosk', size: '0.6 × 0.6 m' }] },
     { id: 'queues', name: 'Queues', items: (<any[]>Object.entries<any>(QTEMPLATES).map(([k, t]) => ({ add: 'queue', tpl: k, name: t.name.replace(/ \d.*$/, ''), size: t.name.replace(/^[^\d]*/, '') }))).concat([{ tool: 'queue', name: 'Draw a queue', size: 'click its corners' }, { tool: 'path', name: 'Draw an exit path', size: 'the way out of desks or units' }]) },
     { id: 'checks', name: 'Departure checks', items: depSt.map(k => st(k)) },
@@ -64,6 +64,7 @@ function renderBuilding() {
     <label class="fld">Outer walls<select data-k="hall.facade" data-t="str"><option value="solid" ${(store.scn.hall.facade || 'solid') === 'solid' ? 'selected' : ''}>Solid</option><option value="glass" ${store.scn.hall.facade === 'glass' ? 'selected' : ''}>Glass façade</option><option value="window" ${store.scn.hall.facade === 'window' ? 'selected' : ''}>Windows</option></select></label>
     <label class="fld">Draw outer walls<select data-k="hall.outerWalls" data-t="bool"><option value="true" ${store.scn.hall.outerWalls !== false ? 'selected' : ''}>Yes</option><option value="false" ${store.scn.hall.outerWalls === false ? 'selected' : ''}>No, I draw my own</option></select></label>
     <label class="fld">Narrowest aisle allowed (m)<input type="number" step="0.1" data-k="params.minAisle" data-t="num" value="${store.scn.params.minAisle}"></label>
+    <label class="fld" title="Where north is, as an angle clockwise from the top of the plan. 0 means north is straight up. Shown on the plan and on drawings.">North (degrees clockwise from the top of the plan)<input id="hallNorth" type="number" step="1" min="0" max="359" data-k="hall.north" data-t="num" value="${+(store.scn.hall.north || 0)}"></label>
   </div>
   <h3>Floor plan underlay</h3>
   <div class="row"><button class="btn sm" id="bUnd">Import underlay (.json)…</button><button class="btn sm" id="bFitHall">Fit hall to underlay</button>${store.scn.underlay ? '<button class="btn sm" id="bClrU">Remove</button>' : ''}</div>
@@ -134,7 +135,7 @@ function renderSelCardNow(el) {
       <label class="fld">Feeds<select data-p="kind" data-t="str">${liveKinds().map(k => `<option value="${k}">${esc(S.KIND_NAMES[k])}</option>`).join('')}</select></label>
       <label class="fld">Who<select data-p="priority" data-t="bool"><option value="false">Everyone</option><option value="true">Priority only (fast track)</option></select></label>
       ${S.isCustomQ(o) ? '' : fld('Lanes', 'lanes', o.lanes, 'int', 'min="1" max="20"') + fld('Lane length (m)', 'L', o.L, 'num', 'step="0.5"')}
-      ${fld('Lane width (m)', 'w', o.w, 'num', 'step="0.1"')}${fld('Capacity override (pax, 0 = auto)', 'capOverride', o.capOverride || 0, 'int')}
+      ${fld('Lane width (m)', 'w', o.w, 'num', 'step="0.1"')}${fld('Capacity override (passengers, 0 = auto)', 'capOverride', o.capOverride || 0, 'int')}
       ${S.isCustomQ(o) ? '' : '<label class="fld">Entry side<select data-p="flip" data-t="bool"><option value="false">Left (normal)</option><option value="true">Right (mirrored)</option></select></label>'}</div>
     ${S.isCustomQ(o) ? `<p class="note">Drawn queue with ${o.path.length} points. Drag a point to move it (Shift keeps 45°), double-click a lane to add a point, double-click a point to remove it. The large point is where people join.</p>` : ''}
     <div class="card" style="margin:10px 0 0;padding:9px 11px;font-size:12.5px">
