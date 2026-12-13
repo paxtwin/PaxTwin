@@ -65,8 +65,16 @@ async function drive() {
 
     await page.click('#mSim'); await sleep(800);
     check('Simulate: Run the day is the main button', await E(`[...document.querySelectorAll('#top .btn.pri')].filter(b => b.offsetParent).map(b => b.textContent).join()`) === 'Run the day');
-    const t0 = await E('__app.sim.t'); await page.selectOption('#speed', '300'); await page.click('#bPlay'); await sleep(3000); await page.click('#bPlay');
+    // Play, then pause. The simulation takes at most 30 ms of each frame; drawing takes the rest, and on GitHub's Windows
+    // machines (no graphics card) one frame can take seconds, so a click waits for the next frame. The test says how
+    // long frames took while playing, so a page that really stops answering shows up here.
+    const t0 = await E('__app.sim.t'); await page.selectOption('#speed', '300'); await page.click('#bPlay', { timeout: 120000 });
+    const fA = await E('__app.frames'), tA = Date.now(); await sleep(3000); const fB = await E('__app.frames'), tB = Date.now();
+    const tp = Date.now(); await page.click('#bPlay', { timeout: 120000 }); const clickMs = Date.now() - tp;
+    const msPerFrame = Math.round((tB - tA) / Math.max(1, fB - fA));
+    console.log(`  (while playing: ${fB - fA} frames in ${((tB - tA) / 1000).toFixed(1)} s, about ${msPerFrame} ms a frame; pause answered in ${(clickMs / 1000).toFixed(1)} s)`);
     check('Play runs the clock', (await E('__app.sim.t')) > t0 + 300, `${t0} -> ${await E('__app.sim.t')}`);
+    check('the page keeps answering while playing (pause within 60 s)', clickMs < 60000, `${(clickMs / 1000).toFixed(1)} s, ${msPerFrame} ms a frame`);
     for (const [btn, name] of [['#vOrbit', '3D'], ['#vWalk', 'walk'], ['#vPlan', 'plan']]) {
       // force: without a graphics card the 3D view draws so few frames that Playwright's wait for a still button can
       // run past 30 s (GitHub's Windows machines); the button is there, so click it without that wait

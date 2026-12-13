@@ -86,6 +86,8 @@ v5.9.2 replaces the Getting started checks with the start screen (shown first wi
 
 v5.10.0 follows the design system: the wording checks use *Open project*, *Try the sample project*, *New sample project* and *New test project*. New checks: the About box shows the logo; no font or file comes from Google; the clock shows HH:MM; a drawing uses osifont, the fixed status line, a drawing number such as PTW-XXX-L0-001 and *Sheet n / m*, and its DXF is in metres with named layers (A-QUEU-BELT, A-ANNO-DIMS, A-CIRC-EXIT); the report has *Method and assumptions*, *Provenance* with the SHA-256, the exact disclaimer, A4 print and *single run* or a median, and never says "pax". True north set in Design shows on the drawing and in the DXF, and not when unset. 121 checks.
 
+v5.11.0 adds the drawing aids and open queue sides: the queue card lists posts and belts, and unticking the left (outer) side of the first stretch records it and drops those belts; a queue drawn with the mouse with a corner a little off square ends up square. The engine tests add a hand-drawn snake (no two belts side by side between lanes, the shared belt runs the whole lane) and an open side (no belt there, the other side unchanged, a bad list dropped). 123 checks.
+
 The test terminal itself: `node -e "const S=require('./packages/engine/dist/engine.js'); const s=S.normalize(S.testTerminal()); console.log(S.analyze(s).warnings)"` must print `[]`; a full day must finish with nobody left in the building.
 
 ## RiMEA

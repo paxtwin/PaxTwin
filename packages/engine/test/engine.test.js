@@ -115,6 +115,48 @@ test('drawn queue: geometry, capacity and an editable copy of a prebuilt serpent
   const r0 = S.queueRect(q), r1 = S.queueRect(c); near(r1.x0, r0.x0, 0.01, 'rect'); near(r1.z1, r0.z1, 0.01, 'rect');
 });
 
+test('drawn queue: a hand-drawn snake has one belt between lanes, and a side can be left open', () => {
+  // three lanes, 1.2 m apart, drawn as one line: the lanes share the belt between them
+  const snake = { id: 'QS', x: 0, z: 0, rot: 0, L: 1, lanes: 1, w: 1.2, path: [[0, 0], [10, 0], [10, 1.2], [0, 1.2], [0, 2.4], [10, 2.4]] };
+  const bs = S.queueGeometry(snake).belts, dirOf = b => { const l = Math.hypot(b[2] - b[0], b[3] - b[1]); return [(b[2] - b[0]) / l, (b[3] - b[1]) / l, l]; };
+  let doubled = 0;
+  for (const a of bs) for (const b of bs) { if (a === b) continue; const [ux, uz, la] = dirOf(a), [vx, vz] = dirOf(b); if (Math.abs(ux * vz - uz * vx) > 0.03) continue; // parallel only
+    const mx = (a[0] + a[2]) / 2, mz = (a[1] + a[3]) / 2, t = (mx - b[0]) * vx + (mz - b[1]) * vz, lb = dirOf(b)[2]; if (t < 0.1 || t > lb - 0.1 || la < 0.2) continue; // overlapping
+    const side = Math.abs((mx - b[0]) * vz - (mz - b[1]) * vx); if (side > 0.01 && side < 0.5) doubled++; }
+  assert.equal(doubled, 0, 'no two belts side by side between lanes');
+  const along = (g, z) => g.belts.filter(b => Math.abs(b[1] - z) < 0.05 && Math.abs(b[3] - z) < 0.05).reduce((t, b) => t + Math.abs(b[2] - b[0]), 0);
+  near(along(S.queueGeometry(snake), 0.6), 10, 0.7, 'the shared belt between lanes 1 and 2 runs the whole lane');
+  // an L with the right-hand side of its first stretch open (it runs along kiosks): no belt there, the other side stays
+  const L = { id: 'QO', x: 0, z: 0, rot: 0, L: 1, lanes: 1, w: 1.2, path: [[0, 0], [10, 0], [10, 6]] };
+  const closed = S.queueGeometry(L), open = S.queueGeometry(Object.assign({}, L, { open: ['R1'] }));
+  assert.ok(along(closed, 0.6) > 8, 'closed: a belt on the right of stretch 1');
+  near(along(open, 0.6), 0, 0.01, 'open: no belt on the right of stretch 1');
+  near(along(open, -0.6), along(closed, -0.6), 0.01, 'open: the left side is unchanged');
+  const n = S.normalize(Object.assign(sample(), { queues: [Object.assign({}, L, { kind: 'manual', open: ['R1', 'X9', 3] })] }));
+  assert.equal(n.queues[0].open, undefined, 'a list with unknown sides is dropped as a whole');
+});
+
+// ---------------------------------------------------------------- required checks (code review 2026-12-13)
+test('a required check with no queue for some passengers is a layout error, and a run reports who skipped it', () => {
+  const errs = s => S.analyze(s).warnings.filter(w => w.level === 'error').map(w => w.msg);
+  assert.deepEqual(errs(sample()), [], 'the sample covers every check');
+  const noSec = sample(); noSec.queues = noSec.queues.filter(q => q.kind !== 'security');
+  assert.ok(errs(noSec).some(m => /departing passengers .* to Security/.test(m)), 'no security queue');
+  const euOnly = sample(); euOnly.queues = euOnly.queues.filter(q => q.kind !== 'passport'); // EU booths and e-gates only
+  const m = errs(euOnly); assert.ok(m.some(x => /departing non-EU passengers/.test(x)) && m.some(x => /arriving non-EU passengers/.test(x)), 'non-EU passengers have no booth: ' + m.join(' | '));
+  const noE = sample(); noE.queues = noE.queues.filter(q => q.kind !== 'egate' || q.level); // e-gate queue gone: EU passengers still have booths
+  assert.ok(!errs(noE).some(x => /EU passengers/.test(x) && !/non-EU/.test(x)), 'EU passengers fall back to booths');
+  const oneAl = sample(); const sq = oneAl.queues.filter(q => q.kind === 'security'); for (const q of sq) q.airlines = ['A'];
+  assert.ok(errs(oneAl).some(x => /Security/.test(x) && /\bB\b/.test(x) && !/\bA,/.test(x)), 'security for one airline only names the others');
+  // the run: passengers who skip security are counted and head the problem list
+  noSec.flights = noSec.flights.slice(0, 3); noSec.arrivals = [];
+  const sim = S.create(noSec, { batch: true }); sim.runUntil(sim.t1, 1e9);
+  const pr = sim.problemList(), r = sim.results();
+  assert.equal(pr[0].type, 'skip', 'skipping a check is the worst problem');
+  assert.ok(r.skippedSteps['security:dep'] > 0, 'the results count them');
+  assert.equal(r.skippedSteps['security:dep'], pr[0].value);
+});
+
 test('a terminal where every queue is drawn by hand runs cleanly', () => {
   const s = sample(); s.params.demandScale = 0.5; s.flights = s.flights.slice(0, 8);
   for (const q of s.queues) q.path = S.queueToPath(q);

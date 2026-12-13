@@ -2,6 +2,34 @@
 
 Versions before the first public release are build numbers. From the first release, releases are named R1, R1.1, R2, … and each names the build it was made from (see README).
 
+## v5.11.0 — 2026-12-13
+Drawing aids for walls, paths and queues, one belt between the lanes of a drawn snake, and pictures in the README.
+
+New
+- **Drawing aids.** While you draw a wall, path or queue, or drag a corner of a wall or queue, the plan shows the length of the piece and its angle (or the corner it makes) next to the pointer, and a length on every piece already placed. The next corner snaps:
+  - across, up and down, or at 45°;
+  - square to the last piece;
+  - parallel or square to walls, paths and queues nearby;
+  - to the same length as an earlier piece;
+  - for queues, one or two lane widths from the last line;
+  - in line with a corner.
+  Dashed guide lines show what it snapped to, and a second label says why. Hold Shift for 45° steps only, Alt to draw freely on the grid.
+- **One belt between lanes.** Where two stretches of a drawn queue run side by side (a snake), they now share one belt line instead of two close together. The posts and belts in 3D, on the plan and on drawings follow.
+- **Open sides.** A drawn queue's card has *Belts along each stretch*: untick the left or right side of a stretch that runs along kiosks, desks or a wall, and no belt is drawn there. This changes only what is drawn; people still keep to the lane.
+- **Equipment in the queue card**: the number of posts and belts and the metres of belt, with posts at most 2.4 m apart (2–3 m is the usual spacing for 3.5–3.9 m belts). Lanes under 1.2 m get a note that they are tight for wheelchairs, trolleys and luggage.
+- **The README shows the app**: a short moving picture of the check-in hall in 3D and four screenshots, all from the sample terminal. `node tools/readme-shots.mjs` takes them again.
+
+From the code review of 13 December 2026
+- **No more silent skipping of required checks.** When no queue takes a passenger for check-in, APV, security, passport control, the one-way gate, customs or boarding, the run now records it: *Problems* lists it first ("Security: 693 departing passengers found no queue that would take them and went on without this step…", with the airlines and EU or non-EU), and the results carry `skippedSteps`. *Check layout* reports it beforehand as an error: no security queue, a queue limited to some airlines, or non-EU passengers on a non-Schengen flight with only EU booths or e-gates. Runs where everyone is served are unchanged (the sample runs byte-identically).
+- **CI keys:** a job that installs or runs a pull request's code no longer holds an API key or a write token. The automatic fix runs only for main. The review runs main's copy of its script and reads the pull request only as a diff. Each key goes to the one step that needs it.
+- **The sync token goes only over https** (plain http only to a server on this computer), and the app refuses an http address when you save it. The desktop app keeps the token encrypted by the system's key store (Windows DPAPI, macOS Keychain), and the settings file is readable by its owner only. A token saved by an older version is encrypted at the next start.
+- **Runs must belong to a saved version of their project**: the project library refuses a run that points at a missing version or at one from another project.
+- **Several windows:** menu items act on the window in front, open and save dialogs open over the window that asked, and each window saves its own size.
+- The desktop app's file handler checks paths by folder, not by text prefix.
+
+Fixed
+- **The app test on GitHub's Windows machine** timed out pausing the simulation. At ×300 without a graphics card, the page took over 30 s to answer the click. The simulation takes at most 30 ms of a frame, but drawing one frame there can take seconds. The test now allows 2 minutes, says how long frames take while playing, and fails if the pause takes over 60 s. It no longer forces the click.
+
 ## v5.10.0 — 2026-12-13
 The app now follows the design guidelines (colours, font, logo, reports and drawings).
 

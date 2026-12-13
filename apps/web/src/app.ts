@@ -1100,7 +1100,7 @@ canvas.addEventListener('pointerdown', (ev: any) => {
   if (panNow) { drag = { mode: 'pan', x: ev.clientX, y: ev.clientY, moved: 0 }; canvas.style.cursor = 'grabbing'; return; }
   // Simulate: the layout is locked; a click selects a unit to see how it runs, a drag pans
   if (store.mode === 'sim') { drag = { mode: 'pan', x: ev.clientX, y: ev.clientY, moved: 0, click: true, w }; return; }
-  if (store.drawMode) { drawClick(w, ev.detail >= 2); return; }
+  if (store.drawMode) { drawClick(drawAssist(w, ev).p, ev.detail >= 2, true); return; }
   if (store.tool === 'measure') { const p = (!ev.altKey && featureSnap(w)) || snapW(w); store.measure = { a: p, b: p }; drag = { mode: 'measure', moved: 0 }; return; }
   if (store.tool === 'dimension') { const p = (!ev.altKey && featureSnap(w)) || snapW(w); store.measure = { a: p, b: p, dim: true }; drag = { mode: 'measure', moved: 0, dim: true }; return; }
   if (store.view === 'plan') { const nq = linkNodeAt(w); if (nq) { setSel({ type: 'queue', id: nq.id }); drag = { mode: 'link', q: nq, moved: 0 }; return; } }
@@ -1144,15 +1144,14 @@ canvas.addEventListener('pointermove', (ev: any) => {
   if (drag.mode === 'wall') {
     const w = screenToWorld(ev), sn = v => store.snap ? Math.round(v / store.snap) * store.snap : v, o = drag.o;
     const fs: any = store.scn.dims.includes(o) ? featureSnap(w, o) : null;
-    if (drag.vi >= 0) o.points[drag.vi] = fs ? fs.slice() : [+sn(w[0]).toFixed(2), +sn(w[1]).toFixed(2)];
+    if (drag.vi >= 0) { if (fs) o.points[drag.vi] = fs.slice(); else { drag.ast = cornerAssist(o.points, drag.vi, w, ev, o, 0); o.points[drag.vi] = drag.ast.p; } }
     else { const ddx = sn(w[0] - drag.start[0]), ddz = sn(w[1] - drag.start[1]); o.points = drag.orig.map(p => [+(p[0] + ddx).toFixed(2), +(p[1] + ddz).toFixed(2)]); }
     drag.moved++; liveLayout(); return;
   }
   if (drag.mode === 'link') { const w = screenToWorld(ev), g = store.ana.geo[drag.q.id]; if (w && g) buildLinks([g.exit[0], g.exit[1], w[0], w[1]]); drag.moved++; return; }
   if (drag.mode === 'qvert') {
     const w = screenToWorld(ev), sn = v => store.snap ? Math.round(v / store.snap) * store.snap : v, o = drag.o;
-    let p = [sn(w[0]), sn(w[1])]; const nb = o.path[drag.vi - 1] || o.path[drag.vi + 1];
-    if (ev.shiftKey && nb) { const a = S.tf(o, nb[0], nb[1]), dx = p[0] - a[0], dz = p[1] - a[1], ang = Math.round(Math.atan2(dz, dx) / (Math.PI / 4)) * Math.PI / 4, l = Math.hypot(dx, dz); p = [a[0] + Math.cos(ang) * l, a[1] + Math.sin(ang) * l]; }
+    drag.ast = cornerAssist(o.path.map(q => S.tf(o, q[0], q[1])), drag.vi, w, ev, o, Math.max(0.6, o.w)); const p = drag.ast.p;
     const l = S.toLocal(o, p[0], p[1]); o.path[drag.vi] = [+l[0].toFixed(2), +l[1].toFixed(2)]; drag.moved++; liveLayout(); return;
   }
   if (drag.mode === 'pan') { plan.cx -= dx / plan.zoom; plan.cz -= dy / plan.zoom; drag.x = ev.clientX; drag.y = ev.clientY; drag.moved += Math.abs(dx) + Math.abs(dy); updatePlanCam(); }
@@ -1165,6 +1164,12 @@ canvas.addEventListener('pointermove', (ev: any) => {
   else if (drag.mode === 'opan') { const k = orbit.dist / 700, c = Math.cos(orbit.yaw), s = Math.sin(orbit.yaw); orbit.tx -= (dx * c + dy * s) * k; orbit.tz -= (-dx * s + dy * c) * k; drag.x = ev.clientX; drag.y = ev.clientY; drag.moved += Math.abs(dx) + Math.abs(dy); }
   else if (drag.mode === 'look' && !document.pointerLockElement) { walk.yaw -= dx * 0.004; walk.pitch = Math.max(-1.3, Math.min(1.3, walk.pitch - dy * 0.004)); drag.x = ev.clientX; drag.y = ev.clientY; }
 });
+// dragging one corner of a wall, path or drawn queue: the aids, measured from the corner before it (or after, for the first)
+function cornerAssist(P, vi, w, ev, skip, lane) {
+  const prev = P[vi - 1] || P[vi + 1], pp = vi > 0 ? P[vi - 2] : P[vi + 2], prevDir = prev && pp ? [prev[0] - pp[0], prev[1] - pp[1]] : null;
+  const own = P.filter((_, i) => i !== vi);
+  const r: any = assistPt(w, prev, { own: own.concat([prev]), skip, lane, alt: ev.altKey, shift: ev.shiftKey, prevDir }); r.P = P; r.vi = vi; return r;
+}
 // ---- drawing freeform walls: click corners, double-click or Enter to finish, Esc to cancel
 const drawGroup = new THREE.Group(); scene.add(drawGroup);
 function drawRefresh(hover?) {
@@ -1186,6 +1191,63 @@ function snapPt(w, prev, shift) {
   const sn = v => store.snap ? Math.round(v / store.snap) * store.snap : v; let p = [sn(w[0]), sn(w[1])];
   if (prev && shift) { const dx = p[0] - prev[0], dz = p[1] - prev[1], a = Math.round(Math.atan2(dz, dx) / (Math.PI / 4)) * Math.PI / 4, l = Math.hypot(dx, dz); p = [prev[0] + Math.cos(a) * l, prev[1] + Math.sin(a) * l]; } // Shift: 45° steps
   return [+p[0].toFixed(2), +p[1].toFixed(2)];
+}
+// ---- drawing aids: where the next corner goes while drawing or dragging a corner, and why.
+// Snaps (strongest first): onto a corner of something already there; the line's direction to 0°, 45° and 90° and to
+// parallel or square to nearby lines; its length to the same length as another piece, to one lane width (queues) and to
+// the grid; and the corner in line with other corners. Alt draws freely (grid only); Shift keeps 45° steps as before.
+// What snapped is shown as dashed guide lines and in the label at the pointer.
+type Seg = [number[], number[]];
+const segLen = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+function nearbySegs(w, skip?): Seg[] {
+  const out: Seg[] = [], R = 25, near = (a, b) => { const dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz || 1e-9, t = Math.max(0, Math.min(1, ((w[0] - a[0]) * dx + (w[1] - a[1]) * dz) / L2)); return Math.hypot(w[0] - a[0] - t * dx, w[1] - a[1] - t * dz) < R; };
+  for (const o of store.scn.walls) if (o !== skip && lvOfO(o) === store.activeLv && !o.curve) for (let i = 1; i < o.points.length; i++) if (near(o.points[i - 1], o.points[i])) out.push([o.points[i - 1], o.points[i]]);
+  for (const o of store.scn.paths) if (o !== skip && lvOfO(o) === store.activeLv) for (let i = 1; i < o.points.length; i++) if (near(o.points[i - 1], o.points[i])) out.push([o.points[i - 1], o.points[i]]);
+  for (const q of store.scn.queues) if (q !== skip && lvOfO(q) === store.activeLv && S.isCustomQ(q)) { const P = q.path.map(p => S.tf(q, p[0], p[1])); for (let i = 1; i < P.length; i++) if (near(P[i - 1], P[i])) out.push([P[i - 1], P[i]]); }
+  return out.slice(0, 80);
+}
+function assistPt(w, prev, o: { own?: number[][]; skip?: any; lane?: number; alt?: boolean; shift?: boolean; prevDir?: number[] } = {}) {
+  const tol = 9 / plan.zoom, sn = v => store.snap ? Math.round(v / store.snap) * store.snap : v, guides: any[] = [], why: string[] = [];
+  const own = o.own || [], ownSegs: Seg[] = []; for (let i = 1; i < own.length; i++) ownSegs.push([own[i - 1], own[i]]);
+  const fin = (p) => ({ p: [+p[0].toFixed(2), +p[1].toFixed(2)], guides, why });
+  if (o.alt) return fin([sn(w[0]), sn(w[1])]);
+  // onto a corner that is already there (desks, units, belt posts, walls) or of this drawing
+  const corners = own.slice(0, -1); const fs = featureSnap(w, o.skip);
+  let best = null, bd = tol; for (const c of corners) { const d = segLen(c, w); if (d < bd) { bd = d; best = c; } }
+  if (best || fs) { const c = best || fs; why.push(best && segLen(best, own[0] || [NaN, NaN]) < 1e-6 ? 'closes the shape' : 'on a corner'); return fin(c); }
+  const refs = ownSegs.concat(nearbySegs(w, o.skip)), cornersAll = own.concat(refs.flatMap(r => r));
+  let p = [sn(w[0]), sn(w[1])];
+  if (prev && segLen(prev, w) > tol) {
+    const dx = w[0] - prev[0], dz = w[1] - prev[1], L = Math.hypot(dx, dz), ang = Math.atan2(dz, dx);
+    // directions to try: 0/45/90°, then parallel or square to the last piece and to nearby lines
+    const dirs: any[] = []; for (let k = 0; k < 8; k++) dirs.push({ a: k * Math.PI / 4, why: k % 2 ? '45°' : (k % 4 === 0 ? 'across' : 'up and down'), ax: true });
+    if (o.prevDir) { const a = Math.atan2(o.prevDir[1], o.prevDir[0]); for (const [d, t] of [[Math.PI / 2, 'square to the last piece'], [-Math.PI / 2, 'square to the last piece'], [Math.PI, 'back along the last piece']] as any[]) dirs.push({ a: a + d, why: t }); }
+    for (const r of refs) { const a = Math.atan2(r[1][1] - r[0][1], r[1][0] - r[0][0]); for (const d of [0, Math.PI]) dirs.push({ a: a + d, why: 'parallel', ref: r }); for (const d of [Math.PI / 2, -Math.PI / 2]) dirs.push({ a: a + d, why: 'square to a line', ref: r }); }
+    let pick = null, pd = Infinity;
+    for (const d of dirs) { let da = Math.abs(((ang - d.a) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI); const lat = L * Math.sin(Math.min(da, Math.PI / 2)); const lim = o.shift ? (d.ax ? Infinity : -1) : (d.ax ? Math.max(tol, L * 0.07) : tol * 0.8); if (lat <= lim && (lat < pd - 1e-9 || (Math.abs(lat - pd) < 1e-9 && d.ax))) { pd = lat; pick = d; } }
+    if (pick) {
+      const u = [Math.cos(pick.a), Math.sin(pick.a)]; let l = dx * u[0] + dz * u[1], lw = '';
+      // length: same as another piece, one lane width (queues), in line with a corner, or the grid
+      const lens: any[] = ownSegs.map((sg, i) => ({ v: segLen(sg[0], sg[1]), why: 'same length as piece ' + (i + 1), seg: sg }));
+      if (o.lane) lens.push({ v: o.lane, why: 'one lane width' }, { v: o.lane * 2, why: 'two lane widths' });
+      let lb = null, ld = tol; for (const c of lens) { const d = Math.abs(l - c.v); if (c.v > 0.2 && d < ld) { ld = d; lb = c; } }
+      if (lb) { l = lb.v; lw = lb.why; if (lb.seg) guides.push({ a: lb.seg[0], b: lb.seg[1], kind: 'len' }); }
+      else {
+        let ab = null, ad = tol; for (const c of cornersAll) for (const k of [0, 1]) { if (Math.abs(u[k]) < 0.2) continue; const t = (c[k] - prev[k]) / u[k], d = Math.abs(t - l); if (t > 0.1 && d < ad) { ad = d; ab = { t, c }; } }
+        if (ab) { l = ab.t; lw = 'in line with a corner'; guides.push({ a: ab.c, b: [prev[0] + u[0] * l, prev[1] + u[1] * l], kind: 'align' }); }
+        else if (store.snap) l = Math.round(l / store.snap) * store.snap;
+      }
+      p = [prev[0] + u[0] * l, prev[1] + u[1] * l];
+      if (pick.why) why.push(pick.why); if (lw) why.push(lw);
+      if (pick.ref) guides.push({ a: pick.ref[0], b: pick.ref[1], kind: 'par' });
+      guides.push({ a: prev, b: [prev[0] + u[0] * (l + 3 / plan.zoom * 20), prev[1] + u[1] * (l + 3 / plan.zoom * 20)], kind: 'dir' });
+      return fin(p);
+    }
+  }
+  // no direction: the corner in line (across or down) with another corner
+  for (const k of [0, 1]) { let cb = null, cd = tol; for (const c of cornersAll) { const d = Math.abs(c[k] - w[k]); if (d < cd) { cd = d; cb = c; } } if (cb) { p[k] = cb[k]; why.push('in line with a corner'); guides.push({ a: cb, b: null, kind: 'align', k }); } }
+  for (const g of guides) if (g.b === null) g.b = p.slice();
+  return fin(p);
 }
 // curved walls: stored as many short straight pieces (one about every half metre), so the simulation needs nothing new;
 // the wall remembers its shape (o.curve) so an oval can be resized and the wall moves as one piece
@@ -1220,12 +1282,19 @@ function curveDraft(d, hover) {
 export function startDraw(kind, shape?) {
   if (store.view !== 'plan') { setView('plan'); fitPlan(); }
   store.drawMode = { kind, shape: shape || null, points: [], w: kind === 'queue' ? 1.2 : 0 }; setSel(null); setToolUI(kind === 'queue' ? 'queue' : kind === 'path' ? 'path' : 'wall');
-  const h = $('help'); h.style.display = 'block'; h.textContent = kind === 'path' ? 'Click from where people leave the desks or units, then each corner of the way they should walk · double-click or Enter to finish · Esc cancels' : kind === 'queue' ? 'Click where people join the queue, then click each corner along the lane, ending at the counters · Shift keeps 45° angles · Esc cancels' : 'Click to place the first corner · Shift keeps 45° angles · Esc cancels';
+  const h = $('help'); h.style.display = 'block'; h.textContent = kind === 'path' ? 'Click from where people leave the desks or units, then each corner of the way they should walk · double-click or Enter to finish · Esc cancels' : kind === 'queue' ? 'Click where people join the queue, then each corner along the lane, ending at the counters · lines snap to 0°, 45° and 90°, to parallel lines, one lane apart and to equal lengths · Alt draws freely · Esc cancels' : 'Click to place the first corner · lines snap to 0°, 45° and 90°, to parallel lines, equal lengths and corners in line · Alt draws freely · Esc cancels';
   if (shape === 'arc') h.textContent = 'Curved wall: click where it starts, where it ends, then a point the curve passes through · Esc cancels';
   if (shape === 'oval') h.textContent = 'Round or oval wall: click the centre, then click to set its size (hold Shift for a circle) · Esc cancels';
 }
-function drawClick(w, dbl) {
-  const p = snapPt(w, store.drawMode.points[store.drawMode.points.length - 1], store.drawMode.shift);
+// the drawing aids for the next corner of what is being drawn (mouse only; points given in code are used as they are)
+function drawAssist(w, ev) {
+  const d = store.drawMode, P = d.points, prev = P[P.length - 1];
+  if (d.shape) { const p = snapPt(w, prev, ev.shiftKey); d.ast = { p, guides: [], why: [] }; return d.ast; }
+  const prevDir = P.length >= 2 ? [prev[0] - P[P.length - 2][0], prev[1] - P[P.length - 2][1]] : null;
+  d.ast = assistPt(w, prev, { own: P, lane: d.kind === 'queue' ? d.w : 0, alt: ev.altKey, shift: ev.shiftKey, prevDir }); d.ast.w = w; return d.ast;
+}
+function drawClick(w, dbl, assisted?) {
+  const p = assisted ? w : snapPt(w, store.drawMode.points[store.drawMode.points.length - 1], store.drawMode.shift);
   if (dbl) { finishDraw(); return; }
   const last = store.drawMode.points[store.drawMode.points.length - 1];
   if (!last || Math.hypot(p[0] - last[0], p[1] - last[1]) > 0.05) store.drawMode.points.push(p);
@@ -1261,9 +1330,10 @@ function finishDraw() {
   store.scn.walls.push(w); store.sel = { type: 'wall', id: w.id }; store.multi = [store.sel]; commit('layout', { noUndo: true }); toast('Wall added · drag a corner to reshape it, or the wall to move it');
 }
 export function cancelDraw() { store.drawMode = null; drawRefresh(); $('help').style.display = 'none'; setToolUI(store.tool); }
-canvas.addEventListener('mousemove', (ev: any) => { if (store.drawMode) { store.drawMode.shift = ev.shiftKey; drawRefresh(snapPt(screenToWorld(ev), store.drawMode.points[store.drawMode.points.length - 1], ev.shiftKey)); } });
+canvas.addEventListener('mousemove', (ev: any) => { if (store.drawMode) { store.drawMode.shift = ev.shiftKey; drawRefresh(drawAssist(screenToWorld(ev), ev).p); } });
 canvas.addEventListener('pointerup', (ev: any) => {
   if (!drag) return;
+  drag.ast = null;
   setToolUI(store.tool);
   if (drag.mode === 'measure') {
     const len = Math.hypot(store.measure.b[0] - store.measure.a[0], store.measure.b[1] - store.measure.a[1]);
@@ -1776,8 +1846,13 @@ const ovl = $('ovl'), og = ovl.getContext('2d');
 const UF = () => units === 'ft' ? 0.3048 : 1;
 export function fmtLen(m) { const v = m / UF(); return (Math.abs(v) < 10 ? v.toFixed(2) : Math.abs(v) < 100 ? v.toFixed(1) : Math.round(v)) + ' ' + units; }
 function w2s(x, z, W, H) { return [W / 2 + (x - plan.cx) * plan.zoom, H / 2 + (z - plan.cz) * plan.zoom]; }
+function planRight() { // right edge of the plan that the side panel does not cover, in overlay pixels
+  const o = ovl.getBoundingClientRect(), r = document.getElementById('right')?.getBoundingClientRect();
+  return r && r.width && r.left > o.left ? Math.min(o.width, r.left - o.left) : o.width;
+}
 function pill(x, y, text, bg, fg?) {
   og.font = '600 11px Manrope, system-ui, sans-serif'; const w = og.measureText(text).width + 10;
+  x = Math.max(w / 2 + 4, Math.min(planRight() - w / 2 - 4, x)); // keep it on the visible plan, clear of the right panel
   og.fillStyle = bg || '#101418'; og.beginPath(); og.roundRect(x - w / 2, y - 9, w, 18, 5); og.fill(); og.fillStyle = fg || '#fff'; og.textAlign = 'center'; og.textBaseline = 'middle'; og.fillText(text, x, y + 0.5);
 }
 function dimLine(a, b, off, text) { // dimension line between two screen points, offset to one side
@@ -1792,7 +1867,7 @@ function featureSnap(w, skip?) {
   if (!w) return null; const tol = 10 / plan.zoom; let best = null, bd = tol;
   const test = p => { const d = Math.hypot(p[0] - w[0], p[1] - w[1]); if (d < bd) { bd = d; best = [+(+p[0]).toFixed(3), +(+p[1]).toFixed(3)]; } };
   for (const t of ['counter', 'kiosk', 'station', 'venue', 'object', 'zone', 'queue', 'connector']) for (const o of coll(t)) { if (t === 'connector' ? (o.from !== store.activeLv && o.to !== store.activeLv) : lvOfO(o) !== store.activeLv) continue; if (t === 'queue' && S.isCustomQ(o)) continue; S.rectCorners(o, objRect(t, o)).forEach(test); }
-  for (const q of store.scn.queues) if (lvOfO(q) === store.activeLv && store.ana.geo[q.id]) store.ana.geo[q.id].posts.forEach(test);
+  for (const q of store.scn.queues) if (q !== skip && lvOfO(q) === store.activeLv && store.ana.geo[q.id]) store.ana.geo[q.id].posts.forEach(test);
   for (const c of [store.scn.walls, store.scn.paths, store.scn.dims]) for (const o of c) if (o !== skip && lvOfO(o) === store.activeLv) o.points.forEach(test);
   return best;
 }
@@ -1826,6 +1901,28 @@ function drawOverlay() {
       og.stroke();
     }
     og.restore();
+  }
+  // drawing aids: guide lines, the length of every piece drawn so far, and the piece under the pointer with what it snapped to
+  const ast = store.drawMode ? store.drawMode.ast : drag && drag.ast;
+  if (store.drawMode && !store.drawMode.shape) { const P = store.drawMode.points; for (let k = 1; k < P.length; k++) dimLine(w2s(P[k - 1][0], P[k - 1][1], W, H), w2s(P[k][0], P[k][1], W, H), 16, fmtLen(segLen(P[k - 1], P[k]))); }
+  if (ast) {
+    og.save(); og.setLineDash([5, 4]); og.lineWidth = 1.2;
+    for (const g of ast.guides) { if (!g.a || !g.b) continue; const a = w2s(g.a[0], g.a[1], W, H), b = w2s(g.b[0], g.b[1], W, H); og.strokeStyle = g.kind === 'dir' ? 'rgba(31,111,178,.6)' : '#c2410c'; og.beginPath(); og.moveTo(a[0], a[1]); og.lineTo(b[0], b[1]); og.stroke(); }
+    og.restore();
+    const P = store.drawMode ? store.drawMode.points : ast.P, vi = store.drawMode ? P.length : ast.vi, prev = P[vi - 1] || (!store.drawMode && P[vi + 1]), next = !store.drawMode && vi > 0 && P[vi + 1];
+    const sp = w2s(ast.p[0], ast.p[1], W, H); og.strokeStyle = '#c2410c'; og.lineWidth = 1.5; og.beginPath(); og.arc(sp[0], sp[1], 4, 0, Math.PI * 2); og.stroke();
+    if (next) dimLine(sp, w2s(next[0], next[1], W, H), 16, fmtLen(segLen(ast.p, next)));
+    if (prev && segLen(prev, ast.p) > 0.05) {
+      const pp = store.drawMode ? P[vi - 2] : (P[vi - 1] ? P[vi - 2] : P[vi + 2]);
+      let ang;
+      if (pp) { const u = [prev[0] - pp[0], prev[1] - pp[1]], v = [ast.p[0] - prev[0], ast.p[1] - prev[1]]; ang = Math.round(Math.acos(Math.max(-1, Math.min(1, -(u[0] * v[0] + u[1] * v[1]) / (Math.hypot(u[0], u[1]) * Math.hypot(v[0], v[1]) || 1)))) * 180 / Math.PI) + '° corner'; }
+      else ang = ((Math.round(Math.atan2(-(ast.p[1] - prev[1]), ast.p[0] - prev[0]) * 180 / Math.PI) + 360) % 360) + '°';
+      const t1 = `${fmtLen(segLen(prev, ast.p))} · ${ang}`, t2 = ast.why.join(' · ');
+      og.font = '600 11px Manrope, system-ui, sans-serif'; const pw = Math.max(og.measureText(t1).width, t2 ? og.measureText(t2).width : 0) + 10;
+      const px = sp[0] + 14 + pw / 2 + 8 > planRight() ? sp[0] - 14 - pw / 2 : sp[0] + 14 + pw / 2; // labels flip to the left near the panel
+      pill(px, sp[1] - 18, t1, '#101418');
+      if (t2) pill(px, sp[1] + 2, t2, '#c2410c');
+    }
   }
   // selection dimensions
   const list = selList();

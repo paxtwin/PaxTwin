@@ -8,6 +8,9 @@
 # opens a pull request for a person to review; it never pushes to main (needs the ANTHROPIC_API_KEY secret).
 # Every pull request, and every push to main, also gets a code review from another AI, OpenAI's (needs the
 # OPENAI_API_KEY secret; the model is the OPENAI_MODEL repository variable). Steps whose key is missing are skipped.
+# Keys: a job that installs or runs a pull request's code never holds a key or a write token. The automatic fix runs
+# only for main (code already merged), and the review runs main's copy of its script and reads the pull request's
+# change only as text. Each key is given to the one step that needs it.
 name: CI
 
 # Free plan: 2,000 minutes a month for private repositories, Windows minutes count double; so one run per commit, and
@@ -119,7 +122,8 @@ jobs:
   fix:
     name: Claude fixes a failure
     needs: [test, build-windows]
-    if: failure() && !startsWith(github.head_ref || github.ref_name, 'claude/ci-fix-')
+    # only for code already on main (or a run started by hand): a pull request's code never runs next to the key
+    if: failure() && github.event_name != 'pull_request' && !startsWith(github.ref_name, 'claude/ci-fix-')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -128,11 +132,12 @@ jobs:
       actions: read
       id-token: write
     env:
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       CHROME: none   # use Playwright's own Chromium, the same browser as local runs
     steps:
       - name: Is there a key?
         id: key
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           if [ -n "$ANTHROPIC_API_KEY" ]; then echo "ok=1" >> "$GITHUB_OUTPUT"; else echo "No ANTHROPIC_API_KEY secret: skipping the automatic fix."; fi
       - uses: actions/checkout@v4
@@ -178,43 +183,50 @@ jobs:
 
   review:
     name: Code review by OpenAI
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    # pull requests from forks get no key anyway; skip them instead of failing
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     continue-on-error: true
     permissions:
-      contents: write
-      pull-requests: write
+      contents: write        # commit comments on main
+      pull-requests: write   # the comment on a pull request
     env:
-      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
-      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Is there a key?
         id: key
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
           if [ -n "$OPENAI_API_KEY" ]; then echo "ok=1" >> "$GITHUB_OUTPUT"; else echo "No OPENAI_API_KEY secret: skipping the review."; fi
+      # the script and the rules come from the base branch (trusted); the pull request's change is only read as a diff
       - uses: actions/checkout@v4
         if: steps.key.outputs.ok
         with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.sha }}
           fetch-depth: 0
       - uses: actions/setup-node@v4
         if: steps.key.outputs.ok
         with:
           node-version: 22
-      - name: Review and post it
+      - name: Review
         if: steps.key.outputs.ok
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
         run: |
-          if [ "${{ github.event_name }}" = pull_request ]; then
-            base=${{ github.event.pull_request.base.sha }}; head=${{ github.event.pull_request.head.sha }}
-          else
-            base=${{ github.event.before }}; head=$GITHUB_SHA
-            git cat-file -e "$base" 2>/dev/null || base=$(git rev-parse "$head~1")
-          fi
-          node tools/ai-review.mjs "$base" "$head" > review.md
+          if [ -n "$PR" ]; then git fetch --no-tags origin "+refs/pull/$PR/head:refs/remotes/pr/head"; fi
+          base=$BASE; git cat-file -e "$base" 2>/dev/null || base=$(git rev-parse "$HEAD~1")
+          node tools/ai-review.mjs "$base" "$HEAD" > review.md
           cat review.md >> "$GITHUB_STEP_SUMMARY"
-          if [ "${{ github.event_name }}" = pull_request ]; then
-            gh pr comment ${{ github.event.pull_request.number }} --body-file review.md
-          else
-            gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/comments" -F body=@review.md > /dev/null
-          fi
+      - name: Post it
+        if: steps.key.outputs.ok
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if [ -n "$PR" ]; then gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file review.md
+          else gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/comments" -F body=@review.md > /dev/null; fi

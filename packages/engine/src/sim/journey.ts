@@ -1,5 +1,5 @@
 // Terminal flow engine — the route through the checks, waiting, venues, toilets, exit paths, missed flights.
-import { edgeScore } from '../catalogue';
+import { KIND_NAMES, edgeScore } from '../catalogue';
 import { formation, inRect, nearestZone } from '../geometry';
 import { CELL } from '../grid';
 import { Sim } from './core';
@@ -57,6 +57,14 @@ Sim.prototype.canReach = function (p, q) {
   this.unreachable(p, q); return false;
 };
 // remembered once per queue, shown with the problems found
+// steps a passenger must not leave out: when no queue takes them, the run records it as a problem
+const REQUIRED_STEPS = { manual: 1, bp: 1, apv: 1, security: 1, passport: 1, oneway: 1, customs: 1, board: 1 };
+Sim.prototype.skippedStep = function (p, kind) {
+  const u = this.prob.skip || (this.prob.skip = {}), key = kind + (p.arr ? ':arr' : ':dep');
+  const e = u[key] || (u[key] = { key: 'skip:' + key, type: 'skip', id: key, name: KIND_NAMES[kind] || kind, kind, arr: !!p.arr, lv: p.lv, x: p.x, z: p.z, r: 12, t0: this.t, t1: this.t, peakT: this.t, value: 0, unit: 'passengers', who: {} });
+  e.value += p.size; e.t1 = this.t;
+  const w = (kind === 'passport' ? (p.eu ? 'EU ' : 'non-EU ') : '') + 'of airline ' + (p.al || '?'); e.who[w] = (e.who[w] || 0) + p.size;
+};
 Sim.prototype.unreachable = function (p, q) {
   const u = this.prob.unreach || (this.prob.unreach = {});
   const e = u[q.o.id] || (u[q.o.id] = { key: 'unreach:' + q.o.id, type: 'unreach', id: q.o.id, name: q.o.name || q.o.id, kind: q.kind, lv: q.lv, x: q.g.entry[0], z: q.g.entry[1], r: 12, t0: this.t, t1: this.t, peakT: this.t, value: 0, unit: 'passengers' });
@@ -84,6 +92,7 @@ Sim.prototype.nextStage = function (p) {
     }
     if (kind === 'passport' && p.egate && !p.egateFailed) { p.egateFailed = true; p.stage--; return this.nextStage(p); }
     if (kind === 'manual' || kind === 'bp') p.unserved = true;
+    if (REQUIRED_STEPS[kind]) this.skippedStep(p, kind); // a required check nobody could do: say so in the problems
     return this.nextStage(p); // nothing serves this step: skip it
   }
   p.q = q; p.state = 'walk'; p.goal = 'queue';

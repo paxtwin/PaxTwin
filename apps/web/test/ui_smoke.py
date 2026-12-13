@@ -183,7 +183,25 @@ async def main():
         qid = await E("__app.drawQueue([[150,40],[160,40],[160,41.2],[150,41.2],[150,42.4],[162,42.4]])"); await pg.wait_for_timeout(600)
         q = await E(f"__app.scn.queues.find(q=>q.id==='{qid}')")
         check('queue drawn by hand', await E('__app.scn.queues.length') == qn + 1 and q and len(q['path']) == 6 and await E(f"__app.ana.caps['{qid}'].pax") > 20 and await E("__app.sim.G('L0').isBlocked(155,41.2)"), str(q and q.get('path')))
+        # its card: equipment to order, and a side of a stretch left open (along kiosks or a wall) drops those belts
+        await E(f"__app.select('queue', '{qid}')"); await pg.wait_for_timeout(300)
+        b0 = await E(f"__app.geo['{qid}'].belts.length"); card = await E("document.getElementById('p-insp').innerText")
+        await pg.click('details.qopen summary'); await pg.uncheck('input[data-qopen=L1]'); await pg.wait_for_timeout(400)
+        b1 = await E(f"__app.geo['{qid}'].belts.length")
+        check('queue card lists the posts and belts, and a stretch side can be left open', 'Equipment:' in card and 'posts' in card and await E(f"JSON.stringify(__app.scn.queues.find(q=>q.id==='{qid}').open)") == '["L1"]' and b1 < b0, f'belts {b0} -> {b1}')
+        await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(300)
         await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(500)
+        # drawing with the mouse: a corner a little off square snaps to 90°, and the length pill shows on the plan
+        await E("__app.setSel(null); __app.lookAt(155, 50, 20)"); await E("__app.setTool('queue')"); await pg.wait_for_timeout(300)
+        qn = await E('__app.scn.queues.length')
+        for (x, z) in [(150, 50), (158, 50.35), (158.3, 54)]:
+            sx, sy = await E(f"(({S2}))({x}, {z})"); await pg.mouse.move(sx, sy, steps=3); await pg.mouse.click(sx, sy); await pg.wait_for_timeout(150)
+        await pg.keyboard.press('Enter'); await pg.wait_for_timeout(500)
+        mq = await E("__app.scn.queues[__app.scn.queues.length-1]")
+        pth = mq and mq.get('path') or []
+        check('drawing with the mouse snaps corners square', await E('__app.scn.queues.length') == qn + 1 and len(pth) == 3 and abs(pth[1][1] - pth[0][1]) < 1e-6 and abs(pth[2][0] - pth[1][0]) < 1e-6, str(pth))
+        if await E('__app.scn.queues.length') == qn + 1: await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(500)
+        await E("__app.setTool('select')")
         await E("__app.select('queue', __app.scn.queues[0].id)"); await pg.wait_for_timeout(300)
         cap0 = await E("__app.ana.caps[__app.scn.queues[0].id].pax")
         await pg.click('button[data-act=shape]'); await pg.wait_for_timeout(600)

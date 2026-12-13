@@ -6,11 +6,22 @@ That means the state line, the decisions, the priorities and anything else that 
 
 This file is internal: it stays in the private repository and is left out of the public copy (see *Going public*).
 
-## State (last updated 2026-12-13, build 5.10.0; AGPL-3.0; server in its own repository; GitHub tests the compiled Windows app; bugs and roadmap are GitHub issues)
+## State (last updated 2026-12-13, build 5.11.0; AGPL-3.0; server in its own repository; GitHub tests the compiled Windows app; bugs and roadmap are GitHub issues)
 - **Product:** PaxTwin, a passenger-flow simulator for small and regional airports (under about 2 million passengers a year).
   Its users are an airport's operations team, CEO and board. It runs in a browser, as an Electron desktop app with a local
   project library, and against an optional central server. The app, installer, workbook and docs now carry the name.
-- **Build 5.10.0** is the latest. The app follows the design system in paxtwin/internal `design/`: the real logo, mark,
+- **Build 5.11.0** is the latest. It adds drawing aids, one shared belt in drawn snakes, open sides and pictures in the README.
+  The drawing aids work while drawing walls, paths and queues and while dragging wall and queue corners: length and angle
+  at the pointer, lengths on placed pieces, and snapping. Snapping covers 0/45/90°, square to the last piece, parallel or
+  square to nearby lines, equal lengths, one or two lane widths, and in line with corners, with dashed guides and a
+  reason label. Alt draws freely; Shift gives 45° steps. Drawn snakes get one belt between lanes; each stretch side can be
+  left open (*Belts along each stretch*). The queue card lists posts, belts and metres of belt and warns under 1.2 m. The
+  README shows a 3D GIF and four screenshots of the sample (`tools/readme-shots.mjs`). It also takes up the code review of
+  13 December (paxtwin/internal `codereview-131226.md`): skipped required checks are reported, CI keys never sit next to
+  pull-request code, the sync token goes only over https and is kept encrypted, runs must point at a version of their
+  project, menus and dialogs follow the right window. Every suite passes: engine 70, core 13, browser 123, typecheck.
+  Engine results are byte-identical to 5.10.0 apart from the new, empty `skippedSteps` in the results.
+- **Build 5.10.0** was the one before. The app follows the design system in paxtwin/internal `design/`: the real logo, mark,
   favicon and app icon; Manrope served from the app's own files (no Google); the clock in HH:MM; "passengers" in full;
   "project" instead of "airport" on the start screen and in the File menu. Reports follow `reports.md` (fixed order, 8 key
   figures with median and range or "single run", method, provenance with the scenario SHA-256, the exact disclaimer, A4
@@ -60,6 +71,26 @@ This file is internal: it stays in the private repository and is left out of the
 | Domains | paxtwin.com, .eu, .net (registered). Not yet pointed anywhere. |
 
 ## Decisions
+- **2026-12-13: a required check with no queue is reported, not modelled differently.** Passengers who find no queue
+  for check-in, APV, security, passport, one-way gate, customs or boarding still go on (as before), but the run
+  records them (`prob.skip`, the *Problems* list, `results.skippedSteps`), and *Check layout* reports it beforehand as
+  an error, per airline and for EU and non-EU passengers. Stopping them instead would change results without telling
+  anyone why; a visible error says it. Steps from templates are not counted (they may be optional).
+- **2026-12-13: CI keys.** No job that installs or runs a pull request's code holds a key or a write token. The automatic
+  fix runs only for main; the OpenAI review runs main's script and reads the pull request as a diff only.
+- **2026-12-13: sync.** The token is sent only over https (http only to localhost); the desktop app stores it with
+  Electron's `safeStorage` (`tokenEnc`) and writes `settings.json` with mode 600. Scoped, expiring tokens are the
+  server's job (PaxTwin Backend Service).
+- **2026-12-13: run → version.** `saveRun` checks that the version exists and belongs to the project, in both stores.
+  Runs applied by sync are not checked (they may arrive before their version). No foreign key was added to the
+  SQLite table: SQLite cannot add one to an existing table without copying it.
+- **2026-12-13: belts of a drawn queue are drawing only.** `mergeBelts` in `geometry.ts` merges belts that run parallel
+  within 0.45 m (or 0.4 × lane width), on the centre line between them. `q.open` (for example `["R1"]`) lists stretch
+  sides with no belt: L or R as people walk, stretches numbered from 1 where people join. Neither changes the
+  simulation: people keep to the lane either way, so the sample runs byte-identically. Inserting or removing a corner
+  does not renumber `q.open` yet.
+- **2026-12-13: mouse drawing snaps by aids, the API does not.** `__app.drawQueue`, `drawPath` and `drawWall` keep
+  plain grid snapping, so tests and scripts place exactly the points they give.
 - **2026-12-13: the server is a separate private repository, paxtwin/PaxTwin-BackendService** (user's decision). It holds
   this repository as the git submodule `paxtwin/` and uses `packages/core`, `packages/store` and the engine from it as
   they are. **Shared storage:** the local SQLite library (`packages/store`) stays here under AGPL: every desktop app
@@ -230,6 +261,26 @@ nearly doubled missed flights. Always run `tools/compare_seeds.js` with 20 seeds
    gates and RiMEA.
 12. **Model gaps listed in the manual:** (#19) transfers, PRM assistance, delays, evacuation, landside traffic, and passengers who
     leave airside and come back through security.
+13. **Queues that feed a row of desks along their last stretch** (user's sketch, 2026-12-13). A snake whose last
+    stretch runs along the SBD desks, with an opening in the belt at each desk; people leave at the opening of the desk
+    that is free. Today people leave a drawn queue only at its end and walk from there, and the queue's area is blocked
+    for walking. Needs openings at desks on the plan and in the engine, a 20-seed comparison, and a check that
+    `q.open` is renumbered when corners are added or removed.
+14. **Plan labels grow with the zoom** and cover the plan when zoomed in (seen while taking the README pictures).
+    Cap their size on screen.
+15. **User manual:** add the drawing aids, open stretch sides and the equipment line (the manual is kept outside this
+    repository).
+16. **Code review of 13 December, still open** (paxtwin/internal `codereview-131226.md`):
+    - SheetJS (`xlsx` 0.18.5) has two known flaws when reading a crafted spreadsheet (prototype pollution, slow
+      regular expressions); fixed versions (0.20.x) are published only on cdn.sheetjs.com, which this session could not
+      reach. Update the vendored copy and the web version's link.
+    - The other 11 audit warnings are in the Windows build tools (electron-builder and its tar, glob, minimatch); they
+      are not in the app. `npm audit fix` would also pull in TypeScript 7: upgrade electron-builder on purpose instead.
+    - No multi-window test yet (open a second window, check a menu action reaches the window in front).
+    - The browser checks on GitHub still do not block the exe (the user's decision); the review asks to make them a
+      release gate.
+    - Server: PaxTwin Backend Service now answers 404/400 when an uploaded run names a missing version or one from
+      another project (not committed yet). Run its test after moving its submodule to this build.
 
 ## Rules the code keeps
 - **Deterministic engine.** One seeded random stream (mulberry32). Anything that must not change who the passengers are

@@ -3,9 +3,9 @@
 // browser cannot do: native file dialogs, a local project library (SQLite), whole-day runs in a separate
 // process, and optional sync with the central server.
 
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell, utilityProcess } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, safeStorage, shell, utilityProcess } from 'electron';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync } from 'node:fs';
-import { join, normalize } from 'node:path';
+import { isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { SyncClient, summarize, type Results, type Scenario, type SyncConfig, type SyncState } from '@paxtwin/core';
 import { SqliteStore } from '@paxtwin/store';
@@ -38,28 +38,43 @@ let win: BrowserWindow | null = null;
 let store: SqliteStore;
 let sync: SyncClient;
 const settingsFile = () => join(app.getPath('userData'), 'settings.json');
-type Settings = { sync?: SyncConfig | null; syncState?: SyncState; window?: { w: number; h: number } };
+// The sync token is kept encrypted by the operating system's key store (Windows DPAPI, macOS Keychain, Linux secret
+// service) where there is one (tokenEnc); a plain token from an older version is encrypted at the next start. The file
+// itself is readable by its owner only.
+type StoredSync = { url: string; every: number; token?: string; tokenEnc?: string };
+type Settings = { sync?: StoredSync | null; syncState?: SyncState; window?: { w: number; h: number } };
+const canEncrypt = () => { try { return safeStorage.isEncryptionAvailable(); } catch { return false; } };
 const readSettings = (): Settings => { try { return JSON.parse(readFileSync(settingsFile(), 'utf8')); } catch { return {}; } };
-const writeSettings = (s: Settings) => writeFileSync(settingsFile(), JSON.stringify(s, null, 2));
+const writeSettings = (s: Settings) => writeFileSync(settingsFile(), JSON.stringify(s, null, 2), { mode: 0o600 });
+const storeSync = (c: SyncConfig | null): StoredSync | null => !c ? null : canEncrypt() ? { url: c.url, every: c.every, tokenEnc: safeStorage.encryptString(c.token).toString('base64') } : { url: c.url, every: c.every, token: c.token };
+const loadSync = (c: StoredSync | null | undefined): SyncConfig | null => {
+  if (!c) return null;
+  if (c.tokenEnc) { try { return { url: c.url, every: c.every, token: safeStorage.decryptString(Buffer.from(c.tokenEnc, 'base64')) }; } catch { return null; } }
+  return { url: c.url, every: c.every, token: c.token || '' };
+};
 
 function createWindow() {
   const s = readSettings();
-  win = new BrowserWindow({
+  const w = new BrowserWindow({
     width: s.window?.w ?? 1600, height: s.window?.h ?? 950, show: !SMOKE, backgroundColor: '#101418', title: 'PaxTwin', icon: join(__dirname, 'icon.png'),
     webPreferences: { preload: join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false },
   });
-  win.on('close', () => { if (!win) return; const [w, h] = win.getSize(); writeSettings({ ...readSettings(), window: { w, h } }); });
+  if (!win) win = w; // the first window (the smoke test drives it); menus and dialogs use the window in front or the one asking
+  w.on('close', () => { const [ww, hh] = w.getSize(); writeSettings({ ...readSettings(), window: { w: ww, h: hh } }); });
+  w.on('closed', () => { if (win === w) win = BrowserWindow.getAllWindows().find(x => x !== w) ?? null; });
   // links to the web open in the browser, not in the app window
-  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) void shell.openExternal(url); return { action: 'deny' }; });
-  void win.loadURL('app://local/index.html');
+  w.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) void shell.openExternal(url); return { action: 'deny' }; });
+  void w.loadURL('app://local/index.html');
 }
+// the window an IPC call came from (several windows can be open: Window → New window)
+const winOf = (e: Electron.IpcMainInvokeEvent) => BrowserWindow.fromWebContents(e.sender) ?? win;
 
 // The window's own File and Edit menus hold what the top bar's File and Edit buttons hold in a browser (the page
 // hides those two buttons in the desktop app). Each item sends the same action name as the page's menu button.
 // Shortcuts that the page handles itself are only shown here (registerAccelerator: false), so Ctrl+Z still undoes
 // typing in a text field and the plan's own keys keep working.
 function menu() {
-  const send = (act: string) => () => win?.webContents.send('menu', act);
+  const send = (act: string) => (_i: Electron.MenuItem, bw?: Electron.BaseWindow) => ((bw as BrowserWindow | undefined) ?? BrowserWindow.getFocusedWindow() ?? win)?.webContents.send('menu', act); // the window in front
   const item = (label: string, act: string, accelerator?: string, own = false): Electron.MenuItemConstructorOptions =>
     ({ label, click: send(act), ...(accelerator ? { accelerator, registerAccelerator: own } : {}) });
   const sep: Electron.MenuItemConstructorOptions = { type: 'separator' };
@@ -119,13 +134,13 @@ function runInBackground(scenario: Scenario): Promise<Results> {
 }
 
 function ipc() {
-  ipcMain.handle('saveFile', async (_e, name: string, data: string | Uint8Array) => {
-    const r = await dialog.showSaveDialog(win!, { defaultPath: join(app.getPath('documents'), name) });
+  ipcMain.handle('saveFile', async (e, name: string, data: string | Uint8Array) => {
+    const r = await dialog.showSaveDialog(winOf(e)!, { defaultPath: join(app.getPath('documents'), name) });
     if (r.canceled || !r.filePath) return false;
     writeFileSync(r.filePath, typeof data === 'string' ? data : Buffer.from(data)); return true;
   });
-  ipcMain.handle('openFile', async (_e, ext: string[]) => {
-    const r = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters: ext.length ? [{ name: 'Files', extensions: ext }] : [] });
+  ipcMain.handle('openFile', async (e, ext: string[]) => {
+    const r = await dialog.showOpenDialog(winOf(e)!, { properties: ['openFile'], filters: ext.length ? [{ name: 'Files', extensions: ext }] : [] });
     if (r.canceled || !r.filePaths[0]) return null; const p = r.filePaths[0];
     return { name: p.split(/[\\/]/).pop(), data: new Uint8Array(readFileSync(p)) };
   });
@@ -141,7 +156,7 @@ function ipc() {
     store.saveRun({ projectId, versionId, results, seed, where: 'desktop', status: 'done', summary: summarize(results), engineVersion: app.getVersion(), finishedAt: new Date().toISOString() }));
   ipcMain.handle('lib.listRuns', (_e, projectId: string) => store.listRuns(projectId));
   // sync
-  ipcMain.handle('sync.configure', (_e, url: string, token: string, every: number) => { const cfg = url ? { url, token, every } : null; writeSettings({ ...readSettings(), sync: cfg }); sync.configure(cfg); });
+  ipcMain.handle('sync.configure', (_e, url: string, token: string, every: number) => { const cfg = url ? { url, token, every } : null; sync.configure(cfg); writeSettings({ ...readSettings(), sync: storeSync(cfg) }); }); // configure first: it refuses an http address
   ipcMain.handle('sync.now', () => sync.syncNow());
   ipcMain.handle('sync.status', () => { const s = readSettings(); return { url: s.sync?.url, lastOk: s.syncState?.lastOk, lastError: s.syncState?.lastError }; });
 }
@@ -150,13 +165,15 @@ app.whenReady().then(async () => {
   protocol.handle('app', (req) => {
     const p = normalize(decodeURIComponent(new URL(req.url).pathname)).replace(/^([\\/])+/, '');
     const file = join(RENDERER, p);
-    if (!file.startsWith(RENDERER) || !existsSync(file)) return new Response('not found', { status: 404 });
+    const rel = relative(RENDERER, file); // inside the app's own files only: not a sibling folder whose name starts the same
+    if (!rel || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel) || !existsSync(file)) return new Response('not found', { status: 404 });
     return net.fetch(pathToFileURL(file).toString());
   });
   const dir = app.getPath('userData'); mkdirSync(dir, { recursive: true });
   store = new SqliteStore(join(dir, 'library.db'));
   const st = readSettings();
-  sync = new SyncClient(store, st.sync ?? null, st.syncState ?? { pushed: 0, pulled: 0 }, (s) => writeSettings({ ...readSettings(), syncState: s }), (u, i) => net.fetch(u, i as RequestInit) as never);
+  if (st.sync?.token && canEncrypt()) { st.sync = storeSync(loadSync(st.sync)); writeSettings({ ...readSettings(), sync: st.sync }); } // encrypt a token saved by an older version
+  sync = new SyncClient(store, loadSync(st.sync), st.syncState ?? { pushed: 0, pulled: 0 }, (s) => writeSettings({ ...readSettings(), syncState: s }), (u, i) => net.fetch(u, i as RequestInit) as never);
   if (st.sync?.every) sync.start();
   ipc(); menu(); createWindow();
   if (SMOKE) void smoke();

@@ -3,6 +3,17 @@
 Passenger flow simulator for small and regional airports (under about 2 million passengers a year): design a
 layout, simulate a day person by person, compare layouts, print technical drawings, and report to the board.
 
+![The sample terminal's check-in hall in 3D while the day runs: passengers walk in, queue and check in](docs/img/simulate.gif)
+
+| Lay out the hall | See what went wrong, worst first |
+| --- | --- |
+| ![Design mode: the plan with check-in, bag drop and security, and the Inspector showing a queue's capacity and equipment](docs/img/design.png) | ![After a day: each problem with a picture of the spot at its worst minute](docs/img/problems.png) |
+| **Results for the whole day** | **Walk around it in 3D** |
+| ![Simulate mode after a whole day: passengers, missed flights, waits and queue spill-over](docs/img/results.png) | ![The 3D view of the check-in desks and queues](docs/img/3d.png) |
+
+All pictures come from the built-in sample terminal; `node tools/readme-shots.mjs` takes them again after the look
+changes (`npm run build:web` first).
+
 - **Web:** `npm run start:web` (also runs as a Claude artifact).
 - **Desktop (Windows, macOS, Linux):** `npm run start:desktop`; installer: `npm run dist:win`.
 - **Server (optional):** a separate product, PaxTwin Backend Service, for shared projects and server runs. The app works

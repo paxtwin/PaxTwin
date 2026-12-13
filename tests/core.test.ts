@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Kernel, MemoryStore, SyncClient, EventBus, apiCompatible, type Scenario, type Results, type SimModule, type SyncState } from '@paxtwin/core';
+import { Kernel, MemoryStore, SyncClient, EventBus, apiCompatible, serverUrlProblem, type Scenario, type Results, type SimModule, type SyncState } from '@paxtwin/core';
 import { SqliteStore } from '@paxtwin/store';
 import { computeFinance, FINANCE_DEFAULTS, financeModule } from '@paxtwin/module-finance';
 import sortationModule from '@paxtwin/module-sortation';
@@ -88,6 +88,9 @@ async function libraryRules(store: MemoryStore | SqliteStore) {
   const run = await store.saveRun({ projectId: p.id, versionId: v2.id, seed: 7, where: 'desktop', status: 'running', engineVersion: '5' });
   await store.updateRun(run.id, { status: 'done', summary: { passengers: 100, boarded: 99, missedFlight: 1 } });
   assert.equal((await store.listRuns(p.id, { versionId: v2.id }))[0].status, 'done');
+  // a run must point at a saved version of its own project
+  await assert.rejects(store.saveRun({ projectId: p.id, versionId: 'no-such-version', seed: 1, where: 'desktop', status: 'done', engineVersion: '5' }), /no such version/);
+  await assert.rejects(store.saveRun({ projectId: 'another-project', versionId: v2.id, seed: 1, where: 'desktop', status: 'done', engineVersion: '5' }), /another project/);
   const up = await store.updateProject(p.id, { name: 'T1 check-in (winter)' });
   assert.equal(up.rev, 2);
   await assert.rejects(store.saveVersion({ projectId: 'nope', label: 'x', appVersion: '5', scenario: scenario() }), /no such project/);
@@ -113,4 +116,17 @@ test('sync when the server is down: the app carries on and reports offline', asy
   const r = await c.syncNow();
   assert.equal(r.ok, false); assert.deepEqual(states, ['syncing', 'offline']);
   assert.equal((await local.listProjects()).length, 1);
+});
+
+test('sync sends its token only over https (plain http only to this computer)', async () => {
+  assert.equal(serverUrlProblem('https://sim.example.com'), null);
+  assert.equal(serverUrlProblem('http://localhost:8080'), null); assert.equal(serverUrlProblem('http://127.0.0.1:9'), null);
+  assert.match(serverUrlProblem('http://sim.example.com') || '', /https/);
+  assert.match(serverUrlProblem('sim.example.com') || '', /not a web address/);
+  const local = new MemoryStore(); let sent = 0;
+  const c = new SyncClient(local, null, { pushed: 0, pulled: 0 }, () => {}, (async () => { sent++; return { ok: true, status: 200, json: async () => ({}) }; }) as never);
+  assert.throws(() => c.configure({ url: 'http://sim.example.com', token: 'secret', every: 0 }), /https/);
+  const old = new SyncClient(local, { url: 'http://sim.example.com', token: 'secret', every: 0 }, { pushed: 0, pulled: 0 }, () => {}, (async () => { sent++; return { ok: true, status: 200, json: async () => ({}) }; }) as never);
+  const r = await old.syncNow(); // a setting saved by an older version
+  assert.equal(r.ok, false); assert.equal(sent, 0, 'the token was never sent');
 });

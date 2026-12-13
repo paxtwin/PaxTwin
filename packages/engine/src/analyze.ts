@@ -1,9 +1,9 @@
 // Terminal flow engine — layout checks and queue capacities (no simulation).
-import { KIND_NAMES, PKIND, lvOf } from './catalogue';
+import { KIND_NAMES, PKIND, flowOf, lvOf } from './catalogue';
 import { connectorPts, connectorRect, counterRect, entrancePoint, formation, kioskRect, objectRect, queueGeometry, queueRect, rectCorners, stationRect, venueDoor, venueRect } from './geometry';
 import { Grid } from './grid';
-import { makePartyShape, normalize } from './scenario';
-import { inPoly, mulberry32, polyDist, segX, tf } from './util';
+import { flightParams, makePartyShape, normalize } from './scenario';
+import { acceptsAirline, inPoly, mulberry32, polyDist, segX, tf } from './util';
 
 // ---------- analysis: geometry, capacity, spatial warnings ----------
 export function avgPartyLen(scn, perRow) {
@@ -71,6 +71,33 @@ export function analyze(scnIn) {
   for (const g of (scn.stations || []).filter(o => o.kind === 'gate' && o.use !== 'arr')) if (!scn.queues.some(q => q.kind === 'board' && (q.targets || []).includes(g.id))) warnings.push({ level: 'warn', ids: [g.id], msg: 'Gate ' + g.name + ' has no boarding queue: passengers will bunch up loosely in front of its scanners (one line, or one per side)' });
   for (const z of scn.zones || []) for (const g of (scn.stations || []).filter(o => o.kind === 'gate')) void 0;
   if ((scn.flights || []).some(f => !f.schengen) && !(scn.stations || []).some(o => o.kind === 'passport' || o.kind === 'passport-eu' || o.kind === 'egate')) warnings.push({ level: 'warn', ids: [], msg: 'Non-Schengen flights but no passport control in the layout' });
+  // required steps: every passenger who must pass a check needs a queue that takes them (flow, airline, EU or not);
+  // without one the simulation lets them go on without it, which makes the results look better than they are
+  { const unitsOf = id => (scn.stations || []).find(o => o.id === id) || scn.counters.find(o => o.id === id) || scn.kiosks.find(o => o.id === id);
+    const H: any = { dep: {}, arr: {} };
+    for (const o of scn.stations || []) if (o.active !== false) H[flowOf(o)][o.kind] = true;
+    const serving = (kind, flow) => scn.queues.filter(q => q.kind === kind && !q.priority && (q.targets || []).some(t => { const u = unitsOf(t); return u && u.active !== false && !u.priority && flowOf(u) === flow; }));
+    const need = {}; // "kind|flow|who" → { airlines, flights }
+    const add = (kind, flow, who, f) => { const k = kind + '|' + flow + '|' + who, e = need[k] || (need[k] = { kind, flow, who, al: new Set(), n: 0 }); e.al.add(f.airline); e.n++; };
+    for (const f of scn.flights || []) {
+      const fp = flightParams(scn, f), eu = fp.euShare != null ? +fp.euShare : 0.7;
+      for (const k of ['apv', 'security']) if (H.dep[k]) add(k, 'dep', '', f);
+      if (f.schengen === false && (H.dep.egate || H.dep.passport || H.dep['passport-eu'])) { if (eu < 1) add('passport', 'dep', 'non-EU', f); if (eu > 0) add('passport-eu', 'dep', 'EU', f); }
+    }
+    for (const f of scn.arrivals || []) {
+      const fp = flightParams(scn, f), eu = fp.euShare != null ? +fp.euShare : 0.7;
+      if (f.schengen === false) { if (H.arr.egate || H.arr.passport || H.arr['passport-eu']) { if (eu < 1) add('passport', 'arr', 'non-EU', f); if (eu > 0) add('passport-eu', 'arr', 'EU', f); } }
+      else if (H.arr.oneway) add('oneway', 'arr', '', f);
+    }
+    for (const e of Object.values<any>(need)) {
+      const kinds = e.kind === 'passport-eu' ? ['passport-eu', 'passport', 'egate'] : [e.kind]; // EU passengers may use any booth (or the e-gates)
+      const qs = kinds.flatMap(k => serving(k, e.flow));
+      const missing = [...e.al].filter(a => !qs.some(q => acceptsAirline(q.airlines, a)));
+      if (!missing.length) continue;
+      const step = e.kind === 'passport-eu' ? 'passport control' : (KIND_NAMES[e.kind] || e.kind), who = (e.flow === 'arr' ? 'arriving ' : 'departing ') + (e.who ? e.who + ' ' : '') + 'passengers';
+      warnings.push({ level: 'error', ids: [], msg: `No queue takes ${who} of ${missing.slice(0, 4).join(', ')}${missing.length > 4 ? ' and others' : ''} to ${step}: they would skip it.` + (e.kind === 'passport' ? ' Non-EU passengers need booths for all passports, not only EU booths or e-gates.' : ' Check the queue\'s airlines and Who, and that it feeds open units.') });
+    }
+  }
   // reachability, level by level: from the entrance, or from where stairs, escalators and lifts arrive
   const grids = {};
   for (const L of scn.levels) grids[L.id] = new Grid(scn, { level: L.id });

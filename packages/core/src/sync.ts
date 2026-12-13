@@ -23,6 +23,15 @@ export interface SyncState {
   lastError?: string;
 }
 
+/** The server address must use https, so the token is never sent in clear text; plain http only for this computer
+ *  (localhost, 127.0.0.1, ::1), for trying a server out. Returns an error in plain words, or null when the address is fine. */
+export function serverUrlProblem(url: string): string | null {
+  let u: URL; try { u = new URL(url); } catch { return 'The server address is not a web address (for example https://sim.example-airport.com).'; }
+  if (u.protocol === 'https:') return null;
+  if (u.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)) return null;
+  return 'The server address must start with https:// so the token is not sent in clear text (http:// only for a server on this computer).';
+}
+
 export type Fetch = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
 
 export class SyncClient {
@@ -37,14 +46,15 @@ export class SyncClient {
     private bus?: EventBus,
   ) {}
 
-  configure(cfg: SyncConfig | null) { this.cfg = cfg; this.stop(); if (cfg && cfg.every > 0) this.start(); this.status(cfg ? 'idle' : 'off'); }
+  configure(cfg: SyncConfig | null) { if (cfg) { const why = serverUrlProblem(cfg.url); if (why) throw new Error(why); } this.cfg = cfg; this.stop(); if (cfg && cfg.every > 0) this.start(); this.status(cfg ? 'idle' : 'off'); }
   start() { if (!this.cfg || this.timer) return; this.timer = setInterval(() => { void this.syncNow(); }, Math.max(15, this.cfg.every) * 1000); }
   stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
 
   private status(state: 'off' | 'idle' | 'syncing' | 'offline' | 'error', message?: string, pending = 0) { this.bus?.emit('sync:status', { state, pending, message }); }
 
   private async call(path: string, body?: unknown): Promise<unknown> {
-    const c = this.cfg!; const r = await this.fetchFn(c.url.replace(/\/$/, '') + '/api/v1' + path, {
+    const c = this.cfg!; const why = serverUrlProblem(c.url); if (why) throw new Error(why); // never send the token over plain http
+    const r = await this.fetchFn(c.url.replace(/\/$/, '') + '/api/v1' + path, {
       method: body === undefined ? 'GET' : 'POST',
       headers: { 'content-type': 'application/json', authorization: 'Bearer ' + c.token },
       body: body === undefined ? undefined : JSON.stringify(body),

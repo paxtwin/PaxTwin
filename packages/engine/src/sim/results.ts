@@ -135,7 +135,7 @@ Sim.prototype.results = function (opts) {
   const journey = all.filter(p => p.boarded).map(p => (p.tExit - p.tArr) / 60);
   const airsideWait = all.filter(p => p.boarded).map(p => { const w = p.rec.find(r => r.kind === 'wait'); return w && w.tEnd ? (w.tEnd - (w.tArr || w.tReq)) / 60 : 0; });
   const out: any = {
-    simStart: fmtT(this.t0), simEnd: fmtT(this.t), passengers: pax, stillInHall: stillIn, lateAfterCutoff: late, unserved, rerouted: failed,
+    simStart: fmtT(this.t0), simEnd: fmtT(this.t), passengers: pax, stillInHall: stillIn, lateAfterCutoff: late, unserved, rerouted: failed, skippedSteps: Object.values<any>(this.prob.skip || {}).reduce((o, e) => { o[e.id] = e.value; return o; }, {}),
     boarded: flights.reduce((a, f) => a + f.boarded, 0), missedFlight: flights.reduce((a, f) => a + f.missed, 0), rejectedAtGate: flights.reduce((a, f) => a + f.rejectedAtGate, 0),
     journeyMin: { mean: +mean(journey).toFixed(1), p95: +pct(journey, 95).toFixed(1) }, airsideDwellMin: { mean: +mean(airsideWait).toFixed(1) },
     peakByArea: { landside: Math.max(0, ...this.samples.landside), checks: Math.max(0, ...this.samples.checks), airside: Math.max(0, ...this.samples.airside), arrivals: Math.max(0, ...this.samples.arrivals) },

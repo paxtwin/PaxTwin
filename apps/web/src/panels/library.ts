@@ -39,7 +39,10 @@ export async function showServer() {
     <label class="fld">Sync every (s, 0 = by hand)<input id="svEvery" type="number" value="120"></label></div>
     <div class="row"><button class="btn pri sm" id="svSave">Save</button><button class="btn sm" id="svNow">Sync now</button><button class="btn sm" id="svOff">Disconnect</button></div>
     <p class="note" id="svState">${st.lastOk ? 'Last synced ' + esc(new Date(st.lastOk).toLocaleString()) : 'Not synced yet'}${st.lastError ? ' · last problem: ' + esc(st.lastError) : ''}</p>`);
-  $('svSave').onclick = async () => { await DESKTOP.sync.configure($('svUrl').value.trim(), $('svTok').value.trim(), +$('svEvery').value || 0); toast('Server saved'); };
+  $('svSave').onclick = async () => {
+    try { await DESKTOP.sync.configure($('svUrl').value.trim(), $('svTok').value.trim(), +$('svEvery').value || 0); toast('Server saved'); }
+    catch (e) { toast(String(e && e.message || e).replace(/^Error invoking remote method '[^']*': (Error: )?/, '')); } // e.g. an http:// address
+  };
   $('svOff').onclick = async () => { await DESKTOP.sync.configure('', '', 0); toast('Disconnected: working on this computer only'); showServer(); };
   $('svNow').onclick = async () => { $('svState').textContent = 'Syncing…'; const r = await DESKTOP.sync.now(); $('svState').textContent = r.ok ? `Done: sent ${r.pushed}, received ${r.pulled}` : 'Could not sync: ' + r.error; };
 }

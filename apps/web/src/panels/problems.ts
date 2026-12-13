@@ -19,7 +19,7 @@ export function problemPicture(pr, width) {
   } catch (e) { return ''; }
 }
 function problemCard(pr, i, width) {
-  return `<div class="pcard"><div class="ptxt"><b>${i + 1}. ${PROB_ICON[pr.type] || '!'}</b> ${esc(pr.text)}<div class="note">What to try: ${esc(pr.fix)}</div>${pr.id && pr.type !== 'missed' && pr.type !== 'crowd' ? `<button class="btn sm" data-goto="${esc(pr.type === 'toilet' ? 'venue' : 'queue')}:${esc(pr.id)}">Show on the plan</button>` : ''}</div>${problemPicture(pr, width)}</div>`;
+  return `<div class="pcard"><div class="ptxt"><b>${i + 1}. ${PROB_ICON[pr.type] || '!'}</b> ${esc(pr.text)}<div class="note">What to try: ${esc(pr.fix)}</div>${pr.id && pr.type !== 'missed' && pr.type !== 'crowd' && pr.type !== 'skip' ? `<button class="btn sm" data-goto="${esc(pr.type === 'toilet' ? 'venue' : 'queue')}:${esc(pr.id)}">Show on the plan</button>` : ''}</div>${problemPicture(pr, width)}</div>`;
 }
 export function problemsSummaryHtml(R) {
   const L = R.problems || []; if (!L.length) return store.sim && store.sim.finished() ? '<p class="note" style="color:var(--good)"><b>No problems found:</b> no queue over its target for 3 minutes or more, no spill-over, no crowding, nobody missed a flight.</p>' : '';

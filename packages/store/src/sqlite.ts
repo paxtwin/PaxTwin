@@ -99,6 +99,11 @@ export class SqliteStore implements ProjectStore {
 
   // ---- runs
   async saveRun(r: Omit<RunRecord, 'id' | 'createdAt'> & { id?: Id }) {
+    // a run belongs to a saved version of the same project (runs from another computer, applied by sync, may arrive
+    // before their version, so only runs saved here are checked)
+    const v = this.db.prepare('SELECT project_id FROM versions WHERE id = ?').get(r.versionId) as { project_id: string } | undefined;
+    if (!v) throw new Error('no such version: ' + r.versionId);
+    if (v.project_id !== r.projectId) throw new Error('version ' + r.versionId + ' belongs to another project');
     const rec: RunRecord = { ...r, id: r.id ?? randomUUID(), createdAt: now() };
     this.tx(() => this.putRun(rec, false)); return rec;
   }

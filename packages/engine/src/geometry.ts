@@ -57,6 +57,33 @@ export function offsetLine(pts, d) { // polyline shifted sideways by d (left of 
   }
   return out;
 }
+// Belt lines of a drawn queue: where two lanes run side by side (a snake), their belts lie on top of each other or a
+// hand's width apart. Lines that are parallel, closer than tol and overlap become one line half-way between them over
+// the overlap; the parts that do not overlap stay as they were. Display only: the simulation does not use belts.
+export function mergeBelts(edges, tol) {
+  const L = edges.map(e => [e[0].slice(), e[1].slice()]);
+  const len = e => Math.hypot(e[1][0] - e[0][0], e[1][1] - e[0][1]);
+  for (let guard = 0; guard < 400; guard++) {
+    let done = true;
+    search: for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) {
+      const A = L[i], B = L[j], la = len(A); if (la < 0.1 || len(B) < 0.1) continue;
+      const ux = (A[1][0] - A[0][0]) / la, uz = (A[1][1] - A[0][1]) / la, bx = B[1][0] - B[0][0], bz = B[1][1] - B[0][1];
+      if (Math.abs(ux * bz - uz * bx) / len(B) > 0.035) continue; // not parallel (about 2°)
+      const at = p => (p[0] - A[0][0]) * ux + (p[1] - A[0][1]) * uz, side = p => -(p[0] - A[0][0]) * uz + (p[1] - A[0][1]) * ux;
+      const d0 = side(B[0]), d1 = side(B[1]); if (Math.abs(d0) > tol || Math.abs(d1) > tol) continue;
+      const t0 = Math.min(at(B[0]), at(B[1])), t1 = Math.max(at(B[0]), at(B[1])), o0 = Math.max(0, t0), o1 = Math.min(la, t1);
+      if (o1 - o0 < 0.2) continue;
+      const off = (d0 + d1) / 4, P = (t, d) => [A[0][0] + ux * t - uz * d, A[0][1] + uz * t + ux * d];
+      const keep = [[P(o0, off), P(o1, off)]];
+      if (o0 > 0.05) keep.push([A[0], P(o0, 0)]); if (o1 < la - 0.05) keep.push([P(o1, 0), A[1]]);
+      const bAt = t => { const k = (t - at(B[0])) / ((at(B[1]) - at(B[0])) || 1); return [B[0][0] + bx * k, B[0][1] + bz * k]; };
+      if (t0 < o0 - 0.05) keep.push([bAt(t0), bAt(o0)]); if (t1 > o1 + 0.05) keep.push([bAt(o1), bAt(t1)]);
+      L.splice(j, 1); L.splice(i, 1); L.push(...keep); done = false; break search;
+    }
+    if (done) break;
+  }
+  return L.filter(e => len(e) >= 0.1);
+}
 export function customGeometry(q) {
   const w = Math.max(0.6, q.w), lp = q.path;
   const path = lp.map(p => tf(q, p[0], p[1]));
@@ -66,20 +93,20 @@ export function customGeometry(q) {
   const n = lp.length, u1 = (() => { const dx = lp[n - 1][0] - lp[n - 2][0], dz = lp[n - 1][1] - lp[n - 2][1], l = Math.hypot(dx, dz) || 1; return [dx / l, dz / l]; })();
   const entry = tf(q, lp[0][0] - u0[0] * 0.7, lp[0][1] - u0[1] * 0.7), e2 = tf(q, lp[0][0] - u0[0] * 1.7, lp[0][1] - u0[1] * 1.7);
   const exit = tf(q, lp[n - 1][0] + u1[0] * 0.5, lp[n - 1][1] + u1[1] * 0.5);
-  const belts = [], posts = [], seen = new Set(), bseen = new Set();
+  const belts = [], posts = [], seen = new Set();
   const addPost = (x, z) => { const key = Math.round(x * 20) + ',' + Math.round(z * 20); if (!seen.has(key)) { seen.add(key); posts.push([x, z]); } };
+  // the belt lines on both sides of every stretch, then one shared belt where two lanes run side by side
+  // q.open lists sides with no belt, e.g. 'L2' = left of stretch 2 (counted from where people join), along kiosks or a wall.
+  // Left and right as seen on the plan walking the way people go (the plan's z runs down the screen, so the offset
+  // that offsetLine calls left is on the right there)
+  const edges = [], open = new Set(Array.isArray(q.open) ? q.open : []);
   for (const side of [1, -1]) {
     const off = offsetLine(lp, side * w / 2).map(p => tf(q, p[0], p[1]));
-    for (let i = 1; i < off.length; i++) {
-      const a = off[i - 1], b = off[i], sl = Math.hypot(b[0] - a[0], b[1] - a[1]); if (sl < 0.1) continue;
-      const m = Math.max(1, Math.ceil(sl / 2.4)); let prev = a; addPost(a[0], a[1]);
-      for (let j = 1; j <= m; j++) {
-        const p = [a[0] + (b[0] - a[0]) * j / m, a[1] + (b[1] - a[1]) * j / m];
-        const key = [Math.round(prev[0] * 10), Math.round(prev[1] * 10), Math.round(p[0] * 10), Math.round(p[1] * 10)], k1 = key.join(','), k2 = [key[2], key[3], key[0], key[1]].join(',');
-        if (!bseen.has(k1) && !bseen.has(k2)) { bseen.add(k1); belts.push([prev[0], prev[1], p[0], p[1]]); } // two lanes side by side share one belt
-        addPost(p[0], p[1]); prev = p;
-      }
-    }
+    for (let i = 1; i < off.length; i++) if (!open.has((side > 0 ? 'R' : 'L') + i) && Math.hypot(off[i][0] - off[i - 1][0], off[i][1] - off[i - 1][1]) >= 0.1) edges.push([off[i - 1], off[i]]);
+  }
+  for (const [a, b] of mergeBelts(edges, Math.min(0.45, w * 0.4))) {
+    const sl = Math.hypot(b[0] - a[0], b[1] - a[1]), m = Math.max(1, Math.ceil(sl / 2.4)); let prev = a; addPost(a[0], a[1]);
+    for (let j = 1; j <= m; j++) { const p = [a[0] + (b[0] - a[0]) * j / m, a[1] + (b[1] - a[1]) * j / m]; belts.push([prev[0], prev[1], p[0], p[1]]); addPost(p[0], p[1]); prev = p; }
   }
   return { path, cum, len, entry, entryOut: [e2[0] - entry[0], e2[1] - entry[1]], exit, belts, posts, perRow: w >= 1.5 ? 2 : 1, corners: rectCorners(q, queueRect(q)), custom: true };
 }

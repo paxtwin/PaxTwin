@@ -52,7 +52,10 @@ export class MemoryStore implements ProjectStore {
   async saveParamSet(p: Omit<ParamSet, 'id' | 'createdAt'> & { id?: Id }) { const rec: ParamSet = { ...p, id: p.id ?? uuid(), createdAt: now() }; this.params.set(rec.id, rec); this.touch('paramset', rec.id); return rec; }
   async listParamSets(projectId?: Id) { return [...this.params.values()].filter(p => !projectId || p.projectId === projectId || !p.projectId); }
 
-  async saveRun(r: Omit<RunRecord, 'id' | 'createdAt'> & { id?: Id }) { const rec: RunRecord = { ...r, id: r.id ?? uuid(), createdAt: now() }; this.runs.set(rec.id, rec); this.touch('run', rec.id); return rec; }
+  async saveRun(r: Omit<RunRecord, 'id' | 'createdAt'> & { id?: Id }) {
+    const v = this.versions.get(r.versionId); if (!v) throw new Error('no such version: ' + r.versionId);
+    if (v.projectId !== r.projectId) throw new Error('version ' + r.versionId + ' belongs to another project');
+    const rec: RunRecord = { ...r, id: r.id ?? uuid(), createdAt: now() }; this.runs.set(rec.id, rec); this.touch('run', rec.id); return rec; }
   async updateRun(id: Id, patch: Partial<Pick<RunRecord, 'status' | 'summary' | 'results' | 'error' | 'finishedAt'>>) {
     const cur = this.runs.get(id); if (!cur) throw new Error('no such run');
     const rec = { ...cur, ...patch }; this.runs.set(id, rec); this.touch('run', id); return rec;
