@@ -28,6 +28,7 @@ Changed
 Fixed
 - **The Windows exe was not built on GitHub**: the Windows machine checks files out with Windows line endings, and the step that replaced the Google font link expected Unix ones. That step is gone (the font is in the app now), and `.gitattributes` keeps Unix line endings on every machine.
 - **The app test on GitHub's Windows machine** timed out switching to the walk view: without a graphics card the 3D view of the test project draws so few frames that the click waited for a still button for over 30 s. It now clicks the view buttons straight away; what counts as a pass is unchanged. With this, the exe builds on GitHub again (16 of 17 checks passed on the first run).
+- The same test allows 15 min (was 8) for the whole sample day, which takes over 8 min on GitHub's Windows machines, says how far the day got if it is not done, and no longer fails when Windows keeps a temporary file of the closed app locked. The Windows job may take 45 min (was 30).
 
 Checks
 - Engine 68, core 12 (the server and sync test moved with the server), browser 121 (new: logo in the About box, nothing loaded from Google, the clock in HH:MM, drawings to ISO, true north on drawings and in the DXF, the report template), typecheck, desktop smoke test, app test on the built desktop app 21 of 21.

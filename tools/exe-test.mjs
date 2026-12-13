@@ -78,7 +78,10 @@ async function drive() {
 
     await menu('File', 'New sample project'); await until(() => E('__app.scn.levels.length === 2'), 5000); await sleep(500);
     await page.click('#bRunDay');
-    check('Run the day simulates the whole sample day', await until(() => E('__app.sim && __app.sim.finished()'), 8 * 60000, 2000));
+    // a whole day takes about 2 min here and over 8 min on GitHub's Windows machines (no graphics card: the plan is drawn
+    // by the processor while the day runs), so allow 15 min and say how far the day got if it is not done
+    const dayDone = await until(() => E('__app.sim && __app.sim.finished()'), 15 * 60000, 2000);
+    check('Run the day simulates the whole sample day', dayDone, dayDone ? '' : `clock at ${await E('__app.sim && __app.sim.t')} s after 15 min`);
     await sleep(1500);
     const res = await E(`document.getElementById('p-results').innerText`);
     check('the results show passengers and missed flights', /Passengers/.test(res) && /Missed/.test(res), res.slice(0, 200));
@@ -92,9 +95,12 @@ async function drive() {
     check('no errors in the window', !errors.length, errors.slice(0, 3).join('; '));
   } finally {
     await app.close().catch(() => { });
-    rmSync(data, { recursive: true, force: true });
+    clean(data);
   }
 }
+
+// remove a temporary folder; Windows can keep a file of a just-closed app locked for a while, which is no test failure
+function clean(dir) { try { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); } catch (e) { console.log(`  (could not remove ${dir}: ${e.code})`); } }
 
 // the app's own smoke mode on an executable: library, background run, report written to a file
 async function smoke(file, label) {
@@ -102,8 +108,9 @@ async function smoke(file, label) {
   const child = spawn(file, [...(process.platform === 'linux' ? ['--no-sandbox'] : []), ...appArgs, '--smoke'], { env: { ...process.env, PAXTWIN_USER_DATA: join(data, 'user'), PAXTWIN_SMOKE_OUT: out }, stdio: 'ignore' });
   const rep = await until(() => existsSync(out) && JSON.parse(readFileSync(out, 'utf8')), 5 * 60000, 1000);
   try { child.kill(); } catch (e) { }
+  await new Promise(r => { if (child.exitCode !== null) r(null); else { child.once('exit', r); setTimeout(r, 15000); } });
   check(label + ': its own smoke test (interface, library, a day run in the background)', smokeOk(rep), JSON.stringify(rep || 'no report').slice(0, 400));
-  await sleep(2000); rmSync(data, { recursive: true, force: true });
+  await sleep(2000); clean(data);
 }
 
 try { await drive(); } catch (e) { check('the app could be driven to the end', false, String(e && e.stack || e).slice(0, 500)); }
