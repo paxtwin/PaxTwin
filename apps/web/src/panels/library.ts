@@ -37,10 +37,11 @@ export async function showServer() {
   showHtml('Server connection', `<p class="note" style="margin-top:0">Optional. The app works on its own; with a server, projects, versions and results are shared with colleagues and kept centrally. Ask the administrator for the address and your token.</p>
     <div class="grid2"><label class="fld">Server address<input id="svUrl" placeholder="https://sim.example.si" value="${esc(st.url || '')}"></label><label class="fld">Your token<input id="svTok" type="password" placeholder="from the administrator"></label>
     <label class="fld">Sync every (s, 0 = by hand)<input id="svEvery" type="number" value="120"></label></div>
+    ${st.canEncrypt === false ? '<label class="chk" style="display:block;margin:6px 0"><input type="checkbox" id="svPlain"> This computer has no key store, so the token cannot be kept encrypted. Keep it in the settings file unencrypted (readable by your user account only).</label>' : ''}
     <div class="row"><button class="btn pri sm" id="svSave">Save</button><button class="btn sm" id="svNow">Sync now</button><button class="btn sm" id="svOff">Disconnect</button></div>
     <p class="note" id="svState">${st.lastOk ? 'Last synced ' + esc(new Date(st.lastOk).toLocaleString()) : 'Not synced yet'}${st.lastError ? ' · last problem: ' + esc(st.lastError) : ''}</p>`);
   $('svSave').onclick = async () => {
-    try { await DESKTOP.sync.configure($('svUrl').value.trim(), $('svTok').value.trim(), +$('svEvery').value || 0); toast('Server saved'); }
+    try { await DESKTOP.sync.configure($('svUrl').value.trim(), $('svTok').value.trim(), +$('svEvery').value || 0, !!($('svPlain') && $('svPlain').checked)); toast('Server saved'); }
     catch (e) { toast(String(e && e.message || e).replace(/^Error invoking remote method '[^']*': (Error: )?/, '')); } // e.g. an http:// address
   };
   $('svOff').onclick = async () => { await DESKTOP.sync.configure('', '', 0); toast('Disconnected: working on this computer only'); showServer(); };

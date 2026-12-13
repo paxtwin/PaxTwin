@@ -152,9 +152,13 @@ for (const [id, name, why] of [
 results.sort((a, b) => parseInt(a.id.slice(1)) - parseInt(b.id.slice(1)));
 if (only) process.exit(results.every(r => r.pass !== false) ? 0 : 1);
 const ver = require('../package.json').version, when = new Date().toISOString().slice(0, 10);
-const md = `# RiMEA verification tests\n\nVersion ${ver}, ${when}${quick ? ' (quick run: 400 people instead of 1000 in tests 9 and 11)' : ''}. Run with \`npm run rimea\`.\n\nRiMEA (Richtlinie für Mikroskopische Entfluchtungsanalysen, *Guideline for Microscopic Evacuation Analysis*, RiMEA e.V.) lists standard tests that a pedestrian simulator should pass. These are the ones that apply to this simulator's walking model, built as described in the guideline and its published test reports; where the guideline leaves a size open the layout used is stated in \`tools/rimea.js\`. They check the walking model, not the airport processes (check-in, security, boarding), which are calibrated against measured data instead.\n\n| Test | What | Pass if | Result | |\n|---|---|---|---|---|\n` +
+// the source the walking model came from: the commit, and whether the engine had changes not yet committed
+const git = a => { try { return require('child_process').execFileSync('git', a, { cwd: path.join(__dirname, '..'), encoding: 'utf8' }).trim(); } catch (e) { return ''; } };
+const commit = git(['rev-parse', '--short', 'HEAD']) || 'unknown', dirty = !!git(['status', '--porcelain', '--', 'packages/engine/src']);
+const source = `commit ${commit}${dirty ? ' with engine changes not yet committed' : ''}`;
+const md = `# RiMEA verification tests\n\nVersion ${ver}, ${source}, ${when}${quick ? ' (quick run: 400 people instead of 1000 in tests 9 and 11)' : ''}. Run with \`npm run rimea\`.\n\nRiMEA (Richtlinie für Mikroskopische Entfluchtungsanalysen, *Guideline for Microscopic Evacuation Analysis*, RiMEA e.V.) lists standard tests that a pedestrian simulator should pass. These are the ones that apply to this simulator's walking model, built as described in the guideline and its published test reports; where the guideline leaves a size open the layout used is stated in \`tools/rimea.js\`. They check the walking model, not the airport processes (check-in, security, boarding), which are calibrated against measured data instead.\n\n| Test | What | Pass if | Result | |\n|---|---|---|---|---|\n` +
   results.map(r => `| ${r.id} | ${r.name} | ${r.criterion || '–'} | ${r.result} | ${r.pass === true ? '✅ pass' : r.pass === false ? '❌ fail' : '– not run'} |`).join('\n') +
   `\n\nPassed ${results.filter(r => r.pass === true).length} of ${results.filter(r => r.pass !== null).length} tests run; ${results.filter(r => r.pass === null).length} not run.\n`;
 fs.writeFileSync(path.join(__dirname, '..', 'docs', 'RIMEA.md'), md);
-fs.writeFileSync(path.join(__dirname, '..', 'docs', 'rimea.json'), JSON.stringify({ version: ver, date: when, quick, results }, null, 1));
+fs.writeFileSync(path.join(__dirname, '..', 'docs', 'rimea.json'), JSON.stringify({ version: ver, commit, engineChanged: dirty, date: when, quick, results }, null, 1));
 console.log('\nwritten docs/RIMEA.md');

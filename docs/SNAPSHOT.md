@@ -6,7 +6,7 @@ That means the state line, the decisions, the priorities and anything else that 
 
 This file is internal: it stays in the private repository and is left out of the public copy (see *Going public*).
 
-## State (last updated 2026-12-13, build 5.12.0; AGPL-3.0; server in its own repository; GitHub tests the compiled Windows app; bugs and roadmap are GitHub issues)
+## State (last updated 2026-12-13, build 5.12.1; AGPL-3.0; server in its own repository; GitHub tests the compiled Windows app; bugs and roadmap are GitHub issues)
 - **Product:** PaxTwin, a passenger-flow simulator for small and regional airports (under about 2 million passengers a year).
   Its users are an airport's operations team, CEO and board. It runs in a browser, as an Electron desktop app with a local
   project library, and against an optional central server. The app, installer, workbook and docs now carry the name.
@@ -99,6 +99,11 @@ This file is internal: it stays in the private repository and is left out of the
   drawings use `end` and `fullLen`. Without openings the sample runs byte-identically, so no 20-seed comparison was
   needed. The user wants layouts drawn with the tools, not preset serpentines; the palette's box queues stay until
   the user says otherwise.
+- **2026-12-13: the sync token is not stored in plain text without consent.** Without a key store (`safeStorage`
+  unavailable), `sync.configure` refuses a token unless the server window's box is ticked (`allowPlain`). A plain token
+  saved by an older version is left as it was and still used. `writeSettings` sets the file to 0600 on every save.
+- **2026-12-13: comparisons fail closed.** `tools/compare_seeds.js` exits 1 if any seed's run fails or lacks `missed`
+  and `boarded`, and prints no table then. RiMEA reports name their commit (`docs/rimea.json`: `commit`, `engineChanged`).
 - **2026-12-13: GitHub no longer drives the compiled app** (user). Clicking through the app failed run after run on its
   Windows machines (no graphics card: 3D frames and the whole day too slow), so GitHub runs only the app's own smoke test
   on the built and the portable exe (`exe-test.mjs --smoke-only`). The full click-through is run by hand or in a Claude
@@ -292,14 +297,21 @@ nearly doubled missed flights. Always run `tools/compare_seeds.js` with 20 seeds
 14. ~~Plan labels grow with the zoom~~ **done in 5.12.0.**
 15. **User manual:** add the drawing aids, open stretch sides, openings in belts, zoom buttons and the equipment line (the manual is kept outside this
     repository).
-16. **Code review of 13 December, still open** (paxtwin/internal `codereview-131226.md`):
-    - ~~SheetJS 0.18.5~~ **done in 5.12.0** (0.20.3 vendored).
+16. **Code review of 13 December (updated for 5.12.0), still open** (paxtwin/internal `codereview-131226.md`):
+    - ~~Seed comparison fails closed, settings file permissions and token fallback, RiMEA for 5.12.0~~ **done in 5.12.1.**
+    - **Main-branch protection and required checks** (user's decision): the review asks for pull requests and required
+      checks before merging to main. Today Claude sessions push to main when the user says so, and the browser checks
+      and the click-through don't block (user's decisions of 2026-12-13). Turning protection on would mean every change
+      goes through a pull request.
+    - **Stricter TypeScript in the engine and the web app**: turn on `noImplicitAny` and `strictNullChecks` step by step,
+      starting with new and changed files, in commits that change no behaviour.
+    - **Calibration against measured airport data**: reference scenarios with measured inputs and expected ranges
+      (arrival profiles, service times, security throughput, boarding curves). Needs the pilot airport's data; see
+      the model-validity table in the review. RiMEA checks walking only, not the airport processes.
     - The other 11 audit warnings are in the Windows build tools (electron-builder and its tar, glob, minimatch); they
       are not in the app. `npm audit fix` would also pull in TypeScript 7: upgrade electron-builder on purpose instead.
     - No multi-window test yet (open a second window, check a menu action reaches the window in front).
-    - The browser checks on GitHub still do not block the exe (the user confirmed this on 2026-12-13); new features
-      are tested locally instead.
-    - ~~Server version check~~ done (backend 3f0f657). Move the backend's submodule to 5.12.0 when it is pushed.
+    - Move the backend's submodule to the current build when the user asks.
 
 ## Rules the code keeps
 - **Deterministic engine.** One seeded random stream (mulberry32). Anything that must not change who the passengers are
@@ -342,7 +354,8 @@ its time limit and report false failures.
 1. Bump the version in `package.json` and `package-lock.json` (and `release` for a release), and `VERSION` in
    `packages/engine/src/util.ts`. The app, report and installer take theirs from package.json.
 2. Update CHANGELOG, TESTING, **this snapshot**, the manual and the workbook (if settings changed).
-3. Run all suites.
+3. Run all suites, the compiled-app click-through (`tools/exe-test.mjs`, by hand or in a Claude session) and, for a
+   release or after any change to walking, `npm run rimea` (about 10 minutes); commit the regenerated `docs/RIMEA.md`.
 4. Build the portable exe; commit, then tag `vX.Y.Z` (and `R1` etc. for a release). For a release, also run
    `npm run public-copy`.
 5. Republish the web artifact. Give the user the exe, a source zip, a git bundle and anything else that changed.

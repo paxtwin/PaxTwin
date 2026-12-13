@@ -15,7 +15,7 @@ if (process.argv[2] === '--one') { // child: one day with one engine
   const out = { missed: R.summary ? R.summary.missedFlight : R.missedFlight, missedBy7: missed7, boarded: R.summary ? R.summary.boarded : R.boarded,
     waitManual: w('manual'), waitSecurity: w('security'), waitBoard: w('board'), walkDep: R.walking && R.walking.departures && R.walking.departures.meanM,
     arrDoorToExit: R.arrivalsSummary ? R.arrivalsSummary.doorToExitMin.mean : (R.arrivals && R.arrivals.doorToExitMin ? R.arrivals.doorToExitMin.mean : null) };
-  process.stdout.write(JSON.stringify(out));
+  out.seed = +seed; process.stdout.write(JSON.stringify(out, (k, v) => v === undefined ? null : v)); // a measure the run lacks is null, not left out
   return;
 }
 
@@ -24,12 +24,20 @@ for (let i = 0; i < args.length; i++) { const a = args[i]; if (a === '--seeds') 
 if (eng.length !== 2) { console.error('usage: node tools/compare_seeds.js old/engine.js new/engine.js [--seeds 20] [--jobs 3] [--detail people|groups]'); process.exit(2); }
 
 const jobs = []; for (let s = 1; s <= opt.seeds; s++) for (const e of [0, 1]) jobs.push({ s, e });
-const res = [{}, {}];
+const res = [{}, {}], failed = [];
+// the measures compared; every seed must give a result with at least missed and boarded, or the comparison stops with
+// an error (a missing seed would bias the means unseen). A measure a layout lacks (no manual check-in, say) is null.
+const REQUIRED = ['missed', 'missedBy7', 'boarded', 'waitManual', 'waitSecurity', 'waitBoard', 'walkDep', 'arrDoorToExit'];
 let next = 0, running = 0;
 const one = j => new Promise(ok => {
   const c = spawn(process.execPath, [__filename, '--one', eng[j.e], String(j.s), opt.detail]); let out = '', err = '';
   c.stdout.on('data', d => out += d); c.stderr.on('data', d => err += d);
-  c.on('close', code => { try { res[j.e][j.s] = JSON.parse(out); } catch (e) { console.error(`seed ${j.s} engine ${j.e}: ${err || code}`); } ok(); });
+  c.on('close', code => {
+    let r = null; try { r = JSON.parse(out); } catch (e) { }
+    const bad = code !== 0 ? `exit code ${code}` : !r || typeof r !== 'object' ? 'no result' : r.seed !== j.s ? `result is for seed ${r.seed}` : ['missed', 'boarded'].filter(k => !Number.isFinite(r[k])).map(k => 'no ' + k).join(', ');
+    if (bad) failed.push(`seed ${j.s}, ${j.e ? 'new' : 'old'} engine: ${bad}${err ? ' · ' + (err.split('\n').find(l => /^\w*Error\b/.test(l)) || err.trim().split('\n').pop()) : ''}`); else res[j.e][j.s] = r;
+    ok();
+  });
 });
 const pump = () => new Promise(done => {
   const go = () => { if (next >= jobs.length && !running) return done(); while (running < opt.jobs && next < jobs.length) { running++; one(jobs[next++]).then(() => { running--; process.stderr.write('.'); go(); }); } };
@@ -37,7 +45,13 @@ const pump = () => new Promise(done => {
 });
 pump().then(() => {
   process.stderr.write('\n');
-  const keys = Object.keys(res[0][1] || res[1][1] || {});
+  const missing = []; for (let sd = 1; sd <= opt.seeds; sd++) for (const e of [0, 1]) if (!res[e][sd]) missing.push(sd + (e ? ' new' : ' old'));
+  if (failed.length || missing.length) {
+    console.error(`comparison incomplete: ${failed.length} run(s) failed, ${missing.length} of ${opt.seeds * 2} results missing`);
+    for (const f of failed) console.error('  ' + f);
+    process.exit(1);
+  }
+  const keys = REQUIRED;
   const stat = xs => { xs = xs.filter(x => x != null && isFinite(x)); const n = xs.length, m = xs.reduce((a, b) => a + b, 0) / (n || 1); const sd = Math.sqrt(xs.reduce((a, b) => a + (b - m) ** 2, 0) / Math.max(1, n - 1)); return { n, m, sd }; };
   const f = v => (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(2)).padStart(8);
   console.log(`${opt.seeds} seeds, ${opt.detail}\n${'measure'.padEnd(16)}${'old'.padStart(8)}${'± sd'.padStart(8)}${'new'.padStart(8)}${'± sd'.padStart(8)}${'change'.padStart(9)}`);

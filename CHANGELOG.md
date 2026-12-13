@@ -2,6 +2,15 @@
 
 Versions before the first public release are build numbers. From the first release, releases are named R1, R1.1, R2, … and each names the build it was made from (see README).
 
+## v5.12.1 — 2026-12-13
+From the updated code review of 13 December 2026. No change to the simulation.
+
+- **The sync token is never stored unencrypted without your say.** Where the computer has no key store to encrypt it (some Linux desktops), the server window shows a box. The token is kept in the settings file unencrypted only if you tick it; otherwise saving is refused with an explanation. With a key store, nothing changes: the token is encrypted.
+- **The settings file is made readable by its owner only on every save**, not only when it is first created. A file left readable by others by an older version is corrected.
+- **The seed comparison stops with an error when any seed's run fails** or gives no result. It no longer prints averages over the seeds that happened to work (`tools/compare_seeds.js`, with its own test).
+- **RiMEA report regenerated for 5.12.0**: all 12 tests that apply still pass, with the same figures as before. The report now names the commit it was run from, and whether the engine had changes not yet committed.
+- The desktop app's own smoke test checks the settings file and the token handling as well, so GitHub checks it on Windows (with a key store) before publishing.
+
 ## v5.12.0 — 2026-12-13
 Openings in drawn queues (a lane along the desks), zoom that works, and the spreadsheet reader updated.
 

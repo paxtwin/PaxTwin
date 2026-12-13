@@ -1,6 +1,6 @@
 # RiMEA verification tests
 
-Version 5.9.2, 2026-12-12. Run with `npm run rimea`.
+Version 5.12.0, commit 5993a9d, 2026-12-13. Run with `npm run rimea`.
 
 RiMEA (Richtlinie für Mikroskopische Entfluchtungsanalysen, *Guideline for Microscopic Evacuation Analysis*, RiMEA e.V.) lists standard tests that a pedestrian simulator should pass. These are the ones that apply to this simulator's walking model, built as described in the guideline and its published test reports; where the guideline leaves a size open the layout used is stated in `tools/rimea.js`. They check the walking model, not the airport processes (check-in, security, boarding), which are calibrated against measured data instead.
 

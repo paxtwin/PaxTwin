@@ -1,6 +1,8 @@
 {
- "version": "5.9.2",
- "date": "2026-12-12",
+ "version": "5.12.0",
+ "commit": "5993a9d",
+ "engineChanged": false,
+ "date": "2026-12-13",
  "quick": false,
  "results": [
   {

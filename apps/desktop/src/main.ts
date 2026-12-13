@@ -4,7 +4,7 @@
 // process, and optional sync with the central server.
 
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, safeStorage, shell, utilityProcess } from 'electron';
-import { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync, chmodSync, rmSync, statSync } from 'node:fs';
 import { isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { SyncClient, summarize, type Results, type Scenario, type SyncConfig, type SyncState } from '@paxtwin/core';
@@ -39,13 +39,15 @@ let store: SqliteStore;
 let sync: SyncClient;
 const settingsFile = () => join(app.getPath('userData'), 'settings.json');
 // The sync token is kept encrypted by the operating system's key store (Windows DPAPI, macOS Keychain, Linux secret
-// service) where there is one (tokenEnc); a plain token from an older version is encrypted at the next start. The file
-// itself is readable by its owner only.
+// service) where there is one (tokenEnc); a plain token from an older version is encrypted at the next start. Where
+// there is no key store the token is kept unencrypted only if the person ticks that they accept it (sync.configure).
+// The file is readable by its owner only: the mode applies when the file is made, so it is set again on every save
+// (on Windows the file sits in the user's own profile folder).
 type StoredSync = { url: string; every: number; token?: string; tokenEnc?: string };
 type Settings = { sync?: StoredSync | null; syncState?: SyncState; window?: { w: number; h: number } };
 const canEncrypt = () => { try { return safeStorage.isEncryptionAvailable(); } catch { return false; } };
 const readSettings = (): Settings => { try { return JSON.parse(readFileSync(settingsFile(), 'utf8')); } catch { return {}; } };
-const writeSettings = (s: Settings) => writeFileSync(settingsFile(), JSON.stringify(s, null, 2), { mode: 0o600 });
+const writeSettings = (s: Settings) => { const f = settingsFile(); writeFileSync(f, JSON.stringify(s, null, 2), { mode: 0o600 }); try { chmodSync(f, 0o600); } catch { } };
 const storeSync = (c: SyncConfig | null): StoredSync | null => !c ? null : canEncrypt() ? { url: c.url, every: c.every, tokenEnc: safeStorage.encryptString(c.token).toString('base64') } : { url: c.url, every: c.every, token: c.token };
 const loadSync = (c: StoredSync | null | undefined): SyncConfig | null => {
   if (!c) return null;
@@ -156,9 +158,11 @@ function ipc() {
     store.saveRun({ projectId, versionId, results, seed, where: 'desktop', status: 'done', summary: summarize(results), engineVersion: app.getVersion(), finishedAt: new Date().toISOString() }));
   ipcMain.handle('lib.listRuns', (_e, projectId: string) => store.listRuns(projectId));
   // sync
-  ipcMain.handle('sync.configure', (_e, url: string, token: string, every: number) => { const cfg = url ? { url, token, every } : null; sync.configure(cfg); writeSettings({ ...readSettings(), sync: storeSync(cfg) }); }); // configure first: it refuses an http address
+  ipcMain.handle('sync.configure', (_e, url: string, token: string, every: number, allowPlain?: boolean) => {
+    if (url && token && !canEncrypt() && !allowPlain) throw new Error('This computer has no key store to keep the token encrypted. Tick the box to keep it in the settings file unencrypted, or ask your administrator.');
+    const cfg = url ? { url, token, every } : null; sync.configure(cfg); writeSettings({ ...readSettings(), sync: storeSync(cfg) }); }); // configure first: it refuses an http address
   ipcMain.handle('sync.now', () => sync.syncNow());
-  ipcMain.handle('sync.status', () => { const s = readSettings(); return { url: s.sync?.url, lastOk: s.syncState?.lastOk, lastError: s.syncState?.lastError }; });
+  ipcMain.handle('sync.status', () => { const s = readSettings(); return { url: s.sync?.url, lastOk: s.syncState?.lastOk, lastError: s.syncState?.lastError, canEncrypt: canEncrypt() }; });
 }
 
 app.whenReady().then(async () => {
@@ -198,6 +202,19 @@ async function smoke() {
     const t0 = Date.now(); const r = await runInBackground(scn); out.runSeconds = (Date.now() - t0) / 1000;
     const run = await store.saveRun({ projectId: p.id, versionId: v.id, seed: 7, where: 'desktop', status: 'done', results: r, summary: summarize(r), engineVersion: app.getVersion() });
     out.library = { projects: (await store.listProjects()).length, versions: (await store.listVersions(p.id)).length, run: run.summary };
+    // the settings file: owner-only again after a save even if it was not, and the sync token encrypted, or refused
+    // unencrypted until the person accepts it. Whatever settings were there are put back afterwards.
+    const keep = existsSync(settingsFile()) ? readFileSync(settingsFile(), 'utf8') : null;
+    try {
+      writeSettings({ ...readSettings() }); if (process.platform !== 'win32') chmodSync(settingsFile(), 0o644);
+      const cfg = (allow: boolean) => E(`window.desktop.sync.configure('https://sync.invalid', 'smoke-token', 0, ${allow}).then(() => 'saved', e => 'refused')`);
+      const first = await cfg(false), second = canEncrypt() ? first : await cfg(true), st = readSettings().sync || {} as StoredSync;
+      const mode = process.platform === 'win32' ? null : statSync(settingsFile()).mode & 0o777;
+      const stored = st.tokenEnc ? 'encrypted' : st.token ? 'plain' : 'none';
+      const ok = (canEncrypt() ? first === 'saved' && stored === 'encrypted' : first === 'refused' && second === 'saved' && stored === 'plain') && (mode === null || mode === 0o600);
+      out.settings = { ok, keyStore: canEncrypt(), first, second, stored, mode: mode === null ? null : mode.toString(8) };
+      await E(`window.desktop.sync.configure('', '', 0)`);
+    } finally { if (keep === null) rmSync(settingsFile(), { force: true }); else { writeFileSync(settingsFile(), keep, { mode: 0o600 }); try { chmodSync(settingsFile(), 0o600); } catch { } } }
     if (env('SHOT')) { win!.setSize(1600, 950); await E('__app.hideStart(); __app.setMode("sim"); __app.setView && __app.setView("orbit"); __app.sim.runUntil(__app.sim.t0 + 3 * 3600); true'); await new Promise(r => setTimeout(r, 3000)); writeFileSync(env('SHOT')!, (await win!.webContents.capturePage()).toPNG()); }
     out.ok = true;
   } catch (e) { out.ok = false; out.error = String((e as Error)?.stack ?? e); }
