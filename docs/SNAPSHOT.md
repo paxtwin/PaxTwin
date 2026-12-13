@@ -56,6 +56,8 @@ This file is internal: it stays in the private repository and is left out of the
   but skip themselves until `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` are added.
 - **2026-12-13: CI saves minutes** (free plan). Checks run on main, pull requests and by hand only; the Windows build only
   on main; docs-only changes start no run. To test a branch before main, open a pull request.
+- **2026-12-13: the browser checks don't hold up the exe on GitHub.** They still run and show their result, but a few wait on
+  drawing speed and GitHub's machines have no graphics card; the compiled app is tested on Windows before it is published.
 - **Product family (decided 2026-12-12).** PaxTwin is the umbrella brand and one platform:
   - **PaxTwin Flow**: the passenger flow simulator and validator (today's app). Call the app just "PaxTwin" until a
     second module ships, then "PaxTwin Flow".
