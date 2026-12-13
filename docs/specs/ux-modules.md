@@ -48,8 +48,9 @@ clock. A user never exports from one module to import into another.
 
 ## Screens (mockup 2026-12-12)
 
-A clickable mockup of these three screens is in the owner's Claude design canvas ("PaxTwin multi-module
-mockup"); the figures in it are sample data. What it settles:
+A clickable mockup of these three screens is in paxtwin/internal, `design/mockups/` (`start.html`, `staff.html`,
+`simulate.html`, each with a screenshot); the figures in it are sample data. Where the mockup and this page
+disagree, this page wins. What it settles:
 
 **Start screen.** A single column about 480 px wide, centred in the window, with the items from rule 4 and
 nothing else. No top bar.

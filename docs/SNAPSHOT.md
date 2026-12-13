@@ -38,7 +38,7 @@ This file is internal: it stays in the private repository and is left out of the
 | Company material: customer layouts, real airport data, business plan, sales | github.com/paxtwin/internal (private). Never put these in PaxTwin. |
 | Competitors, maturity and business model (Dec 2026) | paxtwin/internal `market/competitors-and-maturity.md`. Read it before product or priority decisions. |
 | UX rules for several modules in one app | `docs/specs/ux-modules.md`. Read it before adding a workspace, a module panel or a module's results. |
-| Design system: logo files, colours, type, components, **Reports** and **Technical drawings** rules | Claude artifact `bdc90e3a-e2ca-4ca4-95c5-45eb0d75842d` (https://claude.ai/artifact/QSG3eGTTCkTF1vo6rQpKqW). Read its README and the two sections before touching the interface, the report or the drawing export. |
+| Design system: logo files, colours, type, components, **Reports** and **Technical drawings** rules | paxtwin/internal, `design/` (add that repository to the session): `design/README.md` first, then `system/` (tokens, components, fonts, `reports.md`, `drawings.md`), `logo/` and `mockups/` (start, Staff and Simulate screens as HTML with screenshots). Copy what the app ships into this repo; never link to internal. Live version: Claude artifact `bdc90e3a-e2ca-4ca4-95c5-45eb0d75842d`. |
 | Web version | Claude artifact `fd743609-52e4-420e-9e3c-07b59c8b5efc`, republished from `dist/web` (index.html, app.js, engine.js, worker.js) at each build |
 | User manual | Claude Doc, project `6db0d00f-d329-4f3a-a825-87eccbb017d9`, body node `44296ccb-7c18` (https://claude.ai/artifact/EYcd7tSMMPnq2Ne8rvpBbv). Update it with every build. |
 | Methodology document | Claude Doc / Word, outside the repository |
