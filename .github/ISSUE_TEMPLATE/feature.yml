@@ -1,0 +1,19 @@
+name: Idea or roadmap item
+description: Something PaxTwin should do, or do better.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you need
+      description: The task at the airport this would help with, in your own words.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How it could work
+  - type: textarea
+    id: done
+    attributes:
+      label: How we know it's done

@@ -6,7 +6,7 @@ That means the state line, the decisions, the priorities and anything else that 
 
 This file is internal: it stays in the private repository and is left out of the public copy (see *Going public*).
 
-## State (last updated 2026-12-13, build 5.9.2; GitHub now tests the compiled Windows app and gets a second-AI code review)
+## State (last updated 2026-12-13, build 5.9.2; GitHub tests the compiled Windows app; bugs and roadmap are GitHub issues)
 - **Product:** PaxTwin, a passenger-flow simulator for small and regional airports (under about 2 million passengers a year).
   Its users are an airport's operations team, CEO and board. It runs in a browser, as an Electron desktop app with a local
   project library, and against an optional central server. The app, installer, workbook and docs now carry the name.
@@ -49,6 +49,11 @@ This file is internal: it stays in the private repository and is left out of the
 | Domains | paxtwin.com, .eu, .net (registered). Not yet pointed anywhere. |
 
 ## Decisions
+- **2026-12-13: GitHub issues track bugs and the roadmap.** Labels: bug, enhancement, roadmap, engine, interface,
+  release, reports, ci, documentation. Milestones: *R1 — first public release*, *After R1*. Issue forms in
+  `.github/ISSUE_TEMPLATE`. No airport data in issues (it belongs in paxtwin/internal). This file keeps the order and the reasons.
+- **2026-12-13: no AI keys on GitHub for now** (user's choice). The automatic fix and the OpenAI review stay in `ci.yml`
+  but skip themselves until `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` are added.
 - **Product family (decided 2026-12-12).** PaxTwin is the umbrella brand and one platform:
   - **PaxTwin Flow**: the passenger flow simulator and validator (today's app). Call the app just "PaxTwin" until a
     second module ships, then "PaxTwin Flow".
@@ -108,25 +113,28 @@ This file is internal: it stays in the private repository and is left out of the
   wherever its ideas are used; this is already in THIRD_PARTY_NOTICES.md.
 
 ## Priorities (in order; the user can reorder)
+Open bugs and roadmap items are **GitHub issues** (milestones *R1 — first public release* and *After R1*); the
+numbers below link each priority to its issue. Close the issue in the commit that finishes it (`Fixes #n`) and tick it here.
+
 Done in 5.9: ~~rename and release set-up~~, ~~interface split, guided start, small screens~~, ~~walking model against
 RiMEA (tests 9, 11, 12, 13; new tests 4, 14, 15)~~. Missed flights over 20 seeds: 14.4 a day against 12.6 in 5.8, within
 the spread (±8). Lesson: the crowd slow-down must count only people on the move; counting people seated at venues
 nearly doubled missed flights. Always run `tools/compare_seeds.js` with 20 seeds after a walking change, not 3.
 
-1. **Release R1.** Set `release` to "R1" in package.json, review the five Ljubljana mentions that `public-copy --check`
+1. **Release R1.** (#1; steps #2–#6) Set `release` to "R1" in package.json, review the five Ljubljana mentions that `public-copy --check`
    flags (docs/specs/airside.md, packages/core/src/store.ts, tests/core.test.ts), then make the public copy. File the
    trademark first if it is to be named in the README. Before that:
-   - **Licence and boundary:** add the AGPL-3.0 LICENSE; add `.publicignore` so `apps/server` and the other backend
+   - **Licence and boundary:** (#2) add the AGPL-3.0 LICENSE; add `.publicignore` so `apps/server` and the other backend
      parts stay out (decide where the shared storage package belongs: the desktop project library uses it too).
-   - **Brand:** use the design system's logo files in the top bar, About box, favicon and the installer and exe icon.
+   - **Brand:** (#3, #4) use the design system's logo files in the top bar, About box, favicon and the installer and exe icon.
      Serve Manrope from the app's own files, never from fonts.googleapis.com (GDPR: a Munich court ruled against
      Google-hosted fonts in 2022), with its OFL file; update THIRD_PARTY_NOTICES.md.
-   - **Report template** (design system, Reports): fixed order (header, key figures, what to look at, detail, method and
+   - **Report template** (#5) (design system, Reports): fixed order (header, key figures, what to look at, detail, method and
      assumptions), a provenance block (release and build, engine version, scenario SHA-256, seeds, number of runs,
      workbook version, calibration status), the exact disclaimer on the last page and in every page footer, median and
      range over seeds or a "single run" label, Manrope embedded, A4 print CSS with a 20 mm left margin, readable in
      greyscale.
-   - **Drawing export to ISO** (design system, Technical drawings; `apps/web/src/drawing.ts`): left border 20 mm (now
+   - **Drawing export to ISO** (#6) (design system, Technical drawings; `apps/web/src/drawing.ts`): left border 20 mm (now
      10); centring marks and a 50 mm grid reference (letters and numbers 3.5 mm); title block fields for legal owner,
      revision index with a revision table, sheet n/m, approved by, document type, language and the fixed status line
      "Planning drawing from a simulation model. Not for construction. Check dimensions on site."; line widths from the
@@ -134,7 +142,7 @@ nearly doubled missed flights. Always run `tools/compare_seeds.js` with 20 seeds
      Arial (add the font file and its licence; get it from github.com/hikikomori82/osifont); black on white by
      default with colour as an option (now blue dimensions, red belts, green paths); scales 1:20, 1:50, 1:100, 1:200,
      1:500, 1:1000, 1:2000 only (drop 1:25 and 1:250); DXF with `$INSUNITS` and the layer names in the design system.
-2. **Interface, next steps.** ~~Align the app with `docs/specs/ux-modules.md` (start screen, top bar order, one main
+2. **Interface, next steps.** (#7, #8, #9) ~~Align the app with `docs/specs/ux-modules.md` (start screen, top bar order, one main
    button per workspace, yellow rule)~~ done in 5.9.2. Still open from the spec: the logo is an inline stand-in drawn from
    the design system's description; put the real logo files (`paxtwin-logo.svg` and the others) into the app when they
    are added to the repo (R1 prep), and load Manrope from the app's own files, not Google's (the design system forbids
@@ -142,27 +150,27 @@ nearly doubled missed flights. Always run `tools/compare_seeds.js` with 20 seeds
    plan. The Staff screens wait for Roster (priority 9). Then a wording pass over every panel with an operations user; the store fields in
    `apps/web/src/state.ts` are typed loosely (`any`) and should get real types; `app.ts` (~1,900 lines) still holds the
    3D view, selection and run controls and could be split further. Layouts under 1,000 px wide work but are cramped.
-3. **Walking model, remaining gaps** (the test 4 and test 9 gaps were closed in 5.9.1). Test 4 cannot get the middle of
+3. **Walking model, remaining gaps** (#10) (the test 4 and test 9 gaps were closed in 5.9.1). Test 4 cannot get the middle of
    its corridor denser than about 3.2 people/m², so speeds at 4–5 people/m² are untested; a corridor fed from one end
    would reach them. Each person switches exit at most once. In test 14 people follow the documented route but never
    weigh leaving the floor by another stair. Jams stand at about 6 people/m² at a bottleneck (5 in 5.9.0), within
    what experiments show (about 6–7).
-4. **Calibrate against a real Ljubljana day.** Use measured process times, the show-up curve and queue lengths, kept in
+4. **Calibrate against a real Ljubljana day.** (#11) Use measured process times, the show-up curve and queue lengths, kept in
    paxtwin/internal. Until this is done, results are "plausible", not "validated". With RiMEA passing, this is now the
    biggest gap against the established tools (CAST, ArcPORT): see the market analysis in paxtwin/internal.
-5. **Engine speed, next step.** Half of a per-person day is now the body layer (`stepBodies`, ~22 s of 45). Each body
+5. **Engine speed, next step.** (#12) Half of a per-person day is now the body layer (`stepBodies`, ~22 s of 45). Each body
    holds 14 decimal fields that V8 keeps as separate small heap objects; moving them into flat number arrays (one slot
    per body) should give roughly another 1.3–1.5×. It touches `drawItems` and one reader in `apps/web/src/app.ts`.
-6. **Stricter types:** `noImplicitAny` module by module in the engine (util, geometry and catalogue first), then type the
+6. **Stricter types:** (#13) `noImplicitAny` module by module in the engine (util, geometry and catalogue first), then type the
    Sim state.
-7. **Plugins** (after the engine work; agreed 2026-12-12). Build on the module kernel (`docs/MODULE-SDK.md`):
+7. **Plugins** (#14) (after the engine work; agreed 2026-12-12). Build on the module kernel (`docs/MODULE-SDK.md`):
    load plugin bundles from outside the build (desktop plugins folder, server registration, a Plugins screen), signing,
    more slots (panels, palette tiles, layout checks, CSV tables) and a developer kit with a test harness. About 4–5
    weeks. Plugins that change the simulation itself are out for now. Open: who may write plugins, and whether the
    browser version loads them at all.
-8. **Priority passengers, next steps:** priority bags first on the arrivals belt; assistance for passengers with reduced
+8. **Priority passengers, next steps:** (#15) priority bags first on the arrivals belt; assistance for passengers with reduced
    mobility; priority share by flight, not only by airline.
-9. **PaxTwin Roster, in stages** (spec `docs/specs/staff.md`, UX `docs/specs/ux-modules.md`). Start only after R1, the
+9. **PaxTwin Roster, in stages** (#16) (spec `docs/specs/staff.md`, UX `docs/specs/ux-modules.md`). Start only after R1, the
    Ljubljana calibration and outside interest from airports (checkpoint 2 in paxtwin/internal). Stages:
    1. Staffing needs from the simulation: people per role every 15 minutes, and opening plans for lanes, desks and
       gates (the engine already records open positions).
@@ -173,10 +181,10 @@ nearly doubled missed flights. Always run `tools/compare_seeds.js` with 20 seeds
    4. The closed loop: *Test roster* runs the day with the roster's staff as limits and compares it with the plan.
    Not in scope: real-time reassignment, staff mobile app, payroll or time-clock integration. Solver: the spec's
    HiGHS (WebAssembly), or Google OR-Tools or Timefold Community (both Apache-2.0) if HiGHS falls short.
-10. **Signed Windows installer** (needs a certificate). The icon comes from the design system (`paxtwin-mark.svg`).
-11. **Methodology document:** add templates, multi-day runs, problems, level of service, repeat runs, the flow map, layers,
+10. **Signed Windows installer** (#17) (needs a certificate). The icon comes from the design system (`paxtwin-mark.svg`).
+11. **Methodology document:** (#18) add templates, multi-day runs, problems, level of service, repeat runs, the flow map, layers,
    gates and RiMEA.
-12. **Model gaps listed in the manual:** transfers, PRM assistance, delays, evacuation, landside traffic, and passengers who
+12. **Model gaps listed in the manual:** (#19) transfers, PRM assistance, delays, evacuation, landside traffic, and passengers who
     leave airside and come back through security.
 
 ## Rules the code keeps
