@@ -16,6 +16,9 @@ Fixed
 - File → *New sample terminal* left the 3D views and the walk view broken until the next reload ("paths is not iterable").
 - Well-wishers leaving by one of several entrances could stop at the facade short of the one they had picked and stay there for the rest of the day. They now leave by the entrance they reach. With one entrance (the sample) nothing changes: results are byte-identical (`tools/compare_engines.js`).
 
+CI
+- **GitHub Actions** (`.github/workflows/ci.yml`): every push runs the typecheck and the engine, core, browser and desktop suites. When all pass, the Windows portable exe is built and kept with the run; from main it also goes on the *Latest build* pre-release. When one fails, Claude reads the log, fixes the cause on a new branch and opens a pull request for review (needs the `ANTHROPIC_API_KEY` repository secret).
+
 Checks
 - Engine 68 (two new: the test terminal has no layout warnings and uses every kind of unit; a whole day ends with everyone out, the mezzanine used and few missed flights), core 13, browser 115 (the Getting started checks are replaced by the start screen, top bar, main buttons, yellow and test terminal checks), typecheck, desktop smoke test (also checks the start screen and that File and Edit are in the window's menu). RiMEA 12 of 12, results unchanged.
 

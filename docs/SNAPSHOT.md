@@ -33,6 +33,7 @@ This file is internal: it stays in the private repository and is left out of the
 | What | Where |
 | --- | --- |
 | Code (private, working copy) | github.com/paxtwin/PaxTwin, branch `main` |
+| CI and the Windows exe to test | `.github/workflows/ci.yml`: every push runs every suite; if they pass, the portable exe is built (run artifact, 30 days; from main also the *Latest build* pre-release on GitHub). If a suite fails, Claude opens a fix pull request on `claude/ci-fix-<run>` (needs the `ANTHROPIC_API_KEY` repository secret; skipped without it). |
 | Test terminal (fictional, three floors, every kind of unit; for trying changes) | `packages/engine/src/testterminal.ts`, `CheckinSim.testTerminal()`, File → *New test terminal*. Keep it free of layout errors and running a full day; its figures are invented. |
 | Company material: customer layouts, real airport data, business plan, sales | github.com/paxtwin/internal (private). Never put these in PaxTwin. |
 | Competitors, maturity and business model (Dec 2026) | paxtwin/internal `market/competitors-and-maturity.md`. Read it before product or priority decisions. |

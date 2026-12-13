@@ -1,0 +1,151 @@
+# CI: on every push, run every suite. If they all pass, build the Windows portable exe (kept 30 days as a run
+# artifact; on main also put on the "Latest build" pre-release, which only people with access to this private repo
+# can download). If a suite fails, Claude looks at the failure, fixes it on a new branch and opens a pull request
+# for a person to review; it never pushes to main. That step needs the ANTHROPIC_API_KEY repository secret and is
+# skipped without it.
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CHROME: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install
+        run: |
+          npm ci
+          pip install playwright pillow
+          sudo apt-get update -q && sudo apt-get install -y -q xvfb
+      # one after the other, as TESTING.md asks on small machines
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Engine tests
+        run: npm run test:engine
+      - name: Core tests
+        run: npm run test:core
+      - name: Browser checks
+        run: npm run test:ui
+      - name: Desktop smoke test
+        run: npm run test:desktop
+
+  build-windows:
+    name: Windows exe
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: Build the portable exe
+        run: npm run dist:win:portable
+      - name: Name of the exe
+        id: exe
+        run: |
+          v=$(node -p "require('./package.json').version")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "file=dist/installers/PaxTwin $v portable.exe" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PaxTwin-${{ steps.exe.outputs.version }}-portable-exe
+          path: ${{ steps.exe.outputs.file }}
+          retention-days: 30
+      - name: Latest build (main only)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest-build --yes --cleanup-tag || true
+          gh release create latest-build "${{ steps.exe.outputs.file }}" --prerelease --target "$GITHUB_SHA" \
+            --title "Latest build (${{ steps.exe.outputs.version }})" \
+            --notes "Built from ${GITHUB_SHA::7} on main after every suite passed. Unsigned: Windows SmartScreen asks once (More info, Run anyway). Not a release; releases are named R1, R1.1 and so on."
+
+  fix:
+    name: Claude fixes a failure
+    needs: test
+    if: failure() && !startsWith(github.ref_name, 'claude/ci-fix-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: read
+      id-token: write
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      CHROME: /usr/bin/google-chrome
+    steps:
+      - name: Is there a key?
+        id: key
+        run: |
+          if [ -n "$ANTHROPIC_API_KEY" ]; then echo "ok=1" >> "$GITHUB_OUTPUT"; else echo "No ANTHROPIC_API_KEY secret: skipping the automatic fix."; fi
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.ok
+      - uses: actions/setup-node@v4
+        if: steps.key.outputs.ok
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        if: steps.key.outputs.ok
+        with:
+          python-version: '3.12'
+      - name: Install and fetch the failure
+        if: steps.key.outputs.ok
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          npm ci
+          pip install playwright pillow
+          sudo apt-get update -q && sudo apt-get install -y -q xvfb
+          gh run view "$GITHUB_RUN_ID" --log-failed > ci-failure.log || true
+          tail -c 60000 ci-failure.log > ci-failure-tail.log
+      - uses: anthropics/claude-code-action@v1
+        if: steps.key.outputs.ok
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ github.token }}
+          claude_args: --max-turns 60
+          prompt: |
+            A CI run on branch ${{ github.ref_name }} (commit ${{ github.sha }}) failed. The end of the failing log is in
+            ci-failure-tail.log. Follow CLAUDE.md and docs/SNAPSHOT.md.
+            1. Find the cause. Run the failing suite to reproduce it (npm run test:engine, test:core, test:ui or
+               test:desktop, or npm run typecheck).
+            2. Fix the code, not the test, unless the test is wrong; if you change a test limit, write down why, as the
+               snapshot's rules ask.
+            3. Run the failing suite again, then the others the change touches.
+            4. Commit on a new branch named claude/ci-fix-${{ github.run_id }} (author PaxTwin <dev@paxtwin.com>),
+               push it and open a pull request into ${{ github.ref_name }} that says what failed, why and what you
+               changed. Never push to main or to ${{ github.ref_name }} directly.
+            If you cannot find or fix the cause, open an issue instead with what you found.
