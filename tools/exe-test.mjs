@@ -68,7 +68,9 @@ async function drive() {
     const t0 = await E('__app.sim.t'); await page.selectOption('#speed', '300'); await page.click('#bPlay'); await sleep(3000); await page.click('#bPlay');
     check('Play runs the clock', (await E('__app.sim.t')) > t0 + 300, `${t0} -> ${await E('__app.sim.t')}`);
     for (const [btn, name] of [['#vOrbit', '3D'], ['#vWalk', 'walk'], ['#vPlan', 'plan']]) {
-      await page.click(btn); const f0 = await E('__app.frames');
+      // force: without a graphics card the 3D view draws so few frames that Playwright's wait for a still button can
+      // run past 30 s (GitHub's Windows machines); the button is there, so click it without that wait
+      await page.click(btn, { force: true, timeout: 60000 }); const f0 = await E('__app.frames');
       const drew = await until(async () => (await E('__app.frames')) > f0 + 2, 20000, 250); // software 3D on a CI machine can be slow
       check(`the ${name} view draws`, drew && await E(`__app.view === ${JSON.stringify(btn === '#vOrbit' ? 'orbit' : btn === '#vWalk' ? 'walk' : 'plan')}`), `${f0} -> ${await E('__app.frames')} frames, view ${await E('__app.view')}`);
       if (name === '3D') await page.screenshot({ path: join(shots, '2-test-terminal-3d.png') });

@@ -80,6 +80,8 @@ This file is internal: it stays in the private repository and is left out of the
 - **2026-12-13: north is a project setting** (`hall.north`, degrees clockwise from the top of the plan; user's request).
   The plan is never turned: plan north stays up the sheet and true north is drawn beside it when set, as `drawings.md` asks.
   The engine ignores it, so results do not change.
+- **2026-12-13: the exe test clicks the 3D, walk and plan buttons without waiting for a still page** (`force`):
+  GitHub's Windows machines draw the test project's 3D view too slowly for Playwright's stability wait.
 - **2026-12-13: Unix line endings everywhere** (`.gitattributes`). The Windows build on GitHub failed because a build
   step expected `\n`; keep build patterns tolerant of `\r\n` anyway.
 - **2026-12-13: drawings use osifont (LGPL-3 with the font exception),** the only non-permissive component; the font
